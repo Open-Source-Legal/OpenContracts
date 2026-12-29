@@ -33,6 +33,9 @@ from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, IngestionSource
 from opencontractserver.extracts.models import Datacell
 from opencontractserver.shared.services.authorization.annotations import export_rows
+from opencontractserver.shared.services.authorization.corpus_actions import (
+    setups_shown,
+)
 from opencontractserver.shared.services.authorization.corpuses import readable_paths
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.dicts import (
@@ -252,14 +255,15 @@ class Exported:
 
 
 def document_refs(
-    documents: Iterable[Document], names: Mapping[int, str]
+    filed: Iterable[Document], names: Mapping[int, str]
 ) -> dict[int, str]:
     """How an archive names each of its documents, by their IDs.
 
     ``names`` has the names of their files in the archive, which are unique. The hash is
-    stable across systems, but two of ``documents`` can have the same.
+    stable across systems, but two of them can have the same. ``filed`` has the document
+    of each path: to an import, a hash with two paths is one of two documents.
     """
-    documents = list(documents)
+    documents = list(filed)
     hashes = Counter(document.pdf_file_hash for document in documents)
     return {
         document.pk: (
@@ -689,7 +693,8 @@ def package_action_trail(
     # Configuration and execution payloads embed linked object identifiers
     # and diagnostics. Require access to the linked resources as well.
     actions = []
-    visible_actions = BaseService.filter_visible(CorpusAction, user).filter(
+    # An editor sees an action to delete it. Its instructions take READ on the action.
+    visible_actions = setups_shown(CorpusAction.objects.all(), user).filter(
         Q(fieldset__isnull=True)
         | Q(fieldset__in=BaseService.filter_visible(Fieldset, user)),
         Q(analyzer__isnull=True)

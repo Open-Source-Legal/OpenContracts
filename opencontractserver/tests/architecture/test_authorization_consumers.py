@@ -11,6 +11,7 @@ from opencontractserver.shared.architecture_audit import (
     iter_jobs_and_tools,
     iter_production_modules,
     iter_request_modules,
+    iter_services,
     lookups_without_policy,
     superuser_checks,
 )
@@ -143,6 +144,124 @@ CHECKED_FOR_THE_USER = {
     f"{_UTILS}/corpus_forking.py::build_fork_corpus_task": ["Corpus by id"],
 }
 
+# The same for services. Each entry was read, and belongs under one of the headings.
+_ANNOTATIONS = "opencontractserver/annotations/services"
+_CONVERSATIONS = "opencontractserver/conversations"
+_CORPUSES = "opencontractserver/corpuses/services"
+_DOCUMENTS = "opencontractserver/documents"
+_ENRICHMENT = "opencontractserver/enrichment/services"
+_WORKERS = "opencontractserver/worker_uploads/services"
+CHECKED_BY_THE_SERVICE = {
+    # Checked by the lines before it.
+    f"{_CORPUSES}/lifecycle.py::restore_document": ["Document by id"],
+    f"{_DOCUMENTS}/services/summaries.py::revise": ["Corpus by id", "Document by id"],
+    f"{_ENRICHMENT}/authority_frontier_service.py::delete_rows": [
+        "AuthorityFrontier by id"
+    ],
+    f"{_ENRICHMENT}/authority_mapping_service.py::delete": [
+        "AuthorityKeyEquivalence by id"
+    ],
+    f"{_ENRICHMENT}/authority_mapping_service.py::update": [
+        "AuthorityKeyEquivalence by id"
+    ],
+    f"{_ENRICHMENT}/authority_namespace_service.py::delete": [
+        "AuthorityNamespace by id"
+    ],
+    f"{_ENRICHMENT}/authority_namespace_service.py::update": [
+        "AuthorityNamespace by id"
+    ],
+    "opencontractserver/extracts/services/metadata.py::get_document_metadata": [
+        "Corpus by id"
+    ],
+    "opencontractserver/extracts/services/metadata.py::get_metadata_completion_status": [
+        "Corpus by id"
+    ],
+    f"{_WORKERS}/corpus_access_token_service.py::create_token": ["WorkerAccount by id"],
+    f"{_WORKERS}/worker_account_service.py::set_active": ["WorkerAccount by id"],
+    # Checked by the lines after it, by a rule that needs the row.
+    "opencontractserver/analyzer/services/analysis_lifecycle_service.py"
+    "::start_document_analysis": ["Analyzer by id"],
+    f"{_CONVERSATIONS}/services/conversation_service.py::can_post": [
+        "Conversation by id"
+    ],
+    f"{_CONVERSATIONS}/services/conversation_service.py::get_message_for_edit": [
+        "ChatMessage by id"
+    ],
+    f"{_CONVERSATIONS}/services/conversation_service.py::is_private_chat_of": [
+        "Conversation by creator"
+    ],
+    f"{_CONVERSATIONS}/services/conversation_service.py::roll_back": [
+        "ModerationAction by id"
+    ],
+    f"{_CORPUSES}/corpus_actions.py::batch_run_on_corpus": ["CorpusAction by id"],
+    f"{_CORPUSES}/corpus_actions.py::with_readable_setup": ["CorpusAction by id"],
+    f"{_CORPUSES}/folders.py::get_folder_by_id": ["CorpusFolder by id"],
+    "opencontractserver/users/services/automation_credentials.py::mint": [
+        "Corpus by id"
+    ],
+    # Rows that the same method has just chosen, checked or made.
+    f"{_ANNOTATIONS}/annotation_service.py::get_label_distribution_for_corpus": [
+        "Document by id"
+    ],
+    f"{_CORPUSES}/folder_documents.py::move_documents_to_folder": [
+        "DocumentPath by id"
+    ],
+    f"{_CORPUSES}/folders.py::_relocate_folder_documents_to_root": [
+        "DocumentPath by id"
+    ],
+    f"{_CORPUSES}/paths.py::reconcile_paths_after_folder_change": [
+        "DocumentPath by id"
+    ],
+    f"{_DOCUMENTS}/document_service.py::delete_documents": ["Document by id"],
+    f"{_DOCUMENTS}/versioning.py::permanently_delete_document": ["DocumentPath by id"],
+    f"{_ENRICHMENT}/authority_namespace_service.py::detail": ["CorpusReference by id"],
+    f"{_ENRICHMENT}/crawl_authorities_service.py::crawl": ["Analysis by id"],
+    f"{_ENRICHMENT}/crawl_authorities_service.py::_estimate_tokens": ["Corpus by id"],
+    # A job. Whoever queues it is checked: ``enrichment_mutations.py`` asks for an
+    # authority administrator, and branding belongs to the owner of the corpus.
+    f"{_ENRICHMENT}/crawl_authorities_service.py::discover_selected": [
+        "AuthorityFrontier by id"
+    ],
+    f"{_CORPUSES}/branding.py::_ensure_readme_intelligence_block": ["Corpus by id"],
+    f"{_CORPUSES}/branding.py::aregenerate_corpus_logo": ["Corpus by id"],
+    f"{_CORPUSES}/branding.py::run_corpus_branding_async": ["Corpus by id"],
+    # An operator's command, that installs corpuses for one account.
+    f"{_ENRICHMENT}/authority_pack_service.py::_apply_metadata_schema": [
+        "Corpus by id"
+    ],
+    f"{_ENRICHMENT}/authority_pack_service.py::_corpus_plans": [
+        "Corpus by creator",
+        "Corpus by id",
+    ],
+    f"{_ENRICHMENT}/authority_pack_service.py::_preflight_corpus_identities": [
+        "Corpus by creator"
+    ]
+    * 2,
+    # The rule is who made it, and it says so where it stands.
+    f"{_ANNOTATIONS}/label_service.py::delete_labels": ["AnnotationLabel by creator"],
+    "opencontractserver/document_imports/services.py::_get_owned_session": [
+        "ChunkedUploadSession by creator"
+    ],
+    "opencontractserver/document_imports/services.py::complete_chunked_upload": [
+        "ChunkedUploadSession by creator"
+    ],
+    f"{_ENRICHMENT}/enrichment_service.py::link_external_references": [
+        "Corpus by creator"
+    ],
+    "opencontractserver/feedback/services/user_feedback_service.py::_set_feedback": [
+        "UserFeedback by creator"
+    ],
+    "opencontractserver/research/services/research_reports.py::get_to_cancel": [
+        "ResearchReport by creator"
+    ],
+    # Counts what someone made: votes, uploads, running reports.
+    f"{_CONVERSATIONS}/signals.py::update_user_reputation": ["ChatMessage by creator"],
+    f"{_DOCUMENTS}/document_service.py::uploaded_by": ["Document by creator"],
+    "opencontractserver/research/services/research_reports.py::start": [
+        "ResearchReport by creator"
+    ],
+}
+
 
 def test_authorization_stays_in_services():
     paths = list(iter_authorization_consumers())
@@ -270,8 +389,12 @@ def test_requests_do_not_fetch_rows_by_creator_or_id_alone():
 
 
 def test_tasks_and_tools_do_not_fetch_rows_by_creator_or_id_alone():
-    """Services are left out: checking a row they have looked up is their work."""
     _assert_only(CHECKED_FOR_THE_USER, iter_jobs_and_tools(), for_a_user=True)
+
+
+def test_services_account_for_each_row_they_fetch_by_creator_or_id_alone():
+    """Checking a row is their work, so a new entry is fine once somebody has read it."""
+    _assert_only(CHECKED_BY_THE_SERVICE, iter_services(), for_a_user=True)
 
 
 @pytest.mark.parametrize(

@@ -274,14 +274,13 @@ class CorpusDocumentService(BaseService):
         corpus: Corpus,
     ) -> QuerySet[Document]:
         """
-        Get the CAML article documents in a corpus (typically 0 or 1).
+        Get the CAML article of a corpus, as a queryset of at most one row.
 
-        A CAML article is a Markdown ``Document`` attached to the corpus
-        whose ``title`` is ``"Readme.CAML"`` and whose ``file_type`` is
-        ``"text/markdown"``. The plural return shape mirrors
+        The article is the Markdown document at the path ``"Readme.CAML"``
+        (``CAML_ARTICLE_DOCUMENT_PATH_Q``). A document that only has the
+        same title is an ordinary one. The plural return shape mirrors
         :meth:`get_corpus_documents` so future multi-article designs do
-        not require a signature change; today the queryset is expected
-        to contain at most one row.
+        not require a signature change.
 
         Narrows :meth:`get_corpus_documents`, so access and the
         ``DocumentPath`` join stay consistent with the rest of the
@@ -301,14 +300,28 @@ class CorpusDocumentService(BaseService):
             Requires corpus READ permission. Mirrors
             :meth:`get_corpus_documents`' corpus-as-gate semantic.
         """
-        from opencontractserver.constants.document_processing import (
-            CAML_ARTICLE_TITLE,
-            MARKDOWN_MIME_TYPE,
+        from opencontractserver.corpuses.models import CAML_ARTICLE_DOCUMENT_PATH_Q
+        from opencontractserver.documents.models import DocumentPath
+
+        articles = DocumentPath.objects.live(corpus=corpus).filter(
+            CAML_ARTICLE_DOCUMENT_PATH_Q
+        )
+        return cls.get_corpus_documents(user, corpus, include_caml=True).filter(
+            pk__in=articles.values("document_id")
         )
 
-        return cls.get_corpus_documents(user, corpus, include_caml=True).filter(
-            title=CAML_ARTICLE_TITLE, file_type=MARKDOWN_MIME_TYPE
-        )
+    @classmethod
+    def readable_article(cls, user: UserOrAnonymous, corpus: Corpus) -> Document | None:
+        """The article that ``corpus.readme_caml_document`` points to, for ``user``.
+
+        For callers that have checked corpus READ, as GraphQL does before it hands
+        out a corpus. That covers the article too, but not past a wall around it. The
+        pointer saves the lookup by path for each corpus of a list.
+        """
+        article = corpus.readme_caml_document
+        if article is None or ethical_walls.walled(user, article, PermissionTypes.READ):
+            return None
+        return article
 
     @classmethod
     def add_document_to_corpus(

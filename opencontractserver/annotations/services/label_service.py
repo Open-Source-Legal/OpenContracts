@@ -14,9 +14,7 @@ from django.db import transaction
 
 from opencontractserver.annotations.models import AnnotationLabel
 from opencontractserver.shared.services.authorization import log_attempt
-from opencontractserver.shared.services.authorization.annotations import (
-    label_reaches_beyond,
-)
+from opencontractserver.shared.services.authorization.labels import label_reaches_beyond
 from opencontractserver.shared.services.authorization.roles import authored, is_creator
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult

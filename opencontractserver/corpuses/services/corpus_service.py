@@ -66,6 +66,7 @@ class CorpusService(BaseService):
     """
 
     BUSY = "This corpus is still being processed. Try again when it has finished."
+    NOT_YOURS_TO_CHANGE = "Corpus not found or you do not have permission to update it."
 
     @staticmethod
     def claim_lock(corpus_id: Any) -> bool:
@@ -193,9 +194,7 @@ class CorpusService(BaseService):
         from opencontractserver.documents.versioning import import_document
 
         if not cls.creator_may_change(user, corpus):
-            return ServiceResult.failure(
-                "Corpus not found or you do not have permission to update it."
-            )
+            return ServiceResult.failure(cls.NOT_YOURS_TO_CHANGE)
 
         # No-op when the candidate body is byte-identical to the current
         # CAML head. ``import_document`` does not deduplicate on content
@@ -213,17 +212,20 @@ class CorpusService(BaseService):
             # No CAML doc yet and the new body is empty — nothing to do.
             return ServiceResult.success(None)
 
-        doc, _status, _path = import_document(
-            corpus=corpus,
-            path=CAML_ARTICLE_TITLE,
-            content=candidate_body.encode("utf-8"),
-            user=user,
-            file_type=MARKDOWN_MIME_TYPE,
-            title=CAML_ARTICLE_TITLE,
-            # The corpus creator decides its description, whoever wrote the
-            # current one.
-            require_update=False,
-        )
+        try:
+            doc, _status, _path = import_document(
+                corpus=corpus,
+                path=CAML_ARTICLE_TITLE,
+                content=candidate_body.encode("utf-8"),
+                user=user,
+                file_type=MARKDOWN_MIME_TYPE,
+                title=CAML_ARTICLE_TITLE,
+                # The corpus creator decides its description, whoever wrote the
+                # current one.
+                require_update=False,
+            )
+        except PermissionError:  # A wall or a legal hold around the article itself.
+            return ServiceResult.failure(cls.NOT_YOURS_TO_CHANGE)
         if not cls.user_has(doc, user, PermissionTypes.CRUD):
             set_permissions_for_obj_to_user(user, doc, [PermissionTypes.CRUD])
         cls.log_action("Updated description for", corpus, user)
@@ -266,26 +268,10 @@ class CorpusService(BaseService):
             read_caml_body,
         )
 
-        articles = CorpusDocumentService.get_corpus_caml_articles(user, corpus)
-        existing = articles.first()
+        existing = CorpusDocumentService.get_corpus_caml_articles(user, corpus).first()
         if existing is None:
             new_content = build_default_readme_caml(corpus.title, corpus.description)
         else:
-            # Known limitation: a corpus may carry more than one ``Readme.CAML``
-            # (e.g. a fork that imported one alongside a generated one). We
-            # deterministically target ``.first()``; log when there's ambiguity
-            # so multi-README corpora are visible in backfill output for the
-            # follow-up dedup work rather than being silently single-targeted.
-            extra = articles.count() - 1
-            if extra > 0:
-                logger.warning(
-                    "Corpus %s has %d Readme.CAML articles; targeting the first "
-                    "(id=%s) and leaving %d untouched.",
-                    corpus.id,
-                    extra + 1,
-                    existing.id,
-                    extra,
-                )
             # Preserve the author's article; append the block only when it is
             # missing. ``ensure_intelligence_block`` is idempotent, so an
             # article that already embeds the overview yields byte-identical
@@ -314,9 +300,7 @@ class CorpusService(BaseService):
         success result, or a permission failure.
         """
         if not cls.creator_may_change(user, corpus):
-            return ServiceResult.failure(
-                "Corpus not found or you do not have permission to update it."
-            )
+            return ServiceResult.failure(cls.NOT_YOURS_TO_CHANGE)
 
         import uuid
 

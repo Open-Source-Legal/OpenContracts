@@ -24,6 +24,7 @@ from collections.abc import Awaitable, MutableMapping
 from contextlib import AbstractAsyncContextManager
 from contextvars import ContextVar
 from functools import partial
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Callable
 
 from opencontractserver.shared.services import BaseService
@@ -88,6 +89,7 @@ from opencontractserver.constants.mcp import (
 )
 from opencontractserver.corpuses.services import CorpusService
 from opencontractserver.shared.audit_actor import acting_as
+from opencontractserver.shared.request_memo import answering
 
 from .memory import get_corpus_memory, get_my_corpus_notes, instructions_with_memory
 from .resources import (
@@ -546,6 +548,16 @@ class URIParser:
         return (match.group(1), int(match.group(2))) if match else None
 
 
+async def _answer(function: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Any:
+    """Run a tool or read a resource, in a thread, because it uses the database.
+
+    Access checks remember what they look up until it is done, as they do for an HTTP
+    request. They start anew with the next call, also of the same session.
+    """
+    with answering(SimpleNamespace()):
+        return await sync_to_async(function)(*args, **kwargs)
+
+
 async def read_resource_handler(uri: str) -> str:
     """
     Resolve resource URI and return content.
@@ -563,7 +575,7 @@ async def read_resource_handler(uri: str) -> str:
         corpus_address = URIParser.parse_corpus(uri_str)
         if corpus_address:
             resource_type = "corpus"
-            result = await sync_to_async(get_corpus_resource)(corpus_address, user=user)
+            result = await _answer(get_corpus_resource, corpus_address, user=user)
             await arecord_mcp_resource_read(resource_type, success=True)
             return result
 
@@ -572,8 +584,8 @@ async def read_resource_handler(uri: str) -> str:
         if doc_parts:
             resource_type = "document"
             corpus_address, document_slug = doc_parts
-            result = await sync_to_async(get_document_resource)(
-                corpus_address, document_slug, user=user
+            result = await _answer(
+                get_document_resource, corpus_address, document_slug, user=user
             )
             await arecord_mcp_resource_read(
                 resource_type,
@@ -586,8 +598,12 @@ async def read_resource_handler(uri: str) -> str:
         if ann_parts:
             resource_type = "annotation"
             corpus_address, document_slug, annotation_id = ann_parts
-            result = await sync_to_async(get_annotation_resource)(
-                corpus_address, document_slug, annotation_id, user=user
+            result = await _answer(
+                get_annotation_resource,
+                corpus_address,
+                document_slug,
+                annotation_id,
+                user=user,
             )
             await arecord_mcp_resource_read(
                 resource_type,
@@ -600,8 +616,8 @@ async def read_resource_handler(uri: str) -> str:
         if thread_parts:
             resource_type = "thread"
             corpus_address, thread_id = thread_parts
-            result = await sync_to_async(get_thread_resource)(
-                corpus_address, thread_id, user=user
+            result = await _answer(
+                get_thread_resource, corpus_address, thread_id, user=user
             )
             await arecord_mcp_resource_read(resource_type, success=True)
             return result
@@ -752,7 +768,7 @@ async def call_tool_handler(name: str, arguments: dict) -> list[TextContent]:
         # ``TypeError`` transport error leaking the function signature.
         user = _mcp_user.get()
         safe_arguments = _safe_tool_arguments(handler, name, arguments)
-        result = await sync_to_async(handler)(user=user, **safe_arguments)
+        result = await _answer(handler, user=user, **safe_arguments)
         await arecord_mcp_tool_call(
             name,
             success=True,
@@ -1752,8 +1768,8 @@ def create_scoped_mcp_server(corpus_address: str) -> Server:
         """List concrete resources visible to the caller in this scoped corpus."""
         # Use sync_to_async since this queries the database
         try:
-            resources = await sync_to_async(get_scoped_resource_definitions)(
-                corpus_address, user=_mcp_user.get()
+            resources = await _answer(
+                get_scoped_resource_definitions, corpus_address, user=_mcp_user.get()
             )
         except MultipleObjectsReturned as e:
             raise MCPError(INVALID_PARAMS, str(e)) from e
@@ -1816,7 +1832,7 @@ def create_scoped_mcp_server(corpus_address: str) -> Server:
             # rejects unknown arguments (validated against the wrapped tool's
             # real signature) so bad kwargs surface as structured errors.
             safe_arguments = _safe_tool_arguments(handler, name, arguments)
-            result = await sync_to_async(handler)(user=user, **safe_arguments)
+            result = await _answer(handler, user=user, **safe_arguments)
             await arecord_mcp_tool_call(
                 name,
                 success=True,

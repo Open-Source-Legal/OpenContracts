@@ -41,8 +41,8 @@ from config.graphql.core.relay import (
 from config.graphql.label_mutations import validate_new_label
 from opencontractserver.annotations.models import AnnotationLabel
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.shared.services.authorization.corpuses import can_extend_labels
 from opencontractserver.shared.services.authorization.labels import (
+    can_extend_labels,
     offered_labels,
 )
 from opencontractserver.shared.services.base import BaseService

@@ -1,6 +1,7 @@
 """Source privacy is independent of access to the source's detail view."""
 
-from django.db.models import Q
+from django.contrib.auth.models import AnonymousUser
+from django.db.models import Exists, OuterRef, Q
 
 from opencontractserver.analyzer.models import Analysis
 from opencontractserver.corpuses.models import Corpus
@@ -8,6 +9,8 @@ from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Datacell, Extract, Fieldset
 from opencontractserver.types.enums import PermissionTypes as P
 
+from .corpuses import covered_paths
+from .ethical_walls import fence
 from .roles import is_creator
 from .standard import authorized_rows, can_access, readable, readable_rows
 
@@ -45,10 +48,6 @@ def source_visible(user, action=P.READ):
     return allowed
 
 
-def apply_source_privacy_gate(qs, user):
-    return qs.filter(source_visible(user))
-
-
 def fieldsets(rows, user):
     """Extraction schemas have rights of their own. A metadata schema also needs its corpus."""
     return source_details(rows.filter(readable(rows.model, user)), user, "corpus")
@@ -71,7 +70,7 @@ def columns(rows, user):
     )
 
 
-def can_change_column(user, column, action, **options):
+def can_change_column(user, column, action):
     """A metadata field changes with its corpus, a column of an extract with its schema.
 
     Deleting the latter deletes its values in every extract, so that is for the
@@ -79,19 +78,28 @@ def can_change_column(user, column, action, **options):
     """
     fieldset = column.fieldset
     if fieldset.corpus is not None:
-        return fieldset.corpus.user_can(user, action, **options)
+        return fieldset.corpus.user_can(user, action)
     if action == P.DELETE:
-        return is_creator(user, column) and can_access(
-            user, fieldset, P.UPDATE, **options
-        )
+        return is_creator(user, column) and can_access(user, fieldset, P.UPDATE)
     if action in (P.CRUD, P.ALL) and not is_creator(user, column):
         return False
-    return can_access(user, fieldset, action, **options)
+    return can_access(user, fieldset, action)
 
 
 def extract_details(user, corpus_id=None):
     """A readable parent alone cannot disclose private extract results."""
     return source_details(visible_extracts_for(user), user, "corpus", corpus_id)
+
+
+def previewed_extracts():
+    """Public extracts of public corpuses. A link preview names them.
+
+    That is all of an extract that somebody sees without signing in.
+    """
+    visitor = AnonymousUser()
+    return authorized_rows(Extract, visitor, P.READ).filter(
+        corpus__in=readable_rows(Corpus, visitor)
+    )
 
 
 def analysis_details(user, corpus_id=None):
@@ -110,19 +118,28 @@ def analysis_rows(rows, user, *, corpus_id=None):
 
 
 def datacell_details(rows, user):
-    """Standalone cells expose a non-null document, plus a source or metadata schema."""
-    manual = Q(extract__isnull=True) & (
-        Q(column__fieldset__corpus__isnull=True)
-        | Q(column__fieldset__corpus__in=readable_rows(Corpus, user))
+    """An extract supplies its cells, as far as the document itself can be read.
+
+    A cell without an extract holds metadata. That belongs to the corpus of its schema
+    and is read with it. Only one whose schema has no corpus rests on its own rights.
+    """
+    corpus = "column__fieldset__corpus"
+    document = Q(document__in=readable_rows(Document, user))
+    filed = covered_paths(user, OuterRef(f"{corpus}_id")).filter(
+        document_id=OuterRef("document_id")
     )
+    metadata = Q(**{f"{corpus}__in": readable_rows(Corpus, user)}) & (
+        document | Exists(filed)
+    )
+    loose = Q(**{f"{corpus}__isnull": True}) & document & readable(rows.model, user)
     return rows.filter(
-        readable(rows.model, user),
-        manual | Q(extract__in=extract_details(user)),
-        document__in=readable_rows(Document, user),
+        (Q(extract__in=extract_details(user)) & document)
+        | (Q(extract__isnull=True) & (metadata | loose)),
+        fence(rows.model, user),
     )
 
 
 def extract_annotation_ids(user, extract_id, document_id):
-    return Datacell.objects.filter(
-        extract__in=extract_details(user).filter(pk=extract_id), document_id=document_id
-    ).values_list("sources__id", flat=True)
+    """What the cells of an extract quote from a document, for whoever sees the cells."""
+    cells = Datacell.objects.filter(extract_id=extract_id, document_id=document_id)
+    return datacell_details(cells, user).values_list("sources__id", flat=True)

@@ -340,6 +340,8 @@ class TestSectionBatchDrain(SectionBatchTestBase):
         mock_reenqueue.assert_not_called()
 
     def test_drain_rechecks_linked_user_and_corpus_after_staging(self):
+        # Migrations load a baseline of these.
+        AuthorityKeyEquivalence.objects.all().delete()
         other = Corpus.objects.create(title="Other corpus", creator=self.owner)
         for change in ("user", "corpus"):
             with self.subTest(change=change):

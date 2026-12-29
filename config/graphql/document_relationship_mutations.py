@@ -42,7 +42,7 @@ from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.documents.models import Document, DocumentRelationship
 from opencontractserver.documents.services import DocumentRelationshipService
-from opencontractserver.shared.services.authorization.annotations import can_use_label
+from opencontractserver.shared.services.authorization.labels import can_use_label
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id
@@ -157,12 +157,10 @@ def _mutate_CreateDocumentRelationship(payload_cls, root, info, **kwargs):
             # Fetch corpus + check CREATE permission. ``get_or_none``
             # collapses missing-pk and inaccessible-pk into the same response
             # per the Phase D IDOR contract.
-            corpus = BaseService.get_or_none(Corpus, corpus_pk, info.context.user)
-            if corpus is None or BaseService.require_permission(
-                corpus,
-                info.context.user,
-                PermissionTypes.CREATE,
-            ):
+            corpus = BaseService.get_or_none(
+                Corpus, corpus_pk, info.context.user, PermissionTypes.CREATE
+            )
+            if corpus is None:
                 return CreateDocumentRelationship(
                     ok=False,
                     document_relationship=None,
@@ -171,13 +169,9 @@ def _mutate_CreateDocumentRelationship(payload_cls, root, info, **kwargs):
 
             # Source document — same unified pattern.
             source_doc = BaseService.get_or_none(
-                Document, source_doc_pk, info.context.user
+                Document, source_doc_pk, info.context.user, PermissionTypes.CREATE
             )
-            if source_doc is None or BaseService.require_permission(
-                source_doc,
-                info.context.user,
-                PermissionTypes.CREATE,
-            ):
+            if source_doc is None:
                 return CreateDocumentRelationship(
                     ok=False,
                     document_relationship=None,
@@ -186,13 +180,9 @@ def _mutate_CreateDocumentRelationship(payload_cls, root, info, **kwargs):
 
             # Target document — same unified pattern.
             target_doc = BaseService.get_or_none(
-                Document, target_doc_pk, info.context.user
+                Document, target_doc_pk, info.context.user, PermissionTypes.CREATE
             )
-            if target_doc is None or BaseService.require_permission(
-                target_doc,
-                info.context.user,
-                PermissionTypes.CREATE,
-            ):
+            if target_doc is None:
                 return CreateDocumentRelationship(
                     ok=False,
                     document_relationship=None,
@@ -417,13 +407,9 @@ def _mutate_UpdateDocumentRelationship(payload_cls, root, info, **kwargs):
                     corpus_pk = from_global_id(corpus_id)[1]
                     # IDOR-safe: same message for not found or no permission.
                     corpus = BaseService.get_or_none(
-                        Corpus, corpus_pk, info.context.user
+                        Corpus, corpus_pk, info.context.user, PermissionTypes.UPDATE
                     )
-                    if corpus is None or BaseService.require_permission(
-                        corpus,
-                        info.context.user,
-                        PermissionTypes.UPDATE,
-                    ):
+                    if corpus is None:
                         return UpdateDocumentRelationship(
                             ok=False,
                             document_relationship=None,

@@ -51,11 +51,11 @@ class CorpusActionService(BaseService):
     _NOT_FOUND_MESSAGE = "Corpus action not found."
 
     @staticmethod
-    def with_readable_setup(user: Any, actions: Iterable[CorpusAction]) -> set[int]:
+    def with_readable_setup(user: Any, action_ids: Iterable[int]) -> set[int]:
         """The IDs of those whose instructions and tools ``user`` may read."""
         from opencontractserver.corpuses.models import CorpusAction
 
-        rows = CorpusAction.objects.filter(pk__in=[action.pk for action in actions])
+        rows = CorpusAction.objects.filter(pk__in=set(action_ids))
         return set(setups_shown(rows, user).values_list("pk", flat=True))
 
     @classmethod

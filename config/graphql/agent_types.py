@@ -56,12 +56,19 @@ from opencontractserver.corpuses.models import (
 from opencontractserver.corpuses.services import CorpusActionService
 
 
-def _may_read_setup(root, info) -> bool:
-    """Whether the viewer may do more than see the action and delete it."""
+def _may_read_setup(root, info, action_field="pk") -> bool:
+    """Whether the viewer may do more than see the action and delete it.
 
-    def load(actions):
-        shown = CorpusActionService.with_readable_setup(info.context.user, actions)
-        return dict.fromkeys(shown, True)
+    ``action_field`` leads from ``root`` to the ID of its action, for what a run of it
+    recorded.
+    """
+
+    def load(rows):
+        actions = {row.pk: getattr(row, action_field) for row in rows}
+        shown = CorpusActionService.with_readable_setup(
+            info.context.user, actions.values()
+        )
+        return {pk: action in shown for pk, action in actions.items()}
 
     return bool(answer_for_page(root, info, "setup of an action", load))
 
@@ -912,12 +919,19 @@ AgentConfigurationTypeConnection = make_connection_types(
 
 
 def _resolve_AgentActionResultType_tools_executed(root, info):
-    """Resolve tools_executed as a list of JSON objects."""
+    """The calls of the run, for whoever may read the tools of its action."""
+    if not _may_read_setup(root, info, "corpus_action_id"):
+        return []
     return root.tools_executed or []
 
 
 def _resolve_AgentActionResultType_execution_metadata(root, info):
-    """Resolve execution_metadata as JSON dict."""
+    """A copy of the setup of the action: its tools and its agent, by name.
+
+    Whoever can read the corpus reads the result, but not the setup.
+    """
+    if not _may_read_setup(root, info, "corpus_action_id"):
+        return {}
     return root.execution_metadata or {}
 
 

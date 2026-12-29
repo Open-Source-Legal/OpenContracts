@@ -234,7 +234,9 @@ class ReadCorpusCamlArticleTests(TransactionTestCase):
         empty_corpus = Corpus.objects.create(
             title="Empty CAML Corpus", creator=self.owner, is_public=False
         )
-        empty_corpus.add_document(document=empty_doc, user=self.owner)
+        _, _, path = empty_corpus.add_document(document=empty_doc, user=self.owner)
+        path.path = "Readme.CAML"
+        path.save(update_fields=["path"])
 
         result = _read_corpus_caml_article(
             corpus_id=empty_corpus.id, author_id=self.owner.id

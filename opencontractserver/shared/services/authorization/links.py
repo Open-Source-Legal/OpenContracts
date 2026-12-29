@@ -35,16 +35,14 @@ def document_link_writable(user, action):
     )
 
 
-def can_access_document_link(user, link, action, **options):
+def can_access_document_link(user, link, action):
     """The same for one loaded link. Creating it gives its author no right to it."""
     if action == P.READ:
         rows = type(link).objects.filter(pk=link.pk)
         return document_links(rows, user).exists()
     parents = (link.source_document, link.target_document, link.corpus)
     return all(
-        parent.user_can(user, action, **options)
-        for parent in parents
-        if parent is not None
+        parent.user_can(user, action) for parent in parents if parent is not None
     )
 
 

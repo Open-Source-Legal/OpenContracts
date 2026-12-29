@@ -275,6 +275,8 @@ class BackfillIntelligenceBlockCommandTests(TestCase):
 
     @classmethod
     def setUpTestData(cls):
+        # A migration makes personal corpuses for the users that it finds.
+        Corpus.objects.all().delete()
         cls.user = User.objects.create_user(username="backfill-user", password="x")
 
     def _make_corpus(self, title: str) -> Corpus:

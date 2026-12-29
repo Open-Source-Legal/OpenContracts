@@ -75,7 +75,7 @@ from opencontractserver.notifications.models import (
     Notification,
     NotificationTypeChoices,
 )
-from opencontractserver.shared.services.authorization.corpuses import (
+from opencontractserver.shared.services.authorization.imports import (
     annotated_import_target,
 )
 from opencontractserver.tasks.export_tasks_v2 import build_corpus_v2_zip

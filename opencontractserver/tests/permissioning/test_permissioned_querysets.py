@@ -559,9 +559,11 @@ class CorpusGetDocumentsAndCountTest(TestCase):
             is_public=False,
             file_type=MARKDOWN_MIME_TYPE,
         )
-        self.caml_doc, _, _ = self.corpus.add_document(
+        self.caml_doc, _, path = self.corpus.add_document(
             document=source_caml, user=self.owner
         )
+        path.path = "Readme.CAML"
+        path.save(update_fields=["path"])
 
     def test_get_documents_excludes_caml_by_default(self):
         """_get_active_documents() without include_caml excludes markdown files."""
@@ -1056,7 +1058,7 @@ class GroupObjectPermissionVisibilityTest(TestCase):
     must honour *group* object-permissions, not just *user* ones.
 
     ``Manager.user_can`` resolves group grants: ``can_access``
-    runs with ``include_group_permissions=True``. Before the fix, the
+    asks for both. Before the fix, the
     ``PermissionQuerySet`` / ``DocumentQuerySet`` / ``AnnotationQuerySet``
     bodies in ``shared/QuerySets.py`` only joined the *user*
     object-permission table, so a user whose sole READ grant was via a

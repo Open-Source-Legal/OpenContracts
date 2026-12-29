@@ -208,6 +208,8 @@ Use `BaseService.get_or_none`, `roles.py::owned_rows` for what stays with the
 author, or a named policy. `CHECKED_AFTER_LOOKUP` and `CHECKED_FOR_THE_USER`
 (`opencontractserver/tests/architecture/test_authorization_consumers.py`) name the
 functions whose lookups are checked elsewhere, and say where. Those lists only shrink.
+Checking a row is the work of a service, so `CHECKED_BY_THE_SERVICE` may grow: put a new
+lookup under the heading that says why it is safe.
 
 The scan is `architecture_audit.py::lookups_without_policy`. These pass, so look at them
 in review:

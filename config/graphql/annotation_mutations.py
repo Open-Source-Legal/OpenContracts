@@ -69,11 +69,13 @@ from opencontractserver.constants.annotations import (
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.shared.services.authorization.annotations import (
-    can_use_label,
     creation_parents,
     valid_endpoints,
 )
-from opencontractserver.shared.services.authorization.corpuses import can_ensure_label
+from opencontractserver.shared.services.authorization.labels import (
+    can_ensure_label,
+    can_use_label,
+)
 from opencontractserver.shared.services.authorization.roles import authored
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import LabelType, PermissionTypes
@@ -1097,18 +1099,10 @@ def _mutate_RemoveAnnotation(payload_cls, root, info, annotation_id):
 
         # IDOR-safe fetch via the service layer — unified error message
         # for not found and not permitted prevents enumeration.
-        annotation_obj = BaseService.get_or_none(Annotation, annotation_pk, user)
+        annotation_obj = BaseService.get_or_none(
+            Annotation, annotation_pk, user, PermissionTypes.DELETE
+        )
         if annotation_obj is None:
-            return payload_cls(
-                ok=False,
-                message="Annotation not found or you do not have permission to access it",
-            )
-
-        # Check if user has permission to delete this annotation; the
-        # service helper delegates to the manager which understands
-        # privacy-aware permissions for annotations created by analyses
-        # or extracts.
-        if BaseService.require_permission(annotation_obj, user, PermissionTypes.DELETE):
             return payload_cls(
                 ok=False,
                 message="Annotation not found or you do not have permission to access it",
@@ -1490,19 +1484,10 @@ def _mutate_RemoveRelationship(payload_cls, root, info, relationship_id):
         relationship_pk = from_global_id(relationship_id)[1]
 
         # IDOR-safe fetch via the service layer.
-        relationship_obj = BaseService.get_or_none(Relationship, relationship_pk, user)
+        relationship_obj = BaseService.get_or_none(
+            Relationship, relationship_pk, user, PermissionTypes.DELETE
+        )
         if relationship_obj is None:
-            return payload_cls(
-                ok=False,
-                message="Relationship not found or you do not have permission to access it",
-            )
-
-        # Check if user has permission to delete this relationship.
-        if BaseService.require_permission(
-            relationship_obj,
-            user,
-            PermissionTypes.DELETE,
-        ):
             return payload_cls(
                 ok=False,
                 message="Relationship not found or you do not have permission to access it",
@@ -1582,10 +1567,10 @@ def _mutate_UpdateRelationship(
     not_found_msg = "Relationship not found or you do not have permission to access it"
     try:
         relationship_pk = from_global_id(relationship_id)[1]
-        relationship = BaseService.get_or_none(Relationship, relationship_pk, user)
-        if relationship is None or BaseService.require_permission(
-            relationship, user, PermissionTypes.UPDATE
-        ):
+        relationship = BaseService.get_or_none(
+            Relationship, relationship_pk, user, PermissionTypes.UPDATE
+        )
+        if relationship is None:
             return payload_cls(
                 ok=False,
                 relationship=None,
@@ -1891,10 +1876,10 @@ def _mutate_CreateNote(
                 raise Corpus.DoesNotExist
             document, corpus = parents
         else:
-            document = BaseService.get_or_none(Document, document_pk, user)
-            if document is None or BaseService.require_permission(
-                document, user, PermissionTypes.CREATE
-            ):
+            document = BaseService.get_or_none(
+                Document, document_pk, user, PermissionTypes.CREATE
+            )
+            if document is None:
                 raise Document.DoesNotExist
             corpus = None
 

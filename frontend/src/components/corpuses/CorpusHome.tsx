@@ -1,5 +1,5 @@
-import React, { useMemo } from "react";
-import { useReactiveVar, useQuery } from "@apollo/client";
+import React from "react";
+import { useReactiveVar } from "@apollo/client";
 import { useLocation, useNavigate } from "react-router-dom";
 import styled from "styled-components";
 import { Compass, LayoutDashboard } from "lucide-react";
@@ -10,12 +10,7 @@ import {
   navigateToDiscussionThread,
 } from "../../utils/navigationUtils";
 import { CorpusType } from "../../types/graphql-api";
-import {
-  GET_CORPUS_ARTICLE,
-  GetCorpusArticleInput,
-  GetCorpusArticleOutput,
-} from "../../graphql/queries";
-import { CAML_ARTICLE_FILENAME } from "../../assets/configurations/constants";
+import { useCorpusArticle } from "../../hooks/useCorpusArticle";
 import { OS_LEGAL_COLORS } from "../../assets/configurations/osLegalStyles";
 import { CorpusLandingView } from "./CorpusHome/CorpusLandingView";
 import { CorpusDetailsView } from "./CorpusHome/CorpusDetailsView";
@@ -133,22 +128,7 @@ export const CorpusHome: React.FC<CorpusHomeProps> = ({
   // Detect whether the corpus has a Readme.CAML article.
   // When it does and we're on the default landing view, the article becomes
   // the home page with floating controls overlaid.
-  const articleQueryVars = useMemo<GetCorpusArticleInput>(
-    () => ({
-      corpusId: corpus.id,
-      title: CAML_ARTICLE_FILENAME,
-    }),
-    [corpus.id]
-  );
-
-  const { data: articleData, loading: articleLoading } = useQuery<
-    GetCorpusArticleOutput,
-    GetCorpusArticleInput
-  >(GET_CORPUS_ARTICLE, { variables: articleQueryVars });
-
-  const hasArticle =
-    (articleData?.documents?.edges?.length ?? 0) > 0 &&
-    !!articleData?.documents?.edges[0]?.node?.txtExtractFile;
+  const { hasArticle, loading: articleLoading } = useCorpusArticle(corpus.id);
 
   // Handle switching to details view
   const handleViewDetails = () => {

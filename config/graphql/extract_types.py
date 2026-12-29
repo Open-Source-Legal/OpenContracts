@@ -28,10 +28,12 @@ carry the ported business logic. See config/graphql_new/manifest.json.
 from __future__ import annotations
 
 import datetime
-from collections import Counter
+from collections import Counter, defaultdict
+from copy import copy
 from typing import Annotated, Any
 
 import strawberry
+from django.db.models import prefetch_related_objects
 
 from config.graphql import enums
 from config.graphql._util import coerce_enum, coerce_str, strip_unset
@@ -1142,7 +1144,7 @@ class ExtractType(Node):
         ] = strawberry.UNSET,
     ) -> list[DatacellType | None] | None:
         kwargs = strip_unset({"limit": limit, "offset": offset})
-        return _resolve_ExtractType_full_datacell_list(self, info, **kwargs)
+        return as_page(_resolve_ExtractType_full_datacell_list(self, info, **kwargs))
 
     @strawberry.field(name="fullDocumentList")
     def full_document_list(
@@ -1214,6 +1216,7 @@ register_type(
     ExtractType,
     model=Extract,
     get_node=_get_node_ExtractType,
+    batch_fk=True,
     get_queryset=lambda rows, info: rows.filter(
         pk__in=extract_details(info.context.user)
     ),
@@ -1230,11 +1233,13 @@ def _resolve_FieldsetType_in_use(root, info):
 
     Returns True if the fieldset is used in any extract that has started.
     """
-    return (
-        apply_type_get_queryset("ExtractType", root.extracts.all(), info)
-        .filter(started__isnull=False)
-        .exists()
-    )
+
+    def load(fieldsets):
+        started = Extract.objects.filter(fieldset__in=fieldsets, started__isnull=False)
+        shown = apply_type_get_queryset("ExtractType", started, info)
+        return dict.fromkeys(shown.values_list("fieldset_id", flat=True), True)
+
+    return bool(answer_for_page(root, info, "in use", load))
 
 
 def _resolve_FieldsetType_full_column_list(root, info):
@@ -1654,17 +1659,56 @@ def _resolve_DatacellType_full_source_list(root, info):
     Port of DatacellType.resolve_full_source_list
     """
     # Deferred, like the services above, to keep the import graph flat.
+    from opencontractserver.annotations.models import Annotation
     from opencontractserver.annotations.services import AnnotationService
 
-    sources = apply_type_get_queryset("AnnotationType", root.sources.all(), info)
-    # A cited passage opens in the document and corpus of the cell.
-    return sources.select_related("structural_set").prefetch_related(
-        AnnotationService.structural_document_prefetch(
-            user=info.context.user,
-            corpus_id=root.extract.corpus_id if root.extract else None,
-            document_id=root.document_id,
+    def load(cells):
+        links = Datacell.sources.through.objects.filter(datacell__in=cells)
+        cited = defaultdict(list)
+        for cell_id, annotation_id in links.order_by("annotation_id").values_list(
+            "datacell_id", "annotation_id"
+        ):
+            cited[cell_id].append(annotation_id)
+        shown = apply_type_get_queryset(
+            "AnnotationType",
+            Annotation.objects.filter(
+                pk__in={pk for ids in cited.values() for pk in ids}
+            ),
+            info,
         )
-    )
+        shown = shown.select_related("structural_set", "document")
+        rows = {row.pk: row for row in shown}
+        sources = {
+            cell.pk: [copy(rows[pk]) for pk in cited[cell.pk] if pk in rows]
+            for cell in cells
+        }
+        # A cited passage opens in the document and corpus of its cell. Several documents
+        # can share parser output, so each cell has the set of it to itself. A page has
+        # one corpus, because it tells the documents apart by ID alone.
+        viewed = defaultdict(list)
+        for cell in cells:
+            corpus_id = cell.extract.corpus_id if cell.extract else None
+            for row in sources[cell.pk]:
+                row.structural_set = copy(row.structural_set)
+                viewed[corpus_id].append((row, cell.document_id))
+        for corpus_id, found in viewed.items():
+            parsed = [pair for pair in found if pair[0].structural_set is not None]
+            prefetch_related_objects(
+                [row for row, _ in parsed],
+                AnnotationService.structural_document_prefetch(
+                    user=info.context.user,
+                    corpus_id=corpus_id,
+                    document_id={document_id for _, document_id in parsed},
+                ),
+            )
+            for row, document_id in parsed:
+                loaded = row.structural_set.documents.all()
+                # What Django keeps for ``prefetch_related``, without the other copies.
+                loaded._result_cache = [doc for doc in loaded if doc.pk == document_id]
+            as_page(row for row, _ in found)
+        return sources
+
+    return answer_for_page(root, info, "sources", load) or []
 
 
 @strawberry.type(name="DatacellType")
@@ -2652,6 +2696,7 @@ register_type(
     AnalysisType,
     model=Analysis,
     get_node=_get_node_AnalysisType,
+    batch_fk=True,
     get_queryset=lambda rows, info: rows.filter(
         pk__in=analysis_details(info.context.user)
     ),

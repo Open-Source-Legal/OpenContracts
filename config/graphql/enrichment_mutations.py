@@ -232,16 +232,11 @@ def _mutate_RunCorpusEnrichmentMutation(
                 analyses=[],
             )
 
-        # ---- Corpus visibility gate: must run before ANY branch that could
-        # leak corpus-specific state (e.g. "a job is already running") to a
-        # caller who cannot even see the corpus. Without this, a user with no
-        # access to ``corpus_pk`` could use the duplicate-job guard below as an
-        # oracle: the error message differs depending on whether an active
-        # analysis exists on a corpus they have never been granted READ on.
-        # ``start_document_analysis`` re-checks visibility (and UPDATE) later;
-        # that is intentional defence-in-depth, not redundant guarding — this
-        # gate only proves the caller may observe the corpus's state at all.
-        if CorpusService.get_or_none(Corpus, corpus_pk, user) is None:
+        # Before ANY branch that tells something about the corpus, such as that a job
+        # is already running, and before anything is written. Seeing an analysis takes
+        # READ on it, so READ on the corpus is not enough to hear of one.
+        # ``start_document_analysis`` asks again.
+        if AnalysisLifecycleService.runnable_corpus(user, corpus_pk) is None:
             return payload_cls(
                 ok=False,
                 partial=False,

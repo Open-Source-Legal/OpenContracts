@@ -12,7 +12,8 @@ import { MemoryRouter } from "react-router-dom";
 import { Provider } from "jotai";
 
 import { CamlArticleEditor } from "../src/components/corpuses/CamlArticleEditor";
-import { GET_CORPUS_ARTICLE, GET_EXTRACTS } from "../src/graphql/queries";
+import { GET_EXTRACTS } from "../src/graphql/queries";
+import { corpusArticleMock } from "./utils/corpusArticleMock";
 
 const SAMPLE_CAML_CONTENT = `---
 version: "1.0"
@@ -30,51 +31,18 @@ This is a test article.
 `;
 
 /** Mock: no existing article (new article flow) */
-const noArticleMock: MockedResponse = {
-  request: {
-    query: GET_CORPUS_ARTICLE,
-    variables: { corpusId: "test-corpus-1", title: "Readme.CAML" },
-  },
-  result: {
-    data: {
-      documents: {
-        edges: [],
-        __typename: "DocumentTypeConnection",
-      },
-    },
-  },
-};
+const noArticleMock: MockedResponse = corpusArticleMock({
+  id: "test-corpus-1",
+});
 
 /** Mock: existing article */
-const existingArticleMock: MockedResponse = {
-  request: {
-    query: GET_CORPUS_ARTICLE,
-    variables: { corpusId: "test-corpus-1", title: "Readme.CAML" },
-  },
-  result: {
-    data: {
-      documents: {
-        edges: [
-          {
-            node: {
-              id: "doc-article-1",
-              title: "Readme.CAML",
-              txtExtractFile: null, // Will be overridden by route mock
-              modified: "2024-01-15T12:00:00Z",
-              creator: {
-                email: "test@example.com",
-                __typename: "UserType",
-              },
-              __typename: "DocumentType",
-            },
-            __typename: "DocumentTypeEdge",
-          },
-        ],
-        __typename: "DocumentTypeConnection",
-      },
-    },
-  },
-};
+const existingArticleMock: MockedResponse = corpusArticleMock(
+  { id: "test-corpus-1" },
+  {
+    id: "doc-article-1",
+    txtExtractFile: null, // Will be overridden by route mock
+  }
+);
 
 /** Mock: corpus extracts for the extract picker dropdown */
 const extractsMock: MockedResponse = {

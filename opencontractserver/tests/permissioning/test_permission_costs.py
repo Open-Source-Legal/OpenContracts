@@ -64,11 +64,6 @@ class PermissionCostTests(TestCase):
         self.assertEqual(
             names, {"create_corpus", "read_corpus", "update_corpus", "comment_corpus"}
         )
-        with self.assertNumQueries(1):
-            names = get_users_permissions_for_obj(
-                self.member, corpus, include_group_permissions=False
-            )
-        self.assertEqual(names, {"create_corpus", "read_corpus"})
 
     def test_a_check_and_a_list_agree_on_group_grants(self):
         for action, expected in ((P.READ, True), (P.UPDATE, True), (P.DELETE, False)):

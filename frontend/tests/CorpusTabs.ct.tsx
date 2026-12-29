@@ -40,13 +40,13 @@ import {
   GET_CORPUS_ACTIONS,
   GET_CORPUS_ENGAGEMENT_METRICS,
   GET_BADGES,
-  GET_CORPUS_ARTICLE,
 } from "../src/graphql/queries";
 import { REMOVE_DOCUMENTS_FROM_CORPUS } from "../src/graphql/mutations";
 import { GET_CORPUS_MEMORY } from "../src/graphql/corpusMemory";
 import { CorpusType } from "../src/types/graphql-api";
 import { DEFAULT_LIST_PAGE_SIZE } from "../src/assets/configurations/constants";
 import { docScreenshot, releaseScreenshot } from "./utils/docScreenshot";
+import { corpusArticleMock } from "./utils/corpusArticleMock";
 
 /* -------------------------------------------------------------------------- */
 /* Mock Data Factories                                                         */
@@ -639,24 +639,6 @@ const createCorpusActionsMock = (corpusId: string): MockedResponse => ({
   },
 });
 
-const createArticleMock = (corpusId: string): MockedResponse => ({
-  request: {
-    query: GET_CORPUS_ARTICLE,
-    variables: {
-      corpusId,
-      title: "Readme.CAML",
-    },
-  },
-  result: {
-    data: {
-      documents: {
-        edges: [],
-        __typename: "DocumentTypeConnection",
-      },
-    },
-  },
-});
-
 const createEmptyDocumentsMock = (): MockedResponse => ({
   request: {
     query: GET_DOCUMENTS,
@@ -698,8 +680,8 @@ const createAllTabMocks = (corpus: CorpusType): MockedResponse[] => [
   createEngagementMetricsMock(corpus.id),
   createMemoryMock(corpus.id),
   createEmptyDocumentsMock(),
-  createArticleMock(corpus.id),
-  createArticleMock(corpus.id),
+  corpusArticleMock(corpus),
+  corpusArticleMock(corpus),
 ];
 
 /* -------------------------------------------------------------------------- */

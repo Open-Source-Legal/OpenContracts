@@ -263,6 +263,8 @@ class TestUpdateAllCorpusEngagementMetricsTask(TestCase):
     @classmethod
     def setUpTestData(cls):
         """Create test data."""
+        # A migration makes personal corpuses for the users that it finds.
+        Corpus.objects.all().delete()
         cls.user = User.objects.create_user(
             username="batch_user",
             password="testpass123",

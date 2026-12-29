@@ -916,6 +916,8 @@ class TestSearchAgentsForMention(TestCase):
     def setUp(self):
         """Set up test client and data."""
         self.graphene_client = Client(schema)
+        # Migrations make global agents.
+        AgentConfiguration.objects.all().delete()
 
         self.admin_user = User.objects.create_user(
             username="mention_search_admin",

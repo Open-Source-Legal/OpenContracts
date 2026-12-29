@@ -16,6 +16,7 @@ import itertools
 from functools import lru_cache
 
 from django import forms
+from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils.translation import gettext_lazy as _
@@ -26,7 +27,16 @@ from django_filters.filterset import (
     FilterSet,
 )
 
-from opencontractserver.utils.ids import from_global_id
+from opencontractserver.shared.services.base import BaseService
+from opencontractserver.utils.ids import from_global_id, primary_key
+
+
+def visible_rows(filterset: FilterSet, model: type[models.Model]) -> models.QuerySet:
+    """What the caller may see of ``model``.
+
+    A filter that names another object must not tell whether a hidden one matches.
+    """
+    return BaseService.filter_visible(model, getattr(filterset.request, "user", None))
 
 
 def to_camel_case(snake_str: str) -> str:
@@ -95,6 +105,23 @@ class GlobalIDFilter(Filter):
         return super().filter(qs, _id)
 
 
+class VisibleReferenceFilter(Filter):
+    """Filter by the ID of a related row, which the caller must be able to see.
+
+    A bare number works too, because these arguments used to take nothing else.
+    """
+
+    field_class = forms.CharField
+
+    def filter(self, qs, value):
+        if not value:
+            return qs
+        relation = self.field_name.removesuffix("__id")
+        related = qs.model._meta.get_field(relation).related_model
+        named = visible_rows(self.parent, related).filter(pk=primary_key(value))
+        return qs.filter(**{f"{relation}__in": named})
+
+
 class GlobalIDMultipleChoiceFilter(MultipleChoiceFilter):
     field_class = GlobalIDMultipleChoiceField
 
@@ -135,10 +162,22 @@ def setup_filterset(filterset_class: type) -> type:
 
 def filterset_factory(model: type, fields: dict) -> type:
     """Create a FilterSet for ``model`` from a graphene-django
-    ``filter_fields`` mapping (port of ``custom_filterset_factory``)."""
+    ``filter_fields`` mapping (port of ``custom_filterset_factory``).
+
+    A row can be shown to somebody who may not see all that it refers to. So an ID
+    behind a relation, such as ``document__id``, matches only what the caller can see.
+    Who made a row is always shown.
+    """
+    named = {
+        name: VisibleReferenceFilter(field_name=name)
+        for name in fields
+        if name.endswith("__id")
+        and model._meta.get_field(name.removesuffix("__id")).related_model  # type: ignore[attr-defined]
+        is not get_user_model()
+    }
     meta_class = type("Meta", (object,), {"model": model, "fields": fields})
     return type(
         f"{model._meta.object_name}FilterSet",  # type: ignore[attr-defined]
         (FilterSet, GrapheneFilterSetMixin),
-        {"Meta": meta_class},
+        {"Meta": meta_class, **named},
     )

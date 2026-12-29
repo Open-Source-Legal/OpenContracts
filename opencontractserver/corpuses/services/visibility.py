@@ -139,7 +139,7 @@ class CorpusVisibilityService(BaseService):
                 rows.model.objects.filter(
                     pk__in=rows.values_list("pk", flat=True)
                 ).update(is_public=True)
-        logger.info("Published corpus %s", corpus_id)
+        cls.log_action("Published", corpus, publisher_id)
 
     @classmethod
     def publish_documents(cls, corpus_id: int | str, publisher_id: int) -> None:

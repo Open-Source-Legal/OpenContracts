@@ -24,6 +24,7 @@ from opencontractserver.constants.document_processing import (
 )
 from opencontractserver.shared.services.authorization import log_denial, one_of
 from opencontractserver.shared.services.authorization.corpus_actions import (
+    applies_to,
     can_use_resource,
     configuration_allowed,
 )
@@ -47,6 +48,7 @@ from opencontractserver.utils.text import truncate
 
 if TYPE_CHECKING:
     from opencontractserver.analyzer.models import Analysis
+    from opencontractserver.corpuses.models import Corpus
 
 logger = logging.getLogger(__name__)
 
@@ -169,6 +171,23 @@ class AnalysisLifecycleService(BaseService):
         )
 
     @classmethod
+    def runnable_corpus(cls, user: Any, corpus_pk: Any) -> Corpus | None:
+        """The corpus, if ``user`` may run an analyzer on it. ``None`` otherwise.
+
+        That takes UPDATE, because a run writes into the corpus. **Superusers may run
+        one on any corpus they can READ** (the retained admin runner privilege, see
+        docs/permissioning/consolidated_permissioning_guide.md). Ask before saying
+        anything about the runs of a corpus.
+        """
+        from opencontractserver.corpuses.models import Corpus
+
+        update = PermissionTypes.UPDATE
+        corpus = one_of(cls.filter_visible(Corpus, user), corpus_pk, user, update)
+        if corpus is None or site_admin(user):
+            return corpus
+        return None if cls.require_permission(corpus, user, update) else corpus
+
+    @classmethod
     def start_document_analysis(
         cls,
         user: Any,
@@ -181,10 +200,7 @@ class AnalysisLifecycleService(BaseService):
         """Start a document or corpus analysis using the specified analyzer.
 
         A run writes annotations, and for some analyzers references and labels,
-        into the corpus it is given, so the caller needs UPDATE there.
-        **Superusers may instead start one on any corpus they can READ** (the
-        retained admin runner privilege, see
-        docs/permissioning/consolidated_permissioning_guide.md). A document on
+        into the corpus it is given: see ``runnable_corpus``. A document on
         its own needs READ: those results are private to the analysis, see
         ``doc_analyzer_task``. A document given with a corpus must be in it.
 
@@ -200,7 +216,6 @@ class AnalysisLifecycleService(BaseService):
         malformed payload.
         """
         from opencontractserver.analyzer.models import Analyzer
-        from opencontractserver.corpuses.models import Corpus
         from opencontractserver.documents.models import Document
         from opencontractserver.tasks.corpus_tasks import process_analyzer
 
@@ -217,15 +232,8 @@ class AnalysisLifecycleService(BaseService):
                 return ServiceResult.failure(not_found_msg)
 
         if corpus_pk is not None:
-            # Single fetch: reuse the row for the UPDATE permission test instead
-            # of an .exists() probe followed by a second .get() for the same pk.
-            corpora = cls.filter_visible(Corpus, user)
-            corpus_obj = one_of(corpora, corpus_pk, user, PermissionTypes.UPDATE)
+            corpus_obj = cls.runnable_corpus(user, corpus_pk)
             if corpus_obj is None:
-                return ServiceResult.failure(not_found_msg)
-            if not site_admin(user) and cls.require_permission(
-                corpus_obj, user, PermissionTypes.UPDATE
-            ):
                 return ServiceResult.failure(not_found_msg)
             if (
                 document_pk is not None
@@ -282,7 +290,9 @@ class AnalysisLifecycleService(BaseService):
             return can_use_resource(user, analyzer, None)
         if not cls.is_readable(Corpus, corpus.pk, user):
             return False
-        if action is not None and action.disabled:
+        if action is not None and (
+            action.disabled or not applies_to(action, corpus.pk)
+        ):
             return False
         # An agent chooses the analyzer itself. Any other action names it.
         if action is not None and not action.is_agent_action:

@@ -482,10 +482,10 @@ def _mutate_CreateLabelForLabelsetMutation(
     # Phase D rule (#1658): READ is a precondition for UPDATE — the
     # IDOR-safe lookup helper enforces it; the explicit UPDATE check
     # below layers the write permission on top via the service layer.
-    labelset = BaseService.get_or_none(LabelSet, labelset_pk, info.context.user)
-    if labelset is None or BaseService.require_permission(
-        labelset, info.context.user, PermissionTypes.UPDATE
-    ):
+    labelset = BaseService.get_or_none(
+        LabelSet, labelset_pk, info.context.user, PermissionTypes.UPDATE
+    )
+    if labelset is None:
         logger.warning(
             "CreateLabelForLabelsetMutation: labelset not found or "
             "permission denied (labelset_id=%s)",
@@ -581,10 +581,10 @@ def _mutate_RemoveLabelsFromLabelsetMutation(
 
     user = info.context.user
     # Phase D rule (#1658): READ is a precondition for UPDATE.
-    labelset = BaseService.get_or_none(LabelSet, labelset_pk, user)
-    if labelset is None or BaseService.require_permission(
-        labelset, user, PermissionTypes.UPDATE
-    ):
+    labelset = BaseService.get_or_none(
+        LabelSet, labelset_pk, user, PermissionTypes.UPDATE
+    )
+    if labelset is None:
         logger.warning(
             "RemoveLabelsFromLabelsetMutation: labelset not found or "
             "permission denied (labelset_id=%s)",

@@ -1,7 +1,7 @@
 """What a delete takes along, and whether all of that may go.
 
 The right to delete a row says nothing about the rows that the database deletes with
-it. Labels have a rule of their own (``annotations.label_reaches_beyond``).
+it. Labels have a rule of their own (``labels.label_reaches_beyond``).
 """
 
 from functools import lru_cache

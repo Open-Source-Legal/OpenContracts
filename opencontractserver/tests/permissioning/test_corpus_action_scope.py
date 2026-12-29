@@ -235,7 +235,7 @@ class CorpusActionScopeTests(TestCase):
         self.assertFalse(self.listed_for(self.editor))
         self.assertFalse(self.delete_as(self.editor))
         self.assertFalse(self.delete_as(self.owner))
-        admin = User.objects.create_superuser(username="admin", password="x")
+        admin = User.objects.create_superuser(username="site-admin", password="x")
         self.assertFalse(self.delete_as(admin))
         grant(admin, self.corpus, [P.READ, P.UPDATE])
         self.assertTrue(self.delete_as(admin))

@@ -146,6 +146,7 @@ Each entry is keyed by the document filename (which must match a file in the ZIP
 | `labelled_text` | Annotation[] | yes | | List of text annotations |
 | `relationships` | Relationship[] | | | Document-scoped relationships (V1 style, within a single doc) |
 | `file_type` | string\|null | | yes | MIME type (e.g. `"application/pdf"`, `"text/plain"`) |
+| `pdf_file_hash` | string\|null | | yes | SHA-256 of the file. `document_ref` and `chat_with_document_hash` name the document by it, so give the hash that they use, even if the bytes in the archive have another one |
 | `structural_set_hash` | string\|null | | yes | Content hash referencing a key in `structural_annotation_sets` |
 
 ### PAWLs Format (`pawls_file_content`)
@@ -306,9 +307,9 @@ can reference. On import, existing sets with the same hash are reused (deduplica
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `document_ref` | string | yes | Reference to a document: its file hash, or its key in `annotated_docs` if it has no hash or another document has the same (`utils/export_v2.py::document_refs`) |
+| `document_ref` | string | yes | Reference to a document: its file hash, or its key in `annotated_docs` if it has no hash, another document has the same, or it has several live paths (`utils/export_v2.py::document_refs`) |
 | `folder_path` | string\|null | no | Full folder path if assigned (must match a folder's `path`) |
-| `path` | string | yes | Document path within the corpus |
+| `path` | string | yes | Document path within the corpus. The document with the live path `Readme.CAML` is the article of the corpus |
 | `version_number` | int | yes | Version number (1-based) |
 | `parent_version_number` | int\|null | no | Previous version's number |
 | `is_current` | bool | yes | Whether this is the active version |
@@ -349,7 +350,7 @@ can reference. On import, existing sets with the same hash are reused (deduplica
 | `created` | string | yes | ISO 8601 timestamp |
 | `modified` | string | yes | ISO 8601 timestamp |
 | `chat_with_document_id` | string\|null | no | Export-local doc ID (corpus-level if null) |
-| `chat_with_document_hash` | string\|null | no | The document, named as in `document_ref`. An import skips the conversation if the archive has no such document. If an older archive has several with that hash, the conversation becomes a private one of whoever imports it |
+| `chat_with_document_hash` | string\|null | no | The document, named as in `document_ref`. An import skips the conversation if the archive has no such document. If that is not certain, because several have this hash or one lacks `pdf_file_hash`, the conversation becomes a private one of whoever imports it |
 | `chat_with_corpus` | bool | yes | Whether this is a corpus-level conversation |
 
 ### ChatMessageExport (`messages.*`) — Optional
@@ -511,6 +512,12 @@ The importer enforces these limits (configurable via Django settings):
   target database, the existing set is reused rather than creating a duplicate.
 - **Corpus isolation**: Documents are copied into the corpus; edits within one
   corpus do not affect others.
+- **Article**: A corpus that has an article keeps it, and the import leaves out the
+  article of the archive, which `document_paths` identifies. The same goes for a corpus with
+  a description but no article. If the paths do not tell which document that is, every
+  markdown document titled `Readme.CAML` is left out
+  (`tasks/import_tasks_v2.py::_possible_articles`). Older archives can have the article at
+  `/documents/Readme.CAML`. A corpus that takes the article gets it at `Readme.CAML`.
 - **Vector embeddings are NOT exported** — they are regenerated on import
   because different deployments may use different embedding models.
 - **Timestamps**: `auto_now_add` timestamps on conversations and messages are

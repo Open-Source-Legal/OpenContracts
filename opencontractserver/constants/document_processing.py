@@ -10,18 +10,16 @@ AppRegistryNotReady errors during settings loading.
 # ingestion and in the parser pipeline for type detection.
 MARKDOWN_MIME_TYPE = "text/markdown"
 
-# Title used for the corpus-level CAML article — the "Readme.CAML" Markdown
-# document attached to a corpus that drives the citation-review tooling.
+# Path and title of the corpus-level CAML article — the "Readme.CAML" Markdown
+# document attached to a corpus that is its front page and drives the
+# citation-review tooling. Its path tells it apart
+# (``corpuses/models.py::CAML_ARTICLE_DOCUMENT_PATH_Q``): a document with the
+# same title anywhere else, such as the article of another corpus that somebody
+# filed in a folder, is an ordinary one.
 #
-# The frontend stores the same string under the name ``CAML_ARTICLE_FILENAME``
-# in ``frontend/src/assets/configurations/constants.ts`` because the
-# frontend treats the article as a synthetic file the user opens from the
-# document list (it sets ``Document.title = CAML_ARTICLE_FILENAME`` when
-# creating the row).  The backend treats it as a *title* — it queries
-# ``Document.objects.filter(title=CAML_ARTICLE_TITLE)``.  The two names
-# refer to the same literal value (``"Readme.CAML"``) and MUST stay in
-# sync; the rename divergence is intentional so each side reads naturally
-# in its own context.
+# ``CAML_ARTICLE_FILENAME`` in ``frontend/src/assets/configurations/constants.ts``
+# is the same string and MUST stay in sync: the article editor uploads the
+# article under that name (``document_imports/services.py::_article_path``).
 CAML_ARTICLE_TITLE = "Readme.CAML"
 
 # MIME type for Microsoft Word (DOCX) documents.
@@ -98,6 +96,14 @@ BLOB_HASH_CHUNK_BYTES = 1024 * 1024
 # Default path prefix for documents uploaded without explicit path
 # Used when generating document paths in corpus operations
 DEFAULT_DOCUMENT_PATH_PREFIX = "/documents"
+
+# Where the article of a corpus could be before it was told apart by its path.
+# Archives from then still have it there. Those of a corpus were moved by the
+# migration ``corpuses.0065_move_articles_to_their_path``.
+FORMER_CAML_ARTICLE_PATHS = (
+    f"{DEFAULT_DOCUMENT_PATH_PREFIX}/{CAML_ARTICLE_TITLE}",
+    f"/{CAML_ARTICLE_TITLE}",
+)
 
 # Pipeline components named by their full path are imported from below here only
 COMPONENT_IMPORT_ROOT = "opencontractserver."

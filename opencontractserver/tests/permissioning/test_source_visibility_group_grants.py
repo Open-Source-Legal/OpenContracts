@@ -6,7 +6,7 @@ only the USER object-permission tables, so a viewer whose analysis/extract
 grant arrived via a Django GROUP passed ``user_can`` (which resolves group
 grants by default) but never saw the private rows in lists — a
 filter/check parity drift. The gates now route through
-``opencontractserver.utils.source_visibility``, which joins the group
+``authorization/sources.py``, which joins the group
 object-permission tables.
 
 Manager-surface parity is pinned in ``test_authorization_invariants``;
@@ -202,7 +202,7 @@ class AnnotationServiceGroupGrantTestCase(TestCase):
 
     def test_gate_matches_queryset_visibility_for_non_creator(self):
         """Scoped parity pin for the documented sync contract between
-        ``apply_source_privacy_gate`` (the services' exclude shape) and the
+        ``source_visible`` (which the services filter with) and the
         positive-Q privacy gate inside ``AnnotationQuerySet.visible_to_user``.
 
         Since review round 17 the gate carries the same authenticated
@@ -215,14 +215,12 @@ class AnnotationServiceGroupGrantTestCase(TestCase):
         queryset membership reduces to the privacy verdict — the two shapes
         must agree exactly, before and after a source grant lands.
         """
-        from opencontractserver.utils.source_visibility import (
-            apply_source_privacy_gate,
+        from opencontractserver.shared.services.authorization.sources import (
+            source_visible,
         )
 
         def gate_verdict(user, ann) -> bool:
-            return apply_source_privacy_gate(
-                Annotation.objects.filter(pk=ann.pk), user
-            ).exists()
+            return Annotation.objects.filter(source_visible(user), pk=ann.pk).exists()
 
         def queryset_verdict(user, ann) -> bool:
             return Annotation.objects.visible_to_user(user).filter(pk=ann.pk).exists()

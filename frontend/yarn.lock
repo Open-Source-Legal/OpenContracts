@@ -52,27 +52,27 @@
     bind-event-listener "^3.0.0"
     raf-schd "^4.0.3"
 
-"@auth0/auth0-auth-js@^1.17.0":
-  version "1.18.0"
-  resolved "https://registry.yarnpkg.com/@auth0/auth0-auth-js/-/auth0-auth-js-1.18.0.tgz#c728323720b0f3bd051ecb7e254d59ce3d5c0d33"
-  integrity sha512-3O3fo2IdToP8x1ZlpQy9/hl37E7Xz1/+bFZR/nLwbmb+zXQT1UYFST1/YY0fqHnqHG2zxzJfBhZ/I0ACjKjY5g==
+"@auth0/auth0-auth-js@^1.19.0":
+  version "1.19.0"
+  resolved "https://registry.yarnpkg.com/@auth0/auth0-auth-js/-/auth0-auth-js-1.19.0.tgz#afe7fe75bfb7d934f12797c8665680d0816750ee"
+  integrity sha512-hMxxZ6i4vpPtKZ0NwvcSXx+y2m9SIGRQu+aAvVIRi3pzAze9w+kB+0zm+6q5/PPwY3qwrLcGZnyC+gv0aSfOJw==
   dependencies:
-    jose "^6.0.8"
-    openid-client "^6.8.0"
+    jose "^6.1.0"
+    openid-client "^6.9.1"
 
-"@auth0/auth0-react@^2.31.0":
-  version "2.31.0"
-  resolved "https://registry.yarnpkg.com/@auth0/auth0-react/-/auth0-react-2.31.0.tgz#e5395eba37bf0dae6908e693d7c70493b84f0ba3"
-  integrity sha512-5zjM9434fgZ/loFK3g/qBPqnuloqhAJ8QoxXybyAAfarTj1JpW2mr1AiPsmwiIJ4IXIgVZIbT0llRtI3r6s/xA==
+"@auth0/auth0-react@^2.32.0":
+  version "2.32.0"
+  resolved "https://registry.yarnpkg.com/@auth0/auth0-react/-/auth0-react-2.32.0.tgz#b7fdd4447a76486425b0c9909d5fd7320226df23"
+  integrity sha512-GzZY9IyMWjM4P7BMReSMU1aQb9Sm0Xv0eeauIDCSJQN8+40bYGbN9uy6adgelkFVSMhSeKTdBOapjuKVrLvK0g==
   dependencies:
-    "@auth0/auth0-spa-js" "^2.31.0"
+    "@auth0/auth0-spa-js" "^2.32.0"
 
-"@auth0/auth0-spa-js@^2.31.0":
-  version "2.31.0"
-  resolved "https://registry.yarnpkg.com/@auth0/auth0-spa-js/-/auth0-spa-js-2.31.0.tgz#357cfd79241a903e46b5eb1bb507c183eb7d2b47"
-  integrity sha512-/9HaDEuJtOm15IB1EyXMyvYr1b2IMzg6TvnVKgB0B592h9or2SH9/6w4vJnR2NkKoKYLk7aL9fQrTVIfHhHSNQ==
+"@auth0/auth0-spa-js@^2.32.0":
+  version "2.32.0"
+  resolved "https://registry.yarnpkg.com/@auth0/auth0-spa-js/-/auth0-spa-js-2.32.0.tgz#4423728c53c44f19549e66774bafce1f3c78af04"
+  integrity sha512-H7LxRXhIeIO3Psq8QfP3J1CzY1ulwFZjtTCJguZjvFdEFVkygbqvFKoBgdmW+pOCN5eYkTHRPF707ajj4hZg5w==
   dependencies:
-    "@auth0/auth0-auth-js" "^1.17.0"
+    "@auth0/auth0-auth-js" "^1.19.0"
     browser-tabs-lock "^1.3.0"
     dpop "^2.1.1"
     es-cookie "~1.3.2"
@@ -859,21 +859,21 @@
   dependencies:
     playwright "1.62.1"
 
-"@posthog/browser-common@^0.16.15":
-  version "0.16.15"
-  resolved "https://registry.yarnpkg.com/@posthog/browser-common/-/browser-common-0.16.15.tgz#52ff86b4c63051792e4fb5122d269c019f1c18f8"
-  integrity sha512-9YrdLom/iJe2Ly/HUYnHUwXp9PX2hISZym31PoscXAqrqDWgyTJi7tqH1Ghisq9E0oH3j3/STtx934JLhiLy6A==
+"@posthog/browser-common@^0.16.19":
+  version "0.16.19"
+  resolved "https://registry.yarnpkg.com/@posthog/browser-common/-/browser-common-0.16.19.tgz#2b80f477da11b813c12f311b447e36a0ff83748b"
+  integrity sha512-8xPcP87fhasNOA3Vn5PE6G16bqEXUHVCierRpYbiyoMnOpRUH7N/AejrggucFK+VyKqJ9HJGUjqW0IEP+Y28Ew==
   dependencies:
-    "@posthog/core" "^1.74.0"
+    "@posthog/core" "^1.74.5"
     "@posthog/types" "^1.430.2"
     dompurify "^3.5.0"
     fflate "^0.4.8"
     preact "^10.29.3"
 
-"@posthog/core@^1.74.0":
-  version "1.74.0"
-  resolved "https://registry.yarnpkg.com/@posthog/core/-/core-1.74.0.tgz#a7de72b7a61cbb618b14dacd0273d2406a9aff3c"
-  integrity sha512-QQpSwEfm7rV/ZLx+/u73T42FBfzGsbqH6A5KixApnWm6qFvfssSSTHq9kCM87s5FsYUw0R02NllrWsCrSqPLcQ==
+"@posthog/core@^1.74.5":
+  version "1.74.5"
+  resolved "https://registry.yarnpkg.com/@posthog/core/-/core-1.74.5.tgz#371e79eb3f54d0b2a72555cd1830157bd3e34077"
+  integrity sha512-B7tID2oO24Vk/+dhlDCx+JFOuDyWXynmkCroeH8XK5We/ONJrQxE7yniGHhpNtq/S+iIHSd7WI0RqYrFqvDkeg==
   dependencies:
     "@posthog/types" "^1.430.2"
 
@@ -2368,10 +2368,10 @@ attr-accept@^4.0.1:
   resolved "https://registry.yarnpkg.com/attr-accept/-/attr-accept-4.0.1.tgz#134f2d74acc8b86a931042a543b8450c8c0423d1"
   integrity sha512-rOKAGOwbnTUvwTL8rNA0hWnU3uX9tOI20di4KjR5I1ez/RJmnA37W3zz4EMxGC2YnI289yPjRy63CdAZeQFZ4Q==
 
-axios@^1.22.0:
-  version "1.22.0"
-  resolved "https://registry.yarnpkg.com/axios/-/axios-1.22.0.tgz#eeeb6dac0acfb33ad66680b68ab443f7a9b47f47"
-  integrity sha512-lVasoE0YvI6ep7jo1dAsukB7lV6VO7uqQZv03ylIc4g7Y2Vamnl0Fim+EBPgp24gUPgqbDXRAMvynAW4KK119g==
+axios@^1.23.0:
+  version "1.23.0"
+  resolved "https://registry.yarnpkg.com/axios/-/axios-1.23.0.tgz#7050cdbeb0e85d68621cb315f5a7eda988df9c0b"
+  integrity sha512-S/cGPf+AbgUwF3JU0/oGMEcYCKIcO7srHhHN+Y72g1cP/3pk/S0a7jF8plEXjc+d4QxmTshmK3m7tvSYnEYuCQ==
   dependencies:
     follow-redirects "^1.16.2"
     form-data "^4.0.6"
@@ -3877,15 +3877,20 @@ jest-util@30.5.1:
     graceful-fs "^4.2.11"
     picomatch "^4.0.3"
 
-jose@^6.0.8, jose@^6.2.18:
+jose@^6.1.0:
+  version "6.3.1"
+  resolved "https://registry.yarnpkg.com/jose/-/jose-6.3.1.tgz#3c46d409ff86f98dd90a33e0c33976f1199df2ef"
+  integrity sha512-mk93iX+xGxYGLrE4ClUZQ7ejfBIr6BO8ZZJ0/sFHlMAA1lJJRkVTN1eOOf+OWHvX6d0yEAixxyPOE7P6oZhOEg==
+
+jose@^6.2.18:
   version "6.3.0"
   resolved "https://registry.yarnpkg.com/jose/-/jose-6.3.0.tgz#2dfa63a74d88131f4a0ff1db641422e7fd733d74"
   integrity sha512-LlJZRLi7aBKfJWPFaikQ28HrxWWDU6a0j6zW0L/N+4rpZ5zdTWuf6QlBwGlsJufZuh/rajqt1Hx4JIZ6LaSqFg==
 
-jotai@^3.0.1, jotai@^3.1.0:
-  version "3.1.0"
-  resolved "https://registry.yarnpkg.com/jotai/-/jotai-3.1.0.tgz#e6b52a458c48fad449663ed81ea44c9f51af615f"
-  integrity sha512-WF8XycAynX1HqDuJuyG8RVqN/oXhXB6ZAbBXkvFt32zlpdlUMZT7I2jRbDqCOP42QCYmuBUiCfpWGl39o1sTfg==
+jotai@^3.0.1, jotai@^3.1.1:
+  version "3.1.1"
+  resolved "https://registry.yarnpkg.com/jotai/-/jotai-3.1.1.tgz#f879d0a81ed0b17f0ef159c40b337d506e938ca4"
+  integrity sha512-OZATUSwNk0hUXpfLyJ8MfWB+nV0a6KeYMTbPKgycteYXB7RzS4wChhJdYM1ZSAxc3s65gK1EIi5gZMhUZdHMWw==
 
 "js-tokens@^3.0.0 || ^4.0.0", js-tokens@^4.0.0:
   version "4.0.0"
@@ -4794,7 +4799,7 @@ obug@^3.0.0:
   resolved "https://registry.yarnpkg.com/obug/-/obug-3.0.0.tgz#2ddfc17d1c1dd8c825eebd127099da307c919299"
   integrity sha512-5vvB5+W7ePv+p3uqxi+RcW1XAzLW0/hxt3/4X4Lc4qHudzOhmBiBwOY6DRob4WnanAEGvNcLjF+KNOufrUoEQw==
 
-openid-client@^6.8.0:
+openid-client@^6.9.1:
   version "6.9.1"
   resolved "https://registry.yarnpkg.com/openid-client/-/openid-client-6.9.1.tgz#7dc06596d0d2f51fc492769fa0201b8849131206"
   integrity sha512-wysSRjtNRRpu1S/HCVaQ7LRPSNc42lhS1szB1SihVTcA2kAarpzKyvAd+sjFX41ky7iDblGerORC8ASwpt3zqA==
@@ -4989,13 +4994,13 @@ postcss@^8.5.23, postcss@^8.5.35:
     picocolors "^1.1.1"
     source-map-js "^1.2.1"
 
-posthog-js@^1.465.2:
-  version "1.467.2"
-  resolved "https://registry.yarnpkg.com/posthog-js/-/posthog-js-1.467.2.tgz#143ce00379753194a92b8a61bd3768df513377b6"
-  integrity sha512-Tj+dR9aSLTrCDpSsyIUCRz7u1F3N2BudjrfmVepWhaooyjbwLfjoVNFUkOdEUNWyPNP98X99/fKpC3hOFn5W5g==
+posthog-js@^1.467.13:
+  version "1.467.13"
+  resolved "https://registry.yarnpkg.com/posthog-js/-/posthog-js-1.467.13.tgz#243bb812d5a65363162c5fee60afa49f6c035827"
+  integrity sha512-zP9xIYxx6r3MKpFl3Qt7aGO9CAyTgQGDx12BoipLmY1QFGuzqPkTSBjODHyOA/SJSgYcumjkU2k+NcUlRtB7hg==
   dependencies:
-    "@posthog/browser-common" "^0.16.15"
-    "@posthog/core" "^1.74.0"
+    "@posthog/browser-common" "^0.16.19"
+    "@posthog/core" "^1.74.5"
     "@posthog/types" "^1.430.2"
     core-js "^3.49.0"
     dompurify "^3.5.0"
@@ -6122,10 +6127,10 @@ use-composed-ref@^1.3.0:
   resolved "https://registry.yarnpkg.com/use-composed-ref/-/use-composed-ref-1.4.0.tgz#09e023bf798d005286ad85cd20674bdf5770653b"
   integrity sha512-djviaxuOOh7wkj0paeO1Q/4wMZ8Zrnag5H6yBvzN7AKKe8beOaED9SF5/ByLqsku8NP4zQqsvM2u3ew/tJK8/w==
 
-use-debounce@^10.1.2:
-  version "10.1.2"
-  resolved "https://registry.yarnpkg.com/use-debounce/-/use-debounce-10.1.2.tgz#151a1f2fe2432ab3b9b59241883b9a2c1356bcfa"
-  integrity sha512-q+nNvuiazCf7pr1OAj/pnQQC7fR/pusukkaH0X7cWyAWyqt6E4/Pz4YGeI+6RtGTWkrucat2AHT9Pa5BDOfyXA==
+use-debounce@^10.1.3:
+  version "10.1.3"
+  resolved "https://registry.yarnpkg.com/use-debounce/-/use-debounce-10.1.3.tgz#205015940fd72f2d94cc0f403e7d62287e6b6ffd"
+  integrity sha512-lhvCO7O8m4vNztfFBL7I3Ox7XEXRgJ14md7Li6lHE3kWVEjLU2afCBD/uDCABJxxLDiAGcKWWHsKT+nV0IrBWg==
 
 use-isomorphic-layout-effect@^1.1.1, use-isomorphic-layout-effect@^1.2.0:
   version "1.2.1"

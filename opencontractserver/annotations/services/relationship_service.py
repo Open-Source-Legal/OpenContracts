@@ -13,10 +13,17 @@ from opencontractserver.annotations.services.annotation_service import (
     AnnotationService,
 )
 from opencontractserver.shared.services import BaseService
-from opencontractserver.shared.services.authorization.annotations import project_rights
-
-# ``source_visibility`` imports stay inside methods below: importing that module
-# at file load time creates Django app-loading cycles through models/managers.
+from opencontractserver.shared.services.authorization.annotation_rights import (
+    project_rights,
+)
+from opencontractserver.shared.services.authorization.annotations import (
+    corpus_rows,
+    document_rows,
+)
+from opencontractserver.shared.services.authorization.sources import (
+    extract_annotation_ids,
+    source_visible,
+)
 
 
 class RelationshipService(BaseService):
@@ -75,10 +82,6 @@ class RelationshipService(BaseService):
         ):
             return Relationship.objects.none()
 
-        from opencontractserver.shared.services.authorization.annotations import (
-            document_rows,
-        )
-
         qs = document_rows(
             Relationship,
             document,
@@ -104,10 +107,6 @@ class RelationshipService(BaseService):
             ).distinct()
 
         if extract_id is not None:
-            from opencontractserver.shared.services.authorization.sources import (
-                extract_annotation_ids,
-            )
-
             datacell_annotation_ids = visible_annotations.filter(
                 pk__in=extract_annotation_ids(user, extract_id, document_id)
             ).values("pk")
@@ -160,19 +159,11 @@ class RelationshipService(BaseService):
         ):
             return {"total": 0, "by_type": {}}
 
-        from opencontractserver.utils.source_visibility import (
-            apply_source_privacy_gate,
-        )
-
-        # Privacy gate (2026-06 audit): without it, the counts and label
-        # names of analysis-/extract-private relationships leaked into the
-        # aggregate for viewers who could not see the rows themselves.
+        # Counts and label names of rows from a private analysis or extract stay out,
+        # as the rows do.
         summary = (
-            apply_source_privacy_gate(
-                Relationship.objects.filter(
-                    document_id=document_id, corpus_id=corpus_id
-                ),
-                user,
+            Relationship.objects.filter(
+                source_visible(user), document_id=document_id, corpus_id=corpus_id
             )
             .values("relationship_label__text")
             .annotate(count=Count("id"))
@@ -206,9 +197,6 @@ class RelationshipService(BaseService):
         Separate analysis and extract restrictions still apply.
         """
         from opencontractserver.annotations.models import Annotation, Relationship
-        from opencontractserver.shared.services.authorization.annotations import (
-            corpus_rows,
-        )
 
         qs = corpus_rows(Relationship, user, corpus_id)
         if structural is not None:

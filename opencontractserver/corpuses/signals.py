@@ -400,13 +400,11 @@ def _is_readme_caml_document(doc: Document) -> bool:
     """Return ``True`` iff ``doc`` is a corpus Readme.CAML article.
 
     KNOWN FRAGILITY: this keys on the user-editable ``title`` + ``file_type``
-    rather than a structural marker. A user who renames their Readme.CAML doc
-    (or creates an unrelated ``text/markdown`` doc titled "Readme.CAML") would
-    trip these signals into a spurious cache refresh. The refresh is
-    idempotent and corpus-scoped (it re-derives from the current CAML head via
-    DocumentPath), so a false positive is wasteful but not corrupting. A
-    model-level flag (e.g. a ``Document.is_corpus_readme`` boolean) would
-    harden this; tracked as TODO(#1848).
+    rather than a structural marker. An unrelated ``text/markdown`` doc titled
+    "Readme.CAML" passes too, so callers also go by its path (see
+    ``_corpus_ids_owning_caml_doc``). A model-level flag (e.g. a
+    ``Document.is_corpus_readme`` boolean) would harden this; tracked as
+    TODO(#1848).
     """
     from opencontractserver.constants.document_processing import (
         CAML_ARTICLE_TITLE,
@@ -430,14 +428,17 @@ def _corpus_ids_owning_caml_doc(doc_id: int) -> list[int]:
 
     Only considers active (``is_current=True, is_deleted=False``)
     ``DocumentPath`` rows — a soft-deleted or historical path no longer
-    owns the doc as the corpus's CAML head.
+    owns the doc as the corpus's CAML head. Neither does one that is filed
+    elsewhere, such as the article of another corpus: a refresh would drop a
+    description that the corpus has from somewhere else.
     """
+    from opencontractserver.constants.document_processing import CAML_ARTICLE_TITLE
     from opencontractserver.documents.models import DocumentPath
 
     return list(
-        DocumentPath.objects.live(document_id=doc_id).values_list(
-            "corpus_id", flat=True
-        )
+        DocumentPath.objects.live(
+            document_id=doc_id, path=CAML_ARTICLE_TITLE
+        ).values_list("corpus_id", flat=True)
     )
 
 

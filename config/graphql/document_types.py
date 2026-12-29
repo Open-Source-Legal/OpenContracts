@@ -2165,7 +2165,9 @@ class DocumentType(Node):
         ]
     ):
         kwargs = strip_unset({"annotation_ids": annotation_ids, "corpus_id": corpus_id})
-        return _resolve_DocumentType_all_structural_annotations(self, info, **kwargs)
+        return as_page(
+            _resolve_DocumentType_all_structural_annotations(self, info, **kwargs)
+        )
 
     @strawberry.field(name="allAnnotations")
     def all_annotations(
@@ -2197,7 +2199,7 @@ class DocumentType(Node):
                 "is_structural": is_structural,
             }
         )
-        return _resolve_DocumentType_all_annotations(self, info, **kwargs)
+        return as_page(_resolve_DocumentType_all_annotations(self, info, **kwargs))
 
     @strawberry.field(name="allRelationships")
     def all_relationships(
@@ -2230,7 +2232,7 @@ class DocumentType(Node):
                 "is_structural": is_structural,
             }
         )
-        return _resolve_DocumentType_all_relationships(self, info, **kwargs)
+        return as_page(_resolve_DocumentType_all_relationships(self, info, **kwargs))
 
     @strawberry.field(name="allStructuralRelationships")
     def all_structural_relationships(
@@ -2256,7 +2258,9 @@ class DocumentType(Node):
         kwargs = strip_unset(
             {"relationship_ids": relationship_ids, "corpus_id": corpus_id}
         )
-        return _resolve_DocumentType_all_structural_relationships(self, info, **kwargs)
+        return as_page(
+            _resolve_DocumentType_all_structural_relationships(self, info, **kwargs)
+        )
 
     @strawberry.field(name="allDocRelationships")
     def all_doc_relationships(

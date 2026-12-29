@@ -65,8 +65,8 @@ from opencontractserver.pipeline.utils import (
 )
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization.annotations import export_rows
-from opencontractserver.shared.services.authorization.corpuses import can_ensure_label
 from opencontractserver.shared.services.authorization.ethical_walls import walled
+from opencontractserver.shared.services.authorization.labels import can_ensure_label
 from opencontractserver.types.dicts import (
     AnnotationLabelPythonType,
     BoundingBoxPythonType,

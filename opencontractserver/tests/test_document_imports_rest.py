@@ -517,8 +517,8 @@ class ImportServicesTests(TestCase):
 
     def test_import_document_for_user_honors_group_permission(self):
         """Phase E widening: ``import_document_for_user`` now routes the
-        EDIT gate through ``corpus.user_can(...)``, which defaults to
-        ``include_group_permissions=True``. Earlier permission checks
+        EDIT gate through ``corpus.user_can(...)``, which counts
+        grants to groups. Earlier permission checks
         defaulted group permissions off, so a user who only held
         ``update_corpus`` via a Django ``Group`` would have been blocked
         before Phase E. This pins the new behavior at the import-service

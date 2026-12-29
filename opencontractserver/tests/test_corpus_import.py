@@ -116,6 +116,8 @@ class TestCorpusImport(TestCase):
     fixtures_path = pathlib.Path(__file__).parent / "fixtures"
 
     def setUp(self):
+        # A migration makes labels for the default label set.
+        AnnotationLabel.objects.all().delete()
         self.user = User.objects.create_user(username="bob", password="12345678")
 
     def _run_import(self) -> Corpus:

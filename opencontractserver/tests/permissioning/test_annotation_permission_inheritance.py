@@ -536,7 +536,7 @@ class AnnotationPermissionInheritanceTestCase(TestCase):
     def test_active_corpus_document_inherits_read_only(self):
         from types import SimpleNamespace
 
-        from opencontractserver.shared.services.authorization.annotations import (
+        from opencontractserver.shared.services.authorization.annotation_rights import (
             parent_rights,
         )
 

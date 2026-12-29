@@ -2,12 +2,12 @@ import React from "react";
 import { test, expect } from "./utils/coverage";
 import { MockedResponse } from "@apollo/client/testing";
 import { CorpusesTestWrapper } from "./CorpusesTestWrapper";
+import { corpusArticleMock } from "./utils/corpusArticleMock";
 import {
   GET_CORPUSES,
   GET_CORPUS_METADATA,
   GET_DOCUMENTS,
   GET_CORPUS_STATS,
-  GET_CORPUS_ARTICLE,
 } from "../src/graphql/queries";
 import { GET_CORPUS_FOLDERS } from "../src/graphql/queries/folders";
 import { DEFAULT_LIST_PAGE_SIZE } from "../src/assets/configurations/constants";
@@ -610,35 +610,9 @@ test.describe("Metadata Workflow Integration", () => {
         },
       },
       // GET_CORPUS_ARTICLE - initial fetch
-      {
-        request: {
-          query: GET_CORPUS_ARTICLE,
-          variables: { corpusId, title: "Readme.CAML" },
-        },
-        result: {
-          data: {
-            documents: {
-              edges: [],
-              __typename: "DocumentTypeConnection",
-            },
-          },
-        },
-      },
+      corpusArticleMock(corpus),
       // GET_CORPUS_ARTICLE - refetch
-      {
-        request: {
-          query: GET_CORPUS_ARTICLE,
-          variables: { corpusId, title: "Readme.CAML" },
-        },
-        result: {
-          data: {
-            documents: {
-              edges: [],
-              __typename: "DocumentTypeConnection",
-            },
-          },
-        },
-      },
+      corpusArticleMock(corpus),
       // Document metadata datacells (empty initially, then populated after column creation)
       {
         request: {

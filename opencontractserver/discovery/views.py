@@ -26,10 +26,10 @@ from opencontractserver.constants.discovery import (
     MAX_SEARCH_RESULTS,
 )
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.documents.models import Document
 from opencontractserver.shared.QuerySets import is_live
 from opencontractserver.shared.services import BaseService
-from opencontractserver.shared.services.authorization.ethical_walls import scope_fence
+from opencontractserver.shared.services.authorization.corpuses import covered_paths
 from opencontractserver.shared.slug_utils import format_corpus_address
 
 try:
@@ -728,13 +728,10 @@ def sitemap_xml(request: HttpRequest) -> HttpResponse:
         SubElement(url_el, "priority").text = "0.8"
 
     # Public documents within those corpuses (via DocumentPath)
-    public_corpus_ids = [c.id for c in public_corpuses]
+    public_corpus_ids = {corpus.pk for corpus in public_corpuses}
     if public_corpus_ids:
         doc_paths = (
-            DocumentPath.objects.live(
-                scope_fence(AnonymousUser(), document="document"),
-                corpus_id__in=public_corpus_ids,
-            )
+            covered_paths(AnonymousUser(), public_corpus_ids)
             .select_related("document", "corpus")
             .order_by("-document__modified")[:1000]
         )

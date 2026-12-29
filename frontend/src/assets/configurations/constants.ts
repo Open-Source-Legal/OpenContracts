@@ -69,7 +69,9 @@ export const MENTION_SEARCH_MIN_CHARS = 2;
 export const MENTION_PREVIEW_LENGTH = 24;
 
 // CAML article configuration
-// The conventional document title for corpus articles (like GitHub's README)
+// The name under which the article editor uploads the article of a corpus (like
+// GitHub's README). To find the article use useCorpusArticle: other documents
+// can have the same title.
 export const CAML_ARTICLE_FILENAME = "Readme.CAML";
 // MIME type used by the backend for CAML/Markdown documents
 export const MARKDOWN_MIME_TYPE = "text/markdown";

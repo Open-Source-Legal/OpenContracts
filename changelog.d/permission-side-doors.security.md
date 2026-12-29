@@ -25,7 +25,7 @@
     ethical wall.
   - A label behind an ethical wall is left out of label lists in GraphQL and MCP, analyzer
     manifests and `smartLabelSearchOrCreate`. Agents and imports cannot use it by name
-    (`authorization/corpuses.py::unavailable_labels`).
+    (`authorization/labels.py::unavailable_labels`).
   - Exports and forks leave out unused labels that the exporter cannot see: those behind
     an ethical wall, and those of a label set that they cannot read
     (`authorization/labels.py::offered_labels`). Labels on exported rows stay.

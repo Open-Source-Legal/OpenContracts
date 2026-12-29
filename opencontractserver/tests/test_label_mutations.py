@@ -414,6 +414,8 @@ class CreateLabelForLabelsetMutationTestCase(TestCase):
         self.assertEqual(self.labelset.annotation_labels.count(), 0)
 
     def test_values_that_no_label_can_have_are_rejected(self) -> None:
+        # A migration makes labels for the default label set.
+        AnnotationLabel.objects.all().delete()
         for reason, values in {
             "Invalid color": {"color": "red;}"},
             "label_type": {"labelType": "METADATA_LABEL"},
@@ -515,6 +517,8 @@ class CreateLabelMutationTestCase(TestCase):
     """
 
     def setUp(self) -> None:
+        # A migration makes labels for the default label set.
+        AnnotationLabel.objects.all().delete()
         self.other = User.objects.create_user(username="other", password="x")
         self.user = User.objects.create_user(username="author", password="x")
 

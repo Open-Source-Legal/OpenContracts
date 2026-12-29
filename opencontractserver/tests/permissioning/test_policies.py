@@ -125,7 +125,7 @@ INDEPENDENT = {
     "notifications.notification",
     "users.assignment",
     "users.user",
-} - {"documents.document"}
+} - {"corpuses.corpus", "documents.document"}
 
 
 def build_rows(corpus, documents, creator) -> dict[str, Any]:

@@ -50,7 +50,11 @@ from config.graphql.core.relay import (
 )
 from config.graphql.core.scalars import GenericScalar, JSONString
 from config.graphql.custom_resolvers import requests_doc_type_labels
-from config.graphql.filters import AnnotationFilter, CorpusActionFilter
+from config.graphql.filters import (
+    AnnotationFilter,
+    CorpusActionFilter,
+    named_analyses,
+)
 from opencontractserver.agents.models import AgentConfiguration
 from opencontractserver.analyzer.models import Analyzer
 from opencontractserver.corpuses.models import (
@@ -62,6 +66,7 @@ from opencontractserver.corpuses.models import (
     CorpusGroup,
     CorpusVote,
 )
+from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.utils.auth import is_authenticated_user
@@ -99,9 +104,10 @@ def _resolve_CorpusType_readme_caml_document(root, info):
     Existing clients use mdDescription (URL) or descriptionPreview
     (text). New clients that need revision history or any other
     Document field can fetch it here. Resolves from the cached FK
-    — see spec §4.5.
+    — see spec §4.5. The front page and the article editor use it.
     """
-    return root.readme_caml_document
+    user = getattr(getattr(info, "context", None), "user", None)
+    return CorpusDocumentService.readable_article(user, root)
 
 
 def _resolve_CorpusType_icon(root, info):
@@ -189,8 +195,9 @@ def _resolve_CorpusType_all_annotation_summaries(root, info, **kwargs):
 
     if analysis_id:
         try:
-            analysis_pk = from_global_id(analysis_id)[1]
-            annotation_set = annotation_set.filter(analysis_id=analysis_pk)
+            annotation_set = annotation_set.filter(
+                analysis__in=named_analyses(info.context.user, analysis_id)
+            )
         except Exception as e:
             logger.warning(
                 f"Failed resolving analysis pk for corpus {root.id} with input graphene id"
@@ -1700,10 +1707,6 @@ def _get_queryset_CorpusType(queryset, info):
     visible_qs = BaseService.filter_visible_qs(queryset, user)
     # Prefetch the Readme.CAML FK so mdDescription / readmeCamlDocument
     # resolve in O(1) per row. See spec §4.5.
-    from opencontractserver.corpuses.services.corpus_documents import (
-        CorpusDocumentService,
-    )
-
     visible_qs = CorpusDocumentService.with_readme_caml_doc(visible_qs)
 
     # Annotate the viewer's vote in one Subquery per page so

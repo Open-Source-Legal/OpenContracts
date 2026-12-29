@@ -47,7 +47,7 @@ class AutomationCredentialAdminTests(TestCase):
 
     def setUp(self):
         User = get_user_model()
-        self.admin = User.objects.create_user(username="admin", is_superuser=True)
+        self.admin = User.objects.create_user(username="site-admin", is_superuser=True)
         self.principal = User.objects.create_user(
             username="service", is_profile_public=False
         )
