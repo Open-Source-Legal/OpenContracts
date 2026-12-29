@@ -159,8 +159,13 @@ class CorpusAccessTokenService(BaseService):
         if token is None:
             return ServiceResult.failure("Not found or permission denied.")
 
-        token.is_active = False
         with transaction.atomic():
+            # Two who revoke it at once leave one entry in the audit trail
+            # (``signals.py``), because the second waits and finds it revoked.
+            token.refresh_from_db(
+                from_queryset=CorpusAccessToken.objects.select_for_update()
+            )
+            token.is_active = False
             token.save(update_fields=["is_active"])
         cls.log_action("Revoked", token, user)
         return ServiceResult.success(None)

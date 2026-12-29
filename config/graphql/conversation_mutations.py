@@ -675,13 +675,14 @@ def _saved_message_markdown(chat_message, title: str, user) -> str:
     six months later, outside the thread that produced it, otherwise gives no
     indication of what it was answering or which corpus it drew on. People can
     keep reading a message of their own after they lose its thread or corpus, so
-    the header names only what ``user`` can still open.
+    the header names only what ``user`` can still open. They asked for neither, so the
+    audit trail does not say that they were refused.
     """
     conversation = BaseService.get_or_none(
-        Conversation, chat_message.conversation_id, user
+        Conversation, chat_message.conversation_id, user, attempt=False
     )
     corpus = conversation and BaseService.get_or_none(
-        Corpus, conversation.chat_with_corpus_id, user
+        Corpus, conversation.chat_with_corpus_id, user, attempt=False
     )
     created = chat_message.created or timezone.now()
 

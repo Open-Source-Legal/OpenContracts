@@ -1,0 +1,3 @@
+- **Saving a chat message no longer looks like an attempt to open its thread.** Whoever saved a message of their own after losing the thread or its corpus left a `read_refused` entry for it, although they asked only for the message (`config/graphql/conversation_mutations.py::_saved_message_markdown`).
+- **Two people who revoke the same upload token at once leave one entry in the audit trail**, and not two (`CorpusAccessTokenService.revoke_token`).
+- **`one_of` in an entry is the number of objects that an address fits**, also above `MAX_REFUSALS_AT_ONCE`, and the log says how many are not in the audit trail (`opencontractserver/shared/refusals.py::_meant_by`).

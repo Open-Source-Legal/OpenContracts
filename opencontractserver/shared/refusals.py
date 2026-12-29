@@ -245,11 +245,15 @@ class Refusals:
         ]
 
     def _meant_by(self, sought: list[_Sought]) -> dict[_Refusal, None]:
-        """The rows with these names. One name can fit the rows of several owners."""
+        """The rows with these names. One name can fit the rows of several owners.
+
+        All of them, also if they are more than ``_store`` keeps. It says how many it
+        left out, and ``one_of`` has to be right.
+        """
         meant: dict[_Refusal, None] = {}
         for user_id, rows, permission, via in sought:
             keys = without_tree_walk(rows).order_by("pk").values_list("pk", flat=True)
-            pks = list(keys[:MAX_REFUSALS_AT_ONCE])
+            pks = list(keys)
             for pk in pks:
                 refusal = _Refusal(user_id, rows.model, pk, permission)
                 meant[refusal] = None

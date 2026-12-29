@@ -329,7 +329,8 @@ Code that refuses a write asks one of these, which end in `log_denial`, `log_att
 | what a batch leaves out because the person cannot read it | `log_unseen` |
 
 Code that looks for one row to read uses one of these. The same lookup written out leaves no
-entry, and `tests/architecture/test_unseen_lookups.py` finds it:
+entry. `tests/architecture/test_unseen_lookups.py` finds the usual form, one chain such as
+`filter_visible(…).filter(pk=…).first()`, and not one that is spread over several statements:
 
 | To find | Use |
 | --- | --- |
@@ -345,8 +346,10 @@ entry, and `tests/architecture/test_unseen_lookups.py` finds it:
   over SSE beside the answer, and scripts at once.
 - `read_…` as the permission of a refused write says that the person could not even read
   what they wanted to use or change, for instance because of a wall. That is what a
-  mutation, an agent tool that writes or an MCP tool that writes did not find by ID or
-  address, if it fails. If it succeeds all the same, that is a refused read.
+  mutation, an agent tool that writes or an MCP tool that writes looked up by READ and did
+  not find by ID or address, if it fails. If it succeeds all the same, that is a refused
+  read. A lookup for the change itself names the change, whether or not the person can read
+  the row: `removeAnnotation` leaves `remove_annotation`.
 - A batch that leaves such rows out records them as refused writes although it succeeds
   (`log_unseen`). The answer stays the same, so it does not tell whether they exist.
 - An ID or address that belongs to no row leaves nothing. The exception is somebody who may
