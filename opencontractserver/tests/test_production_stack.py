@@ -73,6 +73,15 @@ class RoutingTests(SimpleTestCase):
         self.assertEqual(services["django-web"]["command"], "/start-web")
         self.assertEqual(services["django-web"]["image"], services["django"]["image"])
 
+    def test_the_frontend_is_reached_on_the_port_nginx_listens_on(self):
+        conf = (ROOT / "frontend/conf/conf.d/default.conf").read_text()
+        (port,) = re.findall(r"^\s*listen\s+(\d+);", conf, re.MULTILINE)
+        for name in ("traefik.yml", "traefik-ci.yml"):
+            with self.subTest(config=name):
+                http = yaml.safe_load((TRAEFIK / name).read_text())["http"]
+                (server,) = http["services"]["frontend"]["loadBalancer"]["servers"]
+                self.assertEqual(server["url"], f"http://frontend:{port}")
+
 
 class RateLimitTests(SimpleTestCase):
     def _limits(self, name: str) -> tuple[dict, dict]:
