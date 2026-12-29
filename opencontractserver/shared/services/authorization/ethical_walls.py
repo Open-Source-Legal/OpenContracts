@@ -183,6 +183,38 @@ def walled_rows(model: type[Model], user: Any, action: P = P.READ) -> QuerySet:
     return without_tree_walk(model._base_manager.filter(closed))
 
 
+# What has no rights of its own and answers for its corpus and document, with the lookups
+# from the row to what it answers for. The rules of these models ask about the walls around
+# all of it, also around the run that made the row.
+_MATTER = {"corpus": "corpuses.Corpus", "document": "documents.Document"}
+_SOURCES = {
+    "created_by_analysis": "analyzer.Analysis",
+    "created_by_extract": "extracts.Extract",
+}
+_PARTS_OF_A_MATTER: dict[str, dict[str, str]] = {
+    "annotations.Annotation": {**_MATTER, **_SOURCES},
+    "annotations.Relationship": {**_MATTER, **_SOURCES},
+    "annotations.CorpusReference": {"corpus": "corpuses.Corpus"},
+    "corpuses.CorpusFolder": {"corpus": "corpuses.Corpus"},
+    "documents.DocumentRelationship": {
+        "corpus": "corpuses.Corpus",
+        "source_document": "documents.Document",
+        "target_document": "documents.Document",
+    },
+}
+
+
+def rows_behind_walls(model: type[Model], user: Any, action: P = P.READ) -> QuerySet:
+    """``walled_rows``, and the parts of a matter that is behind one. For the audit
+    trail, which gives the reason. It decides nothing."""
+    closed = Q(pk__in=walled_rows(model, user, action).values("pk"))
+    for lookup, label in _PARTS_OF_A_MATTER.get(model._meta.label, {}).items():
+        parent = apps.get_model(label)
+        if applies(user, parent, action):
+            closed |= _among(_closed(user, parent, action), lookup)
+    return without_tree_walk(model._base_manager.filter(closed))
+
+
 def scope_fence(
     user: Any,
     action: P = P.READ,

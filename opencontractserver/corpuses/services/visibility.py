@@ -17,6 +17,8 @@ from django.db import transaction
 from django.db.models import Exists, OuterRef, Q, QuerySet
 
 from opencontractserver.constants.corpus_lifecycle import PUBLISH_BATCH_SIZE
+from opencontractserver.shared.access_events import set_public
+from opencontractserver.shared.services.authorization import log_denial
 from opencontractserver.shared.services.authorization.labels import can_show
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
@@ -67,8 +69,9 @@ class CorpusVisibilityService(BaseService):
         corpus shows already is no question any more.
         """
         shown = corpus.label_set if corpus.is_public else None
-        if label_set == shown or can_show(user, corpus, label_set):
+        if label_set is None or label_set == shown or can_show(user, corpus, label_set):
             return ""
+        log_denial(user, label_set, PermissionTypes.UPDATE)
         return cls.PRIVATE_LABELS
 
     @classmethod
@@ -135,10 +138,7 @@ class CorpusVisibilityService(BaseService):
                     Q(analysis__in=analyses) | Q(corpusaction__corpus=corpus), **owner
                 ),
             ):
-                # The subquery keeps UPDATE valid for filters that join.
-                rows.model.objects.filter(
-                    pk__in=rows.values_list("pk", flat=True)
-                ).update(is_public=True)
+                set_public(rows, True)
         cls.log_action("Published", corpus, publisher_id)
 
     @classmethod
@@ -228,9 +228,16 @@ class CorpusVisibilityService(BaseService):
 
     @classmethod
     def retract(cls, corpus: Corpus) -> None:
-        """Take back the public flag of everything in ``rows_to_close``."""
+        """Take back the public flag of everything in ``rows_to_close``.
+
+        Extracts and analyses can be opened by themselves, so each leaves an entry in the
+        audit trail. The rest goes with them or with the corpus.
+        """
         for rows in cls.rows_to_close(corpus):
-            rows.update(is_public=False)
+            if rows.model._meta.model_name in ("extract", "analysis"):
+                set_public(rows, False)
+            else:
+                rows.update(is_public=False)
 
     @classmethod
     def retract_documents(cls, document_ids: Iterable[int]) -> None:

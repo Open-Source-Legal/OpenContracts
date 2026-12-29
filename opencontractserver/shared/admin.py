@@ -61,5 +61,16 @@ class _AuditActionFilter(admin.SimpleListFilter):
 class AuditEventAdmin(WallsAuditEventAdmin):
     """The audit trail, with what this application adds to it (``AUDIT_ACTIONS``)."""
 
+    def get_list_display(self, request):
+        return [*super().get_list_display(request), "via", "reason"]
+
     def get_list_filter(self, request):
         return [_AuditActionFilter, "content_type"]
+
+    @admin.display(description="way in")
+    def via(self, event):
+        return event.detail.get("via", "")
+
+    @admin.display(description="reason")
+    def reason(self, event):
+        return event.detail.get("reason", "")

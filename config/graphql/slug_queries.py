@@ -64,7 +64,13 @@ def _resolve_Query_corpus_by_slugs(root, info, user_slug: str, corpus_slug: str)
         _annotation_count=Coalesce(Subquery(annot_sq), 0),
     )
 
-    return qs.first()
+    corpus = qs.first()
+    if corpus is None:
+        BaseService.none_of(
+            Corpus.objects.filter(creator__slug=user_slug, slug=corpus_slug),
+            info.context.user,
+        )
+    return corpus
 
 
 def q_corpus_by_slugs(

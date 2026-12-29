@@ -226,7 +226,9 @@ def build_corpus_v2_zip(
     Raises:
         RuntimeError: if corpus or label set packaging fails.
     """
-    corpus = BaseService.filter_visible(Corpus, user_for_visibility).get(pk=corpus_pk)
+    corpus = BaseService.get_or_none(Corpus, corpus_pk, user_for_visibility)
+    if corpus is None:
+        raise Corpus.DoesNotExist("Corpus matching query does not exist.")
     if exported is None:
         exported = Exported()
     exported.label_set = corpus.label_set_id

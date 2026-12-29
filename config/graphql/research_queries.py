@@ -144,11 +144,11 @@ def _resolve_Query_research_report_by_slug(root, info, slug, **kwargs):
 
     Port of ResearchQueryMixin.resolve_research_report_by_slug
     """
-    return (
-        BaseService.filter_visible(ResearchReport, info.context.user)
-        .filter(slug=slug)
-        .first()
-    )
+    user = info.context.user
+    report = BaseService.filter_visible(ResearchReport, user).filter(slug=slug).first()
+    if report is None:
+        BaseService.none_of(ResearchReport.objects.filter(slug=slug), user)
+    return report
 
 
 def q_research_report_by_slug(

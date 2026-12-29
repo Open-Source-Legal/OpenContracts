@@ -68,7 +68,9 @@ class EnrichmentService:
         # Visibility-scoped fetch: invisible and nonexistent corpora raise the
         # same ``Corpus.DoesNotExist`` (no existence oracle for callers that
         # pass arbitrary PKs).
-        corpus = BaseService.filter_visible(Corpus, user).get(pk=corpus_id)
+        corpus = BaseService.get_or_none(Corpus, corpus_id, user)
+        if corpus is None:
+            raise Corpus.DoesNotExist("Corpus matching query does not exist.")
         documents = list(
             CorpusDocumentService.get_corpus_documents_visible_to_user(
                 user, corpus, include_caml=False

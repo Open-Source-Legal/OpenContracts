@@ -616,15 +616,13 @@ def _mutate_DeleteDocumentRelationships(payload_cls, root, info, **kwargs):
             relationship_map = {rel.id: rel for rel in visible_relationships}
 
             # Check all relationships are visible (IDOR protection)
-            hidden = set(relationship_pks) - relationship_map.keys()
-            log_unseen(user, DocumentRelationship, hidden)
-            for pk in relationship_pks:
-                if pk not in relationship_map:
-                    return DeleteDocumentRelationships(
-                        ok=False,
-                        message="Document relationship not found",
-                        deleted_count=0,
-                    )
+            if hidden := {*relationship_pks} - relationship_map.keys():
+                log_unseen(user, DocumentRelationship, hidden)
+                return DeleteDocumentRelationships(
+                    ok=False,
+                    message="Document relationship not found",
+                    deleted_count=0,
+                )
 
             # Check DELETE permission for each relationship
             # (inherited from source_doc + target_doc + corpus)

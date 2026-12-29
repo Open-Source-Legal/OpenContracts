@@ -275,7 +275,7 @@ def _resolve_Query_corpus_action_executions(root, info, **kwargs):
     if corpus_id:
         corpus_pk = int(from_global_id(corpus_id)[1])
         # Defense-in-depth: verify user has access to this corpus
-        if not BaseService.filter_visible(Corpus, user).filter(pk=corpus_pk).exists():
+        if not BaseService.is_readable(Corpus, corpus_pk, user):
             return queryset.none()
         queryset = queryset.for_corpus(corpus_pk)
 
@@ -284,11 +284,7 @@ def _resolve_Query_corpus_action_executions(root, info, **kwargs):
     if document_id:
         document_pk = int(from_global_id(document_id)[1])
         # Defense-in-depth: verify user has access to this document
-        if (
-            not BaseService.filter_visible(Document, user)
-            .filter(pk=document_pk)
-            .exists()
-        ):
+        if not BaseService.is_readable(Document, document_pk, user):
             return queryset.none()
         queryset = queryset.for_document(document_pk)
 
@@ -299,11 +295,7 @@ def _resolve_Query_corpus_action_executions(root, info, **kwargs):
 
         corpus_action_pk = from_global_id(corpus_action_id)[1]
         # Defense-in-depth: verify user has access to this corpus action
-        if (
-            not BaseService.filter_visible(CorpusAction, user)
-            .filter(pk=corpus_action_pk)
-            .exists()
-        ):
+        if not BaseService.is_readable(CorpusAction, corpus_action_pk, user):
             return queryset.none()
         queryset = queryset.filter(corpus_action_id=corpus_action_pk)
 
@@ -402,7 +394,7 @@ def _resolve_Query_corpus_action_trail_stats(root, info, corpus_id, since=None):
     corpus_pk = int(from_global_id(corpus_id)[1])
 
     # Defense-in-depth: verify user has access to this corpus
-    if not BaseService.filter_visible(Corpus, user).filter(pk=corpus_pk).exists():
+    if not BaseService.is_readable(Corpus, corpus_pk, user):
         return CorpusActionTrailStatsType(
             total_executions=0,
             completed=0,

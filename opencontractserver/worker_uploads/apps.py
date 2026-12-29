@@ -7,4 +7,4 @@ class WorkerUploadsConfig(AppConfig):
     verbose_name: str = "Worker Uploads"
 
     def ready(self) -> None:
-        pass  # Placeholder for future signal registrations
+        import opencontractserver.worker_uploads.signals  # noqa: F401

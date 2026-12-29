@@ -85,8 +85,13 @@ from opencontractserver.constants.annotations import (
     MANUAL_ANNOTATION_SENTINEL,
 )
 from opencontractserver.constants.stats import GOVERNANCE_GRAPH_MAX_NODES
+from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.enrichment import constants as enrichment_constants
+from opencontractserver.shared.services.authorization import not_found
+from opencontractserver.shared.services.authorization.annotation_rights import (
+    view_refused,
+)
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.utils.ids import from_global_id, to_global_id
 
@@ -1009,6 +1014,12 @@ def _resolve_Query_bulk_doc_annotations_in_corpus(root, info, corpus_id, **kwarg
         "analysis__analyzer",
         # 'embeddings' # If needed
     )
+    # This loads the rows of the answer. Nothing of the corpus, or of the document, among
+    # them can mean that it is hidden.
+    if document_id is not None and not final_queryset:
+        not_found(info.context.user, Document, doc_pk)
+    if str(corpus_django_pk) not in {str(row.corpus_id) for row in final_queryset}:
+        not_found(info.context.user, Corpus, corpus_django_pk)
     return final_queryset
 
 
@@ -1061,6 +1072,7 @@ def _resolve_Query_page_annotations(root, info, document_id, corpus_id=None, **k
         info.context.user, corpus_id=corpus_pk, document_id=doc_django_pk, history=True
     ).first()
     if document is None:
+        view_refused(info.context.user, doc_django_pk, corpus_pk)
         return None
 
     # Get the base queryset using visible_to_user

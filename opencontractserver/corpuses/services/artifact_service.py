@@ -17,7 +17,11 @@ from typing import Any
 
 from opencontractserver.constants.artifacts import _MIN_DATED
 from opencontractserver.corpuses.models import Artifact, Corpus
-from opencontractserver.shared.services.authorization import log_attempt, log_unseen
+from opencontractserver.shared.services.authorization import (
+    log_attempt,
+    log_unseen,
+    not_found,
+)
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 
@@ -70,7 +74,7 @@ class ArtifactService(BaseService):
     # ------------------------------------------------------------------
     @classmethod
     def _corpus_readable(cls, user: Any, corpus_id: int) -> bool:
-        return BaseService.filter_visible(Corpus, user).filter(id=corpus_id).exists()
+        return cls.is_readable(Corpus, corpus_id, user)
 
     # ------------------------------------------------------------------
     # Reads
@@ -83,12 +87,15 @@ class ArtifactService(BaseService):
         users; a private corpus's artifact stays hidden. Returns ``None`` (the
         resolver maps that to a null field) rather than leaking existence.
         """
-        return (
+        artifact = (
             cls.filter_visible(Artifact, user)
             .filter(slug=slug)
             .select_related("corpus", "creator")
             .first()
         )
+        if artifact is None:
+            cls.none_of(Artifact.objects.filter(slug=slug), user)
+        return artifact
 
     @classmethod
     def _editable(cls, user: Any, slug: str) -> Artifact | None:
@@ -110,12 +117,15 @@ class ArtifactService(BaseService):
         """All artifacts of a corpus the caller can read (corpus-as-gate)."""
         # ``_artifact_to_type`` dereferences ``corpus`` and ``creator`` on every
         # row, so prefetch both to avoid 2N follow-up queries.
-        return list(
+        artifacts = list(
             cls.filter_visible(Artifact, user)
             .filter(corpus_id=corpus_id)
             .select_related("corpus", "creator")
             .order_by("-created")
         )
+        if not artifacts:
+            not_found(user, Corpus, corpus_id)
+        return artifacts
 
     # ------------------------------------------------------------------
     # Template eligibility (data-gated picker)

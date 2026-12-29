@@ -374,10 +374,9 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
             user = self.current_user
 
             def _visible_agent_lookup() -> AgentConfiguration | None:
-                return (
-                    BaseService.filter_visible(AgentConfiguration, user)
-                    .filter(pk=self.agent_config_id, is_active=True)
-                    .first()
+                agents = BaseService.filter_visible(AgentConfiguration, user)
+                return BaseService.find(
+                    agents.filter(is_active=True), self.agent_config_id, user
                 )
 
             agent_config = await database_sync_to_async(_visible_agent_lookup)()

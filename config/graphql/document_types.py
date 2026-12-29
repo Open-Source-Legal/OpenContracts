@@ -457,11 +457,7 @@ def _resolve_DocumentType_current_summary_version(root, info, corpus_id):
 
     _, corpus_pk = from_global_id(corpus_id)
     # Verify user can access the corpus before returning version data.
-    if (
-        not BaseService.filter_visible(Corpus, info.context.user)
-        .filter(pk=corpus_pk)
-        .exists()
-    ):
+    if not BaseService.is_readable(Corpus, corpus_pk, info.context.user):
         return 0
     latest_revision = (
         DocumentSummaryRevision.objects.filter(document_id=root.pk, corpus_id=corpus_pk)

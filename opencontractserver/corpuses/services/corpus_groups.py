@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 
+from opencontractserver.shared.access_events import record_publication
 from opencontractserver.shared.services.authorization import log_unseen
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
@@ -72,12 +73,13 @@ class CorpusGroupService(BaseService):
         if not ref_str:
             return None
         if ref_str.isdigit():
-            return (
-                visible.filter(Q(pk=int(ref_str)) | Q(slug=ref_str))
-                .order_by("pk")
-                .first()
-            )
-        return visible.filter(slug=ref_str).first()
+            meant = Q(pk=int(ref_str)) | Q(slug=ref_str)
+        else:
+            meant = Q(slug=ref_str)
+        group = visible.filter(meant).order_by("pk").first()
+        if group is None:
+            cls.none_of(CorpusGroup.objects.filter(meant), user)
+        return group
 
     @classmethod
     def get_group_corpora_visible_to_user(
@@ -213,6 +215,8 @@ class CorpusGroupService(BaseService):
                 return ServiceResult.failure(
                     "A corpus group with this slug already exists."
                 )
+            if is_public:
+                record_publication(group)
             if corpora_result.value:
                 group.corpora.set(corpora_result.value)
 
@@ -276,13 +280,19 @@ class CorpusGroupService(BaseService):
             group.slug = slug
         if description is not None:
             group.description = description
-        if is_public is not None:
-            group.is_public = is_public
+        from opencontractserver.corpuses.models import CorpusGroup
 
         # Outer ``atomic()`` keeps the field update + membership replace
         # all-or-nothing; inner savepoint scopes the slug-collision catch
         # (see the matching structure in ``create_group``).
         with transaction.atomic():
+            # Somebody else may have changed the flag since ``group`` was loaded. Then
+            # this must not change it back, and the audit trail must say what changed.
+            stored = CorpusGroup.objects.select_for_update().filter(pk=group.pk)
+            was_public = stored.values_list("is_public", flat=True).first()
+            if was_public is None:
+                return ServiceResult.failure(GROUP_NOT_FOUND_MESSAGE)
+            group.is_public = was_public if is_public is None else is_public
             try:
                 with transaction.atomic():
                     group.save()
@@ -291,6 +301,8 @@ class CorpusGroupService(BaseService):
                 return ServiceResult.failure(
                     "A corpus group with this slug already exists."
                 )
+            if group.is_public != was_public:
+                record_publication(group)
             if corpora_result is not None:
                 # Membership replacement is deliberately ASYMMETRIC: it
                 # replaces only the slice of the membership the caller can

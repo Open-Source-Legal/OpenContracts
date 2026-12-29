@@ -595,6 +595,50 @@ def lookups_without_policy(source: str, *, for_a_user: bool = False):
 
 
 # ---------------------------------------------------------------------------
+# Lookups that the audit trail does not see
+# ---------------------------------------------------------------------------
+#
+# ``BaseService.get_or_none``, ``is_readable`` and ``find`` tell the audit trail what
+# somebody asked for and cannot read. The same lookup written out does not.
+
+_READABLE_ROWS: frozenset[str] = frozenset(
+    {
+        "filter_visible",
+        "filter_visible_qs",
+        "get_corpus_documents",
+        "get_corpus_documents_visible_to_user",
+        "readable_rows",
+        "visible_to_user",
+    }
+)
+_SINGLE: frozenset[str] = _FETCHES | {"exists", "aexists"}
+
+
+def unseen_lookups(source: str):
+    """Yield ``(lineno, function)`` where one row is picked by ID or slug from those that
+    a person can read."""
+    tree = ast.parse(source)
+    functions = _functions(tree)
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or _called(node) not in _SINGLE:
+            continue
+        chain: list[ast.Call] = []
+        inner: ast.expr = node
+        while isinstance(inner, (ast.Call, ast.Attribute)):
+            if isinstance(inner, ast.Call):
+                chain.append(inner)
+                inner = inner.func
+            else:
+                inner = inner.value
+        if _READABLE_ROWS.intersection(map(_called, chain)) and any(
+            keyword.arg in {*_IDS, "slug"}
+            for call in chain
+            for keyword in call.keywords
+        ):
+            yield node.lineno, getattr(functions.get(node), "name", "the module")
+
+
+# ---------------------------------------------------------------------------
 # Retrieval scope
 # ---------------------------------------------------------------------------
 #

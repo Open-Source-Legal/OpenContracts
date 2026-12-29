@@ -59,6 +59,7 @@ from opencontractserver.conversations.models import (
 )
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
+from opencontractserver.shared.services.authorization import not_found
 from opencontractserver.shared.services.authorization.discussions import (
     moderation_history,
 )
@@ -427,7 +428,10 @@ def _resolve_Query_chat_messages(root, info, conversation_id, order_by=None, **k
         ("created_at", "modified", "msg_type"),
         default="created_at",
     )
-    return as_page(messages.select_related("creator"))
+    page = as_page(messages.select_related("creator"))
+    if not page:  # Empty, or hidden.
+        not_found(info.context.user, Conversation, conversation_pk)
+    return page
 
 
 def q_chat_messages(

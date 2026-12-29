@@ -92,12 +92,8 @@ def _get_metadata_column_with_corpus(
     surfacing a distinct error that would aid enumeration.
     """
     pk = from_global_id(column_id)[1]
-    column = (
-        BaseService.filter_visible(Column, user)
-        .select_related("fieldset__corpus")
-        .filter(pk=pk)
-        .first()
-    )
+    columns = BaseService.filter_visible(Column, user)
+    column = BaseService.find(columns.select_related("fieldset__corpus"), pk, user)
     if column is None or column.fieldset.corpus is None:
         return None, None
     return column, column.fieldset.corpus
@@ -849,10 +845,8 @@ def _mutate_CreateExtract(
             )
 
     if fieldset_id is not None:
-        fieldset = (
-            BaseService.filter_visible(Fieldset, info.context.user)
-            .filter(pk=from_global_id(fieldset_id)[1])
-            .first()
+        fieldset = BaseService.get_or_none(
+            Fieldset, from_global_id(fieldset_id)[1], info.context.user
         )
         if fieldset is None or (fieldset.corpus_id and fieldset.corpus != corpus):
             log_unseen(info.context.user, Fieldset, [from_global_id(fieldset_id)[1]])
@@ -974,12 +968,10 @@ def _mutate_CreateExtractIteration(
     except (TypeError, ValueError):
         return payload_cls(ok=False, message=source_not_found_msg)
 
-    source = (
-        extract_details(user)
-        .filter(pk=source_pk, fieldset__in=BaseService.filter_visible(Fieldset, user))
-        .select_related("fieldset", "corpus")
-        .first()
-    )
+    sources = extract_details(user).select_related("fieldset", "corpus")
+    source = BaseService.find(sources, source_pk, user)
+    if source and not BaseService.is_readable(Fieldset, source.fieldset_id, user):
+        source = None
     if source is None:
         log_unseen(user, Extract, [source_pk])
         return payload_cls(ok=False, message=source_not_found_msg)

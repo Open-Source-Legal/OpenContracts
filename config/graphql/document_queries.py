@@ -61,6 +61,7 @@ from opencontractserver.constants.annotations import (
 )
 from opencontractserver.constants.search import MAX_SELECT_ALL_DOCUMENT_IDS
 from opencontractserver.constants.zip_import import BULK_UPLOAD_OWNER_CACHE_PREFIX
+from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import (
     Document,
     DocumentRelationship,
@@ -68,6 +69,7 @@ from opencontractserver.documents.models import (
 )
 from opencontractserver.documents.services import DocumentRelationshipService
 from opencontractserver.shared.request_memo import request_memo
+from opencontractserver.shared.services.authorization import not_found
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.utils.ids import from_global_id, to_global_id
 
@@ -278,15 +280,17 @@ def _resolve_Query_document(root, info, **kwargs):
         if corpus_pk is None:
             return None
         # Never place a scoped result in the standalone lookup cache.
-        try:
-            return documents_in_corpus(
-                Document.objects.filter(pk=int(from_global_id(document_id)[1])),
-                info.context.user,
-                corpus_pk,
-                include_history=True,
-            ).first()
-        except (ValueError, TypeError, OverflowError):
-            return None
+        user = info.context.user
+        document = BaseService.find(
+            documents_in_corpus(
+                Document.objects.all(), user, corpus_pk, include_history=True
+            ),
+            from_global_id(document_id)[1],
+            user,
+        )
+        if document is None:
+            not_found(user, Corpus, corpus_pk)
+        return document
 
     memo = request_memo("documents asked for")
     key = (info.context.user.pk, document_id)

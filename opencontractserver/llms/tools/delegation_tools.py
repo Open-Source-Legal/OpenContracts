@@ -262,11 +262,9 @@ def build_delegation_tool(
         if document is not None:
             from opencontractserver.documents.models import Document as _Document
 
-            doc_accessible = await sync_to_async(
-                lambda: BaseService.filter_visible(_Document, user)
-                .filter(pk=document.pk)
-                .exists()
-            )()
+            doc_accessible = await sync_to_async(BaseService.is_readable)(
+                _Document, document.pk, user
+            )
             if not doc_accessible:
                 return {
                     "result": "Document is no longer accessible.",
@@ -275,11 +273,9 @@ def build_delegation_tool(
         if corpus is not None:
             from opencontractserver.corpuses.models import Corpus as _Corpus
 
-            corpus_accessible = await sync_to_async(
-                lambda: BaseService.filter_visible(_Corpus, user)
-                .filter(pk=corpus.pk)
-                .exists()
-            )()
+            corpus_accessible = await sync_to_async(BaseService.is_readable)(
+                _Corpus, corpus.pk, user
+            )
             if not corpus_accessible:
                 return {
                     "result": "Corpus is no longer accessible.",

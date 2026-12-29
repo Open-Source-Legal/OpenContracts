@@ -260,7 +260,7 @@ def list_fieldsets(
 
     user = get_user_or_none(user_id)
     # IDOR: same message whether the corpus is missing or hidden.
-    if not BaseService.filter_visible(Corpus, user).filter(pk=corpus_id).exists():
+    if not BaseService.is_readable(Corpus, corpus_id, user):
         raise ValueError(f"Corpus with id={corpus_id} does not exist.")
 
     capped_limit = _clamp_limit(limit, DEFAULT_LIST_LIMIT)
@@ -363,7 +363,7 @@ def start_extract(
     if user is None:
         raise PermissionError(f"User {user_id} not found.")
 
-    corpus = BaseService.filter_visible(Corpus, user).filter(pk=corpus_id).first()
+    corpus = BaseService.get_or_none(Corpus, corpus_id, user)
     if corpus is None:
         raise PermissionError(f"User {user_id} cannot access corpus {corpus_id}.")
 
@@ -372,7 +372,7 @@ def start_extract(
             f"User {user_id} lacks UPDATE permission on corpus {corpus_id}."
         )
 
-    fieldset = BaseService.filter_visible(Fieldset, user).filter(pk=fieldset_id).first()
+    fieldset = BaseService.get_or_none(Fieldset, fieldset_id, user)
     if fieldset is None:
         raise PermissionError(f"User {user_id} cannot access fieldset {fieldset_id}.")
 
@@ -487,7 +487,7 @@ def list_recent_extracts(
     """Return the most recent Extracts on this corpus visible to the user."""
 
     user = get_user_or_none(user_id)
-    if not BaseService.filter_visible(Corpus, user).filter(pk=corpus_id).exists():
+    if not BaseService.is_readable(Corpus, corpus_id, user):
         raise ValueError(f"Corpus with id={corpus_id} does not exist.")
 
     capped_limit = _clamp_limit(limit, DEFAULT_RECENT_LIMIT)
@@ -546,7 +546,7 @@ def list_analyzers(
     """List Analyzers visible to the user that can be applied to this corpus."""
 
     user = get_user_or_none(user_id)
-    if not BaseService.filter_visible(Corpus, user).filter(pk=corpus_id).exists():
+    if not BaseService.is_readable(Corpus, corpus_id, user):
         raise ValueError(f"Corpus with id={corpus_id} does not exist.")
 
     capped_limit = _clamp_limit(limit, DEFAULT_LIST_LIMIT)
@@ -617,7 +617,7 @@ def start_analysis(
     if user is None:
         raise PermissionError(f"User {user_id} not found.")
 
-    corpus = BaseService.filter_visible(Corpus, user).filter(pk=corpus_id).first()
+    corpus = BaseService.get_or_none(Corpus, corpus_id, user)
     if corpus is None:
         raise PermissionError(f"User {user_id} cannot access corpus {corpus_id}.")
 
@@ -626,7 +626,7 @@ def start_analysis(
             f"User {user_id} lacks UPDATE permission on corpus {corpus_id}."
         )
 
-    analyzer = BaseService.filter_visible(Analyzer, user).filter(pk=analyzer_id).first()
+    analyzer = BaseService.get_or_none(Analyzer, analyzer_id, user)
     if analyzer is None:
         raise PermissionError(f"User {user_id} cannot access analyzer {analyzer_id}.")
 
@@ -732,7 +732,7 @@ def list_recent_analyses(
     """Return the most recent Analyses on this corpus visible to the user."""
 
     user = get_user_or_none(user_id)
-    if not BaseService.filter_visible(Corpus, user).filter(pk=corpus_id).exists():
+    if not BaseService.is_readable(Corpus, corpus_id, user):
         raise ValueError(f"Corpus with id={corpus_id} does not exist.")
 
     capped_limit = _clamp_limit(limit, DEFAULT_RECENT_LIMIT)

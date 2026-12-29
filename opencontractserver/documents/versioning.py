@@ -39,6 +39,7 @@ from django.db.models import Q
 from opencontractserver.constants.document_processing import TEXT_MIMETYPES
 from opencontractserver.corpuses.models import Corpus, CorpusFolder
 from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.shared.services.authorization import log_denial
 from opencontractserver.shared.services.authorization.corpuses import (
     can_replace_document,
     version_tree_owner_id,
@@ -1105,6 +1106,7 @@ def permanently_delete_document(
     # DELETE on the corpus is the caller's to check. A screen or a legal hold
     # on the document itself stands whatever the corpus allows.
     if walled(user, document, PermissionTypes.DELETE):
+        log_denial(user, document, PermissionTypes.DELETE)
         return False, "You do not have permission to delete this document"
     # Its relationships go with it, and the document at the other end can be on hold.
     if kept := BaseService.require_deletable(document, user):

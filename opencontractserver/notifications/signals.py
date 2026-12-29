@@ -464,7 +464,9 @@ def create_badge_notification(
 
     # A badge of a corpus is for people who can read the corpus.
     corpus_id = user_badge.badge.corpus_id
-    if corpus_id and not BaseService.is_readable(Corpus, corpus_id, user_badge.user):
+    if corpus_id and not BaseService.is_readable(
+        Corpus, corpus_id, user_badge.user, attempt=False
+    ):
         return
 
     try:

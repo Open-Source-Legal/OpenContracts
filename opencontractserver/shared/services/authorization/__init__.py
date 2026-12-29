@@ -25,6 +25,8 @@ def log_denial(user, subject, action, *, pk=None):
     refusals.write_line(user_id, getattr(action, "value", action), model, pk)
     if action != PermissionTypes.READ:
         refusals.record(user_id, model, pk, codename(model, action))
+    elif pk is not None:
+        refusals.not_found(user_id, model, pk, codename(model, action))
 
 
 def log_attempt(user, model, pk, action, *, among=None, in_any_case=False):
@@ -47,6 +49,27 @@ def log_attempt(user, model, pk, action, *, among=None, in_any_case=False):
             among=among,
             in_any_case=in_any_case,
         )
+
+
+def not_found(user, model, *pks):
+    """``user`` asked for these rows by ID and could not read them, or there are none.
+
+    ``lookups`` says this itself. It is for a query that looks for several rows or asks
+    for more than READ. The audit trail finds out later which of them are hidden. So it
+    does no harm to say this of a row that ``user`` can read, where the answer does not
+    tell, such as an empty list of the messages in a thread.
+    """
+    for pk in pks:
+        refusals.not_found(
+            getattr(user, "pk", user), model, pk, codename(model, PermissionTypes.READ)
+        )
+
+
+def none_of(rows, user):
+    """``not_found`` for a name such as an address. ``rows`` are all that it can mean,
+    whoever may read them."""
+    read = codename(rows.model, PermissionTypes.READ)
+    refusals.none_of(getattr(user, "pk", user), rows, read)
 
 
 def log_unseen(user, model, pks, action=PermissionTypes.READ, *, among=None):

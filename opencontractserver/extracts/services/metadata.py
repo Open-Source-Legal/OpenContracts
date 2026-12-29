@@ -11,6 +11,7 @@ from opencontractserver.extracts.models import Column, Datacell
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization.annotation_rights import (
     parent_rights,
+    view_refused,
 )
 from opencontractserver.shared.services.authorization.corpuses import (
     document_record_error,
@@ -121,6 +122,7 @@ class MetadataService(BaseService):
             user, document_id, corpus_id
         )
         if not can_read:
+            view_refused(user, document_id, corpus_id)
             return Datacell.objects.none()
 
         # Get corpus metadata schema
@@ -235,6 +237,7 @@ class MetadataService(BaseService):
             user, document_id, corpus_id
         )
         if not can_read:
+            view_refused(user, document_id, corpus_id)
             return None
 
         try:

@@ -57,6 +57,7 @@ from config.graphql.ratelimits import (
 )
 from config.graphql.serializers import DocumentSerializer
 from config.telemetry import record_event
+from opencontractserver.analyzer.models import Analysis
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.document_imports.services import (
     check_usage_cap,
@@ -1422,7 +1423,7 @@ def _mutate_StartCorpusExport(payload_cls, root, info, **kwargs):
                 named = set(analysis_pk_list)
                 analysis_pk_list = list(
                     analysis_details(info.context.user, corpus.pk)
-                    .filter(pk__in=analysis_pk_list)
+                    .filter(pk__in=named)
                     .values_list("pk", flat=True)
                 )
                 log_unseen(info.context.user, Analysis, named - set(analysis_pk_list))

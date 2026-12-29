@@ -177,7 +177,7 @@ methods (`tests/architecture/test_policy_ownership.py`).
 `python manage.py explain_access <account> <app.Model> <pk> [action]`, or
 `authorization/explain.py::explain_access` in code. The account is a username or a
 user ID. Most refused changes are logged by ID (`authorization/__init__.py::log_denial`),
-which gives the arguments. Refused reads are not.
+which gives the arguments. Refused reads are in the audit trail only.
 
 ## Per-app service inventory (Tier 1)
 

@@ -48,14 +48,11 @@ async def aget_corpus_memory(
     except User.DoesNotExist as exc:
         raise ValueError(f"User with id={user_id} does not exist.") from exc
 
-    try:
-        corpus = await _db_sync_to_async(
-            lambda: BaseService.filter_visible(Corpus, user).get(pk=corpus_id)
-        )()
-    except Corpus.DoesNotExist as exc:
+    corpus = await _db_sync_to_async(BaseService.get_or_none)(Corpus, corpus_id, user)
+    if corpus is None:
         raise ValueError(
             f"Corpus with id={corpus_id} does not exist or is not accessible."
-        ) from exc
+        )
 
     if not corpus.memory_enabled:
         return "Memory is not enabled for this corpus."
@@ -127,14 +124,11 @@ async def asuggest_memory_update(
     except User.DoesNotExist as exc:
         raise ValueError(f"User with id={user_id} does not exist.") from exc
 
-    try:
-        corpus = await _db_sync_to_async(
-            lambda: BaseService.filter_visible(Corpus, user).get(pk=corpus_id)
-        )()
-    except Corpus.DoesNotExist as exc:
+    corpus = await _db_sync_to_async(BaseService.get_or_none)(Corpus, corpus_id, user)
+    if corpus is None:
         raise ValueError(
             f"Corpus with id={corpus_id} does not exist or is not accessible."
-        ) from exc
+        )
 
     # visible_to_user only checks read access.
     if not await _db_sync_to_async(CorpusMemoryService.can_edit_shared)(user, corpus):

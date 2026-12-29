@@ -69,7 +69,7 @@ class GovernanceGraphService:
         """
         from opencontractserver.enrichment.authorities import candidate_keys
 
-        corpus = BaseService.filter_visible(Corpus, user).filter(id=corpus_pk).first()
+        corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
         if corpus is None:
             return None
 

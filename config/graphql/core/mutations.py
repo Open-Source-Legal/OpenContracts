@@ -22,6 +22,7 @@ from config.ratelimit.decorators import graphql_ratelimit
 from config.ratelimit.rates import RateLimits
 from opencontractserver.constants.permissioning import REFERENCE_NOT_FOUND
 from opencontractserver.shared import refusals
+from opencontractserver.shared.audit_actor import coming_by
 from opencontractserver.shared.request_memo import forget_memos
 from opencontractserver.shared.services.authorization.standard import (
     is_locked_by_other,
@@ -34,6 +35,14 @@ from opencontractserver.utils.permissioning import set_permissions_for_obj_to_us
 logger = logging.getLogger(__name__)
 
 
+class NameTheField(FieldExtension):
+    """On each query, so that the audit trail says which one was refused something."""
+
+    def resolve(self, next_: Any, source: Any, info: Any, **kwargs: Any) -> Any:
+        with coming_by("graphql", info.field_name):
+            return next_(source, info, **kwargs)
+
+
 class ForgetAccess(FieldExtension):
     """After a mutation, its payload and the next mutation look everything up again.
 
@@ -43,7 +52,7 @@ class ForgetAccess(FieldExtension):
 
     def resolve(self, next_: Any, source: Any, info: Any, **kwargs: Any) -> Any:
         try:
-            with refusals.writing() as write:
+            with coming_by("graphql", info.field_name), refusals.writing() as write:
                 result = next_(source, info, **kwargs)
                 write.is_refused = getattr(result, "ok", True) is False
             return result

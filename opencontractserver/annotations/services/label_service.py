@@ -13,7 +13,7 @@ from typing import Any
 from django.db import transaction
 
 from opencontractserver.annotations.models import AnnotationLabel
-from opencontractserver.shared.services.authorization import log_attempt
+from opencontractserver.shared.services.authorization import log_attempt, log_denial
 from opencontractserver.shared.services.authorization.labels import label_reaches_beyond
 from opencontractserver.shared.services.authorization.roles import authored, is_creator
 from opencontractserver.shared.services.base import BaseService
@@ -50,6 +50,7 @@ class LabelService(BaseService):
         if not authored(user, label, action):
             return ServiceResult.failure(cls.NOT_FOUND)
         if label_reaches_beyond(user, label, action):
+            log_denial(user, label, action)
             return ServiceResult.failure(cls.IN_USE)
         return ServiceResult.success(label)
 

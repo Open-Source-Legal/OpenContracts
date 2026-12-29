@@ -6,7 +6,11 @@ from django.db import transaction
 from django.db.models import Exists, OuterRef, QuerySet
 
 from opencontractserver.shared.services import BaseService
-from opencontractserver.shared.services.authorization import log_denial, one_of
+from opencontractserver.shared.services.authorization import (
+    log_denial,
+    not_found,
+    one_of,
+)
 from opencontractserver.shared.services.authorization.deletion import (
     column_reaches_beyond,
 )
@@ -174,9 +178,12 @@ class ExtractService(BaseService):
             extract_id: The extract ID to check
         """
         try:
-            row = extract_details(user).filter(pk=extract_id).first()
+            rows = extract_details(user)
+            row = rows.filter(pk=extract_id).first()
         except (TypeError, ValueError, OverflowError):
             return False, None
+        if row is None:
+            not_found(user, rows.model, extract_id)
         return row is not None, row
 
     @classmethod

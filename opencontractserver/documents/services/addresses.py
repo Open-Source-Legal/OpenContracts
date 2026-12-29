@@ -40,19 +40,41 @@ class DocumentAddressService(BaseService):
         one opened only by corpus membership.
         """
         if corpus_slug is None:
-            return (
-                cls.filter_visible(Document, user)
-                .filter(creator__slug=owner_slug, slug=document_slug)
-                .first()
-            )
-        corpus = (
-            cls.filter_visible(Corpus, user)
-            .filter(creator__slug=owner_slug, slug=corpus_slug)
-            .first()
-        )
+            meant = Q(creator__slug=owner_slug, slug=document_slug)
+            document = cls.filter_visible(Document, user).filter(meant).first()
+            if document is None:
+                cls.none_of(Document.objects.filter(meant), user)
+            return document
+        meant = Q(creator__slug=owner_slug, slug=corpus_slug)
+        corpus = cls.filter_visible(Corpus, user).filter(meant).first()
         if corpus is None:
+            cls.none_of(Corpus.objects.filter(meant), user)
             return None
+        document = cls._opened_in(user, corpus, document_slug, version_number)
+        if document is None:
+            filed = DocumentPath.objects.filter(
+                corpus=corpus, is_deleted=False, document__slug=document_slug
+            )
+            if version_number is not None:
+                trees = filed.values("document__version_tree_id")
+                filed = DocumentPath.objects.filter(
+                    corpus=corpus,
+                    is_deleted=False,
+                    document__version_tree_id__in=trees,
+                    version_number=version_number,
+                )
+            named = Document.objects.filter(pk__in=filed.values("document_id"))
+            cls.none_of(named, user)
+        return document
 
+    @classmethod
+    def _opened_in(
+        cls,
+        user: Any,
+        corpus: Corpus,
+        document_slug: str,
+        version_number: Optional[int],
+    ) -> Optional[Document]:
         if version_number is None:
             address = (corpus.pk, document_slug)
             return cls.opened_by(user, [address]).get(address)

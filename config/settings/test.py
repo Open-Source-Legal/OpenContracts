@@ -2,6 +2,8 @@
 With these settings, tests run faster.
 """
 
+from opencontractserver.constants.permissioning import AUDIT_MAINTENANCE
+
 from .base import *  # noqa
 from .base import env
 
@@ -42,6 +44,9 @@ DATABASES["default"]["OPTIONS"] = {
     "keepalives_idle": 30,
     "keepalives_interval": 5,
     "keepalives_count": 5,
+    # Tests empty the audit trail between steps. Its guard has a test of its own
+    # (``tests/permissioning/test_refused_reads.py``).
+    "options": f"-c {AUDIT_MAINTENANCE}=on",
 }
 DATABASES["default"]["TEST"] = {
     **DATABASES["default"].get("TEST", {}),

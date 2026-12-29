@@ -3,17 +3,61 @@ Signal handlers for the conversations app.
 
 Handles automatic updates of denormalized vote counts and user reputation
 when votes are created, updated, or deleted. Keeps threads closed to creators who had
-lost the corpus or document when it is deleted.
+lost the corpus or document when it is deleted. Records who moderates a corpus in the
+audit trail.
 """
 
-from django.db.models.signals import post_delete, post_save, pre_delete
+from django.contrib.auth import get_user_model
+from django.db.models.signals import post_delete, post_save, pre_delete, pre_save
 from django.dispatch import receiver
 
 from opencontractserver.conversations.models import (
+    CorpusModerator,
     MessageVote,
     UserReputation,
     VoteType,
 )
+from opencontractserver.shared.access_events import record_moderator
+
+
+def _stored(appointment):
+    rows = CorpusModerator._base_manager.select_related("user", "corpus")
+    return rows.filter(pk=appointment.pk).first()
+
+
+@receiver(pre_save, sender=CorpusModerator)
+def remember_appointment(instance, raw, **kwargs):
+    if not raw:
+        instance._before = _stored(instance)
+
+
+@receiver(post_save, sender=CorpusModerator)
+def record_appointment(instance, raw, **kwargs):
+    """What the database holds, because ``update_fields`` can leave something out."""
+    if raw:
+        return
+    before, now = instance._before, _stored(instance)
+    if before and (before.user_id, before.corpus_id) != (now.user_id, now.corpus_id):
+        record_moderator(before, removed=True)
+        before = None
+    if before is None or before.permissions != now.permissions:
+        record_moderator(now)
+
+
+@receiver(post_delete, sender=CorpusModerator)
+def record_dismissal(instance, origin, **kwargs):
+    """``origin`` is what the deletion started from: a row or a queryset. If the person or
+    the corpus goes, nobody took the appointment away, and an entry could not point at them
+    any more. If only the account goes that made the appointment, the person loses it.
+    """
+    model = getattr(origin, "model", type(origin))
+    if model is CorpusModerator:
+        record_moderator(instance, removed=True)
+    elif model is get_user_model():
+        accounts = [origin] if isinstance(origin, model) else origin
+        leaving = {each.pk for each in accounts}
+        if leaving.isdisjoint({instance.user_id, instance.corpus.creator_id}):
+            record_moderator(instance, removed=True, leaving=leaving)
 
 
 @receiver(pre_delete, sender="corpuses.Corpus")

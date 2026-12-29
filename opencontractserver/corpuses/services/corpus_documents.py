@@ -262,11 +262,24 @@ class CorpusDocumentService(BaseService):
                 user lacks corpus READ, or no document matches. The same
                 exception fires for all three cases — IDOR-safe.
         """
-        return cls.get_corpus_documents(
+        from opencontractserver.documents.models import Document
+
+        documents = cls.get_corpus_documents(
             user=user,
             corpus=corpus,
             include_deleted=include_deleted,
-        ).get(slug=slug)
+        )
+        try:
+            return documents.get(slug=slug)
+        except Document.DoesNotExist:
+            filed = corpus.document_paths.filter(is_current=True)
+            if not include_deleted:
+                filed = filed.filter(is_deleted=False)
+            named = Document.objects.filter(
+                pk__in=filed.values("document_id"), slug=slug
+            )
+            cls.none_of(named, user)
+            raise
 
     @classmethod
     def get_corpus_caml_articles(

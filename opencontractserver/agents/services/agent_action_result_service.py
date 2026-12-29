@@ -55,11 +55,7 @@ class AgentActionResultService(BaseService):
         if corpus_action_id is not None:
             # Defence-in-depth: verify the user can see the parent corpus
             # action before exposing its child results.
-            if (
-                not cls.filter_visible(CorpusAction, user)
-                .filter(pk=corpus_action_id)
-                .exists()
-            ):
+            if not cls.is_readable(CorpusAction, corpus_action_id, user):
                 return qs.none()
             qs = qs.filter(corpus_action_id=corpus_action_id)
 

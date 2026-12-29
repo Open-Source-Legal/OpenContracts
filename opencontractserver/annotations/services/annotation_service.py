@@ -533,12 +533,8 @@ class AnnotationService(BaseService):
         """
         from opencontractserver.documents.models import Document
 
-        return (
-            cls.filter_visible(Document, user, corpus_id=corpus_id)
-            .filter(pk=document_id)
-            .select_related("creator")
-            .first()
-        )
+        documents = cls.filter_visible(Document, user, corpus_id=corpus_id)
+        return cls.find(documents.select_related("creator"), document_id, user)
 
     @classmethod
     def corpuses_of_parser_output(cls, rows: Iterable[Any], user: Any) -> dict:

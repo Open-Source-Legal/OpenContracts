@@ -77,8 +77,12 @@ def get_thread_context(thread_id: int, user_id: int | None = None) -> dict[str, 
     thread = BaseService.get_or_none(Conversation, thread_id, user)
     if thread is None:
         raise ValueError(f"Thread with id={thread_id} does not exist.")
-    corpus = BaseService.get_or_none(Corpus, thread.chat_with_corpus_id, user)
-    document = BaseService.get_or_none(Document, thread.chat_with_document_id, user)
+    corpus = BaseService.get_or_none(
+        Corpus, thread.chat_with_corpus_id, user, attempt=False
+    )
+    document = BaseService.get_or_none(
+        Document, thread.chat_with_document_id, user, attempt=False
+    )
 
     return {
         "id": thread.id,
@@ -194,7 +198,9 @@ def get_message_content(message_id: int, user_id: int | None = None) -> dict[str
     msg = BaseService.get_or_none(ChatMessage, message_id, user)
     if msg is None:
         raise ValueError(f"Message with id={message_id} does not exist.")
-    thread = BaseService.get_or_none(Conversation, msg.conversation_id, user)
+    thread = BaseService.get_or_none(
+        Conversation, msg.conversation_id, user, attempt=False
+    )
 
     return {
         "id": msg.id,

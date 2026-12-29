@@ -2,7 +2,8 @@
 
 import inspect
 import logging
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Iterable
+from contextlib import nullcontext
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -38,8 +39,10 @@ from opencontractserver.llms.exceptions import (
 # there is no circular import to defer behind ``TYPE_CHECKING``.
 from opencontractserver.llms.history_processors import InRunShrinkEvent
 from opencontractserver.llms.tools.tool_factory import CoreTool
+from opencontractserver.shared import refusals
+from opencontractserver.shared.audit_actor import coming_by
 from opencontractserver.shared.services import BaseService
-from opencontractserver.shared.services.authorization import log_denial
+from opencontractserver.shared.services.authorization import log_denial, not_found
 from opencontractserver.shared.services.authorization.corpus_actions import RunScope
 from opencontractserver.types.enums import PermissionTypes
 
@@ -164,15 +167,9 @@ async def _check_user_permissions(
         raise PermissionError("User is inactive")
 
     if document_id is not None:
-        # Use visible_to_user() queryset which properly handles creator
-        # access, public status, and object permissions.
-        # Use Django's native aexists() to avoid thread-hopping via
-        # database_sync_to_async, which breaks under TestCase transaction isolation.
-        has_perm = await sync_to_async(
-            lambda: BaseService.filter_visible(Document, user)
-            .filter(pk=document_id)
-            .exists()
-        )()
+        has_perm = await sync_to_async(BaseService.is_readable)(
+            Document, document_id, user
+        )
         if not has_perm:
             logger.warning(
                 f"User {user_id} tool access denied - lacks READ on document {document_id}"
@@ -182,11 +179,7 @@ async def _check_user_permissions(
             )
 
     if corpus_id is not None:
-        has_perm = await sync_to_async(
-            lambda: BaseService.filter_visible(Corpus, user)
-            .filter(pk=corpus_id)
-            .exists()
-        )()
+        has_perm = await sync_to_async(BaseService.is_readable)(Corpus, corpus_id, user)
         if not has_perm:
             logger.warning(
                 f"User {user_id} tool access denied - lacks READ on corpus {corpus_id}"
@@ -222,6 +215,19 @@ async def _check_user_permissions(
                 )
 
     return user
+
+
+def _record_target(user: Any, model: Any, pks: Iterable[int], *, writes: bool) -> None:
+    """The audit trail gets what a tool named and may not touch from where it runs.
+
+    That may be a row that the person could open elsewhere. Only one that they cannot read
+    is a refused read. A refused write counts all the same.
+    """
+    for pk in pks:
+        if writes:
+            log_denial(user, model, PermissionTypes.UPDATE, pk=pk)
+        else:
+            not_found(user, model, pk)
 
 
 async def _check_target_permissions(
@@ -267,12 +273,17 @@ async def _check_target_permissions(
         if not scope.allows_tool(tool.name) or (
             parameters.get("corpus_group") and not scope.is_installers_own
         ):
+            if tool.requires_write_permission:
+                await sync_to_async(_record_target)(
+                    user, Corpus, [scope.corpus_id], writes=True
+                )
             raise PermissionError("This run is limited to its own corpus")
         if parameters.get("include_deleted"):
             raise PermissionError("An unattended run cannot include deleted items")
 
     def require_scope(model, ids):
         if scope is not None and not scope.covers(model, ids):
+            _record_target(user, model, ids, writes=tool.requires_write_permission)
             raise PermissionError(
                 f"Selected {model.__name__} target is outside this run's corpus"
             )
@@ -365,6 +376,17 @@ async def _check_target_permissions(
             await sync_to_async(require_targets)(model, ids)
 
 
+def _foreign_ids(ctx: Any, parameters: dict[str, Any]) -> dict[str, tuple[int, int]]:
+    """``document_id`` and ``corpus_id`` where a call names another than its context:
+    the one it names, and the one it has."""
+    found = {}
+    for name in ("document_id", "corpus_id"):
+        named, bound = parameters.get(name), getattr(ctx.deps, name, None)
+        if named is not None and bound is not None and int(named) != int(bound):
+            found[name] = int(named), int(bound)
+    return found
+
+
 def _validate_resource_id_params(
     ctx: "RunContext[PydanticAIDependencies]",
     **kwargs,
@@ -384,35 +406,26 @@ def _validate_resource_id_params(
     Raises:
         PermissionError: If document_id or corpus_id params don't match context
     """
-    deps = ctx.deps
-    if deps is None:
-        return
+    for name, (named, bound) in _foreign_ids(ctx, kwargs).items():
+        logger.warning(
+            f"Tool called with {name}={named} but context has {name}={bound} - "
+            "potential permission bypass attempt"
+        )
+        raise PermissionError(
+            f"{name} parameter ({named}) does not match "
+            f"context {name.removesuffix('_id')} ({bound})"
+        )
 
-    # Check document_id parameter
-    param_doc_id = kwargs.get("document_id")
-    if param_doc_id is not None and deps.document_id is not None:
-        if int(param_doc_id) != int(deps.document_id):
-            logger.warning(
-                f"Tool called with document_id={param_doc_id} but context has "
-                f"document_id={deps.document_id} - potential permission bypass attempt"
-            )
-            raise PermissionError(
-                f"document_id parameter ({param_doc_id}) does not match "
-                f"context document ({deps.document_id})"
-            )
 
-    # Check corpus_id parameter
-    param_corpus_id = kwargs.get("corpus_id")
-    if param_corpus_id is not None and deps.corpus_id is not None:
-        if int(param_corpus_id) != int(deps.corpus_id):
-            logger.warning(
-                f"Tool called with corpus_id={param_corpus_id} but context has "
-                f"corpus_id={deps.corpus_id} - potential permission bypass attempt"
-            )
-            raise PermissionError(
-                f"corpus_id parameter ({param_corpus_id}) does not match "
-                f"context corpus ({deps.corpus_id})"
-            )
+def _record_foreign_ids(
+    ctx: Any, user: Any, parameters: dict[str, Any], *, writes: bool
+) -> None:
+    from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.documents.models import Document
+
+    models = {"document_id": Document, "corpus_id": Corpus}
+    for name, (named, _) in _foreign_ids(ctx, parameters).items():
+        _record_target(user, models[name], [named], writes=writes)
 
 
 class PydanticAIToolMetadata(BaseModel):
@@ -791,10 +804,33 @@ class PydanticAIToolWrapper:
                 f"caught in __init__."
             )
 
+        from asgiref.sync import sync_to_async
+
         async def async_wrapper(
             ctx: RunContext[PydanticAIDependencies], *args, **kwargs
         ):
-            """Async wrapper for PydanticAI tools."""
+            """Name the tool to the audit trail. What one that writes does not find is
+            a refused write, unless it succeeds or stops to ask."""
+            writes = self.core_tool.requires_write_permission
+            with (
+                coming_by("agent", func_name),
+                refusals.writing() if writes else nullcontext() as write,
+            ):
+                failed = True
+                try:
+                    result, failed = await checked_call(ctx, *args, **kwargs)
+                    return result
+                except (AgentRunStopped, ToolConfirmationRequired):
+                    failed = False
+                    raise
+                finally:
+                    if write is not None:
+                        write.is_refused = failed
+
+        async def checked_call(
+            ctx: RunContext[PydanticAIDependencies], *args, **kwargs
+        ) -> tuple[Any, bool]:
+            """The answer for the model, and whether it is an error."""
             # Inject context-bound parameters before any other processing.
             # These params are hidden from the LLM and set deterministically.
             for param_name, value in self.inject_params.items():
@@ -817,6 +853,13 @@ class PydanticAIToolWrapper:
                 # BoundArguments nests forwarded **kwargs; retain their flat
                 # resource keys alongside explicit positional/default values.
                 parameters = {**kwargs, **bound.arguments}
+                if _foreign_ids(ctx, parameters):
+                    await sync_to_async(_record_foreign_ids)(
+                        ctx,
+                        user,
+                        parameters,
+                        writes=self.core_tool.requires_write_permission,
+                    )
                 _validate_resource_id_params(ctx, **parameters)
                 await _check_target_permissions(
                     ctx,
@@ -833,7 +876,7 @@ class PydanticAIToolWrapper:
                 if isinstance(result, str):
                     max_chars = ctx.deps.max_tool_output_chars
                     result = truncate_tool_output(result, max_chars=max_chars)
-                return result
+                return result, False
             except (AgentRunStopped, PermissionError, ToolConfirmationRequired):
                 # Stop, security and approval exceptions must propagate to the
                 # agent loop so they can be handled at the framework level.
@@ -844,10 +887,11 @@ class PydanticAIToolWrapper:
                 # string so the LLM can inform the user gracefully instead
                 # of crashing the entire agent loop.  See issue #820.
                 logger.error(f"Error in tool {func_name}: {e}")
-                return (
+                message = (
                     f"[Tool error] {func_name} failed: {e}. "
                     "Please inform the user and suggest alternatives."
                 )
+                return message, True
 
         # Set proper metadata
         async_wrapper.__name__ = func_name

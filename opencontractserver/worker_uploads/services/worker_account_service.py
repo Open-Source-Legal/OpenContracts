@@ -14,6 +14,8 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
+from django.db import transaction
+
 from opencontractserver.shared.services.authorization.roles import (
     administers,
     site_admin,
@@ -134,12 +136,16 @@ class WorkerAccountService(BaseService):
         if not administers(user, WorkerAccount, update, pk=worker_account_id):
             return ServiceResult.failure(cls._SUPERUSER_ONLY_MSG)
 
-        try:
-            account = WorkerAccount.objects.get(id=worker_account_id)
-        except WorkerAccount.DoesNotExist:
-            return ServiceResult.failure("Worker account not found.")
-
-        account.is_active = active
-        account.save(update_fields=["is_active"])
+        # Locked, so that the entry in the audit trail (``signals.py``) compares with what
+        # somebody else has just saved.
+        with transaction.atomic():
+            try:
+                account = WorkerAccount.objects.select_for_update().get(
+                    id=worker_account_id
+                )
+            except WorkerAccount.DoesNotExist:
+                return ServiceResult.failure("Worker account not found.")
+            account.is_active = active
+            account.save(update_fields=["is_active"])
         cls.log_action("Activated" if active else "Deactivated", account, user)
         return ServiceResult.success(account)

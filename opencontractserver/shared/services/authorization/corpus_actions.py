@@ -27,6 +27,7 @@ from opencontractserver.corpuses.models import (
 from opencontractserver.documents.models import Document
 from opencontractserver.types.enums import PermissionTypes as P
 
+from . import log_denial
 from .actions import components
 from .corpuses import active_paths
 from .ethical_walls import fence, walled
@@ -121,11 +122,19 @@ def can_start(user, action):
 
     That an editor of the corpus sees an action, to delete it, is not enough.
     """
-    return (
-        can_manage(user, action.corpus)
-        and can_access(user, action, P.READ)
-        and configuration_allowed(action)
-    )
+    return _may_start(user, action) and configuration_allowed(action)
+
+
+def _may_start(user, action):
+    return can_manage(user, action.corpus) and can_access(user, action, P.READ)
+
+
+def start_or_refuse(user, action):
+    """``can_start`` before a run. Leaves a record if it is for want of a right, and not
+    because the action is set up in a way that nobody can run."""
+    if not _may_start(user, action):
+        log_denial(user, action, P.UPDATE)
+    return can_start(user, action)
 
 
 @dataclass(frozen=True)

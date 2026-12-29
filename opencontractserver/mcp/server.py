@@ -21,7 +21,7 @@ import re
 import time
 from collections import OrderedDict
 from collections.abc import Awaitable, MutableMapping
-from contextlib import AbstractAsyncContextManager
+from contextlib import AbstractAsyncContextManager, nullcontext
 from contextvars import ContextVar
 from functools import partial
 from types import SimpleNamespace
@@ -88,7 +88,8 @@ from opencontractserver.constants.mcp import (
     MCP_SCOPED_INSTRUCTIONS,
 )
 from opencontractserver.corpuses.services import CorpusService
-from opencontractserver.shared.audit_actor import acting_as
+from opencontractserver.shared import refusals
+from opencontractserver.shared.audit_actor import acting_as, coming_by
 from opencontractserver.shared.request_memo import answering
 
 from .memory import get_corpus_memory, get_my_corpus_notes, instructions_with_memory
@@ -483,6 +484,7 @@ TOOL_HANDLERS: dict[str, Callable[..., Any]] = {
     "get_thread_messages": get_thread_messages,
     "create_thread_message": create_thread_message,
 }
+WRITE_TOOLS = frozenset({"create_thread_message"})
 
 
 class URIParser:
@@ -548,14 +550,29 @@ class URIParser:
         return (match.group(1), int(match.group(2))) if match else None
 
 
+def _name_of(function: Callable[..., Any]) -> str:
+    return getattr(function, "__name__", type(function).__name__)
+
+
 async def _answer(function: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Any:
     """Run a tool or read a resource, in a thread, because it uses the database.
 
     Access checks remember what they look up until it is done, as they do for an HTTP
     request. They start anew with the next call, also of the same session.
     """
-    with answering(SimpleNamespace()):
-        return await sync_to_async(function)(*args, **kwargs)
+    with answering(SimpleNamespace()), coming_by("mcp", _name_of(function)):
+        async with refusals.stored_in_the_background():
+            return await sync_to_async(function)(*args, **kwargs)
+
+
+async def _call_tool(name: str, handler: Callable[..., Any], **arguments: Any) -> Any:
+    """``_answer`` for a tool. What one that writes does not find is a refused write."""
+    async with refusals.stored_in_the_background():
+        with refusals.writing() if name in WRITE_TOOLS else nullcontext() as write:
+            result = await _answer(handler, **arguments)
+            if write is not None:
+                write.is_refused = False
+            return result
 
 
 async def read_resource_handler(uri: str) -> str:
@@ -768,7 +785,7 @@ async def call_tool_handler(name: str, arguments: dict) -> list[TextContent]:
         # ``TypeError`` transport error leaking the function signature.
         user = _mcp_user.get()
         safe_arguments = _safe_tool_arguments(handler, name, arguments)
-        result = await _answer(handler, user=user, **safe_arguments)
+        result = await _call_tool(name, handler, user=user, **safe_arguments)
         await arecord_mcp_tool_call(
             name,
             success=True,
@@ -1832,7 +1849,7 @@ def create_scoped_mcp_server(corpus_address: str) -> Server:
             # rejects unknown arguments (validated against the wrapped tool's
             # real signature) so bad kwargs surface as structured errors.
             safe_arguments = _safe_tool_arguments(handler, name, arguments)
-            result = await _answer(handler, user=user, **safe_arguments)
+            result = await _call_tool(name, handler, user=user, **safe_arguments)
             await arecord_mcp_tool_call(
                 name,
                 success=True,
@@ -2341,8 +2358,15 @@ def create_mcp_asgi_app() -> ASGIApp:
 
             _user_token = _mcp_user.set(user_for_request)
             try:
-                with acting_as(user_for_request):
-                    await _handle_mcp_request(scope, receive, send)
+                path = scope.get("path", "")
+                # Over SSE a call outlives its request, and its session lasts for hours.
+                # There each call stores its own (``_answer``).
+                over_sse = path == "/sse" or path.startswith("/sse/")
+                with acting_as(user_for_request), coming_by("mcp", path):
+                    async with (
+                        nullcontext() if over_sse else refusals.stored_afterwards()
+                    ):
+                        await _handle_mcp_request(scope, receive, send)
             finally:
                 _mcp_user.reset(_user_token)
         finally:

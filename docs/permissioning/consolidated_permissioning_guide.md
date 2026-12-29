@@ -60,8 +60,8 @@ treat it as confidential.
 
 Most refused changes are logged at INFO with IDs that fit the command:
 `Access denied: user=7 action=UPDATE object=corpuses.Corpus:12`. They are also in the
-[audit trail](ethical_walls.md#audit-trail), which says what is left out. Refused reads
-are in neither.
+[audit trail](ethical_walls.md#audit-trail), which also has the rows that
+people asked for and cannot read, and says what is left out.
 
 ## Actions
 
