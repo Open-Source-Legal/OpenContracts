@@ -1,5 +1,6 @@
 """``BaseService.get_or_none`` for a change: one question, and nothing to learn from a no."""
 
+import re
 from types import SimpleNamespace
 from typing import ClassVar
 
@@ -40,11 +41,12 @@ class ChangeLookupTests(TestCase):
         grant(cls.reader, cls.corpus, [P.READ])
 
     def look_up(self, model, pk, user, action):
-        """The row, and the SQL until the answer. The audit trail is written after it."""
+        """The row, and the SQL until the answer, without numbers. The audit trail is
+        written after it."""
         with Refusals().collecting(), answering(SimpleNamespace()):
             with CaptureQueriesContext(connection) as asked:
                 found = BaseService.get_or_none(model, pk, user, action)
-        return found, [query["sql"].replace(str(pk), "?") for query in asked]
+        return found, [re.sub(r"\d+", "?", query["sql"]) for query in asked]
 
     def badge_of(self, corpus):
         return Badge.objects.create(

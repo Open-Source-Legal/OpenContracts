@@ -191,15 +191,18 @@ def _readable(model, user, field):
     return Q(Exists(readable_rows(model, user).filter(pk=OuterRef(f"{field}_id"))))
 
 
+def _document_open(user):
+    """READ on the document, or on the row's corpus while that has the document."""
+    return _readable(Document, user, "document") | covered_by_row_corpus(user)
+
+
 def _corpus_open(user):
     return Q(corpus__isnull=True) | _readable(Corpus, user, "corpus")
 
 
 def readable_parents(user):
-    """READ on the corpus of the row, if it has one, and on the document. A corpus that has
-    the document now supplies the latter."""
-    document = _readable(Document, user, "document") | covered_by_row_corpus(user)
-    return document & _corpus_open(user)
+    """Both the document and the corpus of the row, if it has one, are open to ``user``."""
+    return _document_open(user) & _corpus_open(user)
 
 
 def browse(rows, user):
@@ -210,7 +213,7 @@ def browse(rows, user):
     """
     parsed = shared_structure(user) | structure_in_a_corpus(user)
     return without_deleted_documents(rows).filter(
-        (parsed & _corpus_open(user)) | readable_parents(user), source_visible(user)
+        (parsed | _document_open(user)) & _corpus_open(user), source_visible(user)
     )
 
 
