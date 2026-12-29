@@ -45,6 +45,7 @@ class _RateLimits:
         "READ_HEAVY": "10/m",
         # Write operations
         "WRITE_LIGHT": "30/m",
+        "WRITE_SERIES": "150/m",  # What the interface sends once for each row.
         "WRITE_MEDIUM": "10/m",
         "WRITE_HEAVY": "5/m",
         # AI / analysis operations

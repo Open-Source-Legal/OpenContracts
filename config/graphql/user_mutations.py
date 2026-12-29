@@ -41,6 +41,7 @@ from config.graphql.core.relay import (
 )
 from config.graphql.core.scalars import GenericScalar
 from config.graphql.ratelimits import (
+    RateLimited,
     RateLimits,
     get_user_tier_rate,
     graphql_ratelimit,
@@ -332,11 +333,14 @@ MUTATION_FIELDS = {
         description="Update basic profile fields for the current user, including slug.",
     ),
     "accept_cookie_consent": strawberry.field(
-        resolver=m_accept_cookie_consent, name="acceptCookieConsent"
+        resolver=m_accept_cookie_consent,
+        name="acceptCookieConsent",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
     "dismiss_getting_started": strawberry.field(
         resolver=m_dismiss_getting_started,
         name="dismissGettingStarted",
         description="Mutation to dismiss the getting-started guide for the current user.",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
 }

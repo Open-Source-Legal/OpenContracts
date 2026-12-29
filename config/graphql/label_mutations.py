@@ -48,7 +48,7 @@ from config.graphql.core.mutations import (
 from config.graphql.core.relay import (
     register_type,
 )
-from config.graphql.ratelimits import RateLimits, graphql_ratelimit
+from config.graphql.ratelimits import RateLimited, RateLimits, graphql_ratelimit
 from config.graphql.serializers import LabelsetSerializer
 from opencontractserver.annotations.models import AnnotationLabel, LabelSet
 from opencontractserver.annotations.services import LabelService
@@ -647,9 +647,11 @@ MUTATION_FIELDS = {
     "create_annotation_label_for_labelset": strawberry.field(
         resolver=m_create_annotation_label_for_labelset,
         name="createAnnotationLabelForLabelset",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
     "remove_annotation_labels_from_labelset": strawberry.field(
         resolver=m_remove_annotation_labels_from_labelset,
         name="removeAnnotationLabelsFromLabelset",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
 }

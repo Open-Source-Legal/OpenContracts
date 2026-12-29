@@ -37,6 +37,7 @@ from config.graphql.core.auth import require_authenticated
 from config.graphql.core.relay import (
     register_type,
 )
+from config.graphql.ratelimits import RateLimited
 from opencontractserver.enrichment.services import AuthorityKeyEquivalenceService
 from opencontractserver.enrichment.services.authority_mapping_service import DENIED
 from opencontractserver.utils.ids import from_global_id
@@ -233,15 +234,18 @@ MUTATION_FIELDS = {
         resolver=m_create_authority_key_equivalence,
         name="createAuthorityKeyEquivalence",
         description="Create a manual canonical-key equivalence (superuser-only).",
+        extensions=[RateLimited("ADMIN_OPERATION")],
     ),
     "update_authority_key_equivalence": strawberry.field(
         resolver=m_update_authority_key_equivalence,
         name="updateAuthorityKeyEquivalence",
         description="Edit a manual equivalence (superuser-only; managed rows are read-only).",
+        extensions=[RateLimited("ADMIN_OPERATION")],
     ),
     "delete_authority_key_equivalence": strawberry.field(
         resolver=m_delete_authority_key_equivalence,
         name="deleteAuthorityKeyEquivalence",
         description="Delete a manual equivalence (superuser-only; managed rows are read-only).",
+        extensions=[RateLimited("ADMIN_OPERATION")],
     ),
 }

@@ -49,6 +49,7 @@ from config.graphql.core.relay import (
 from config.graphql.core.scalars import GenericScalar
 from config.graphql.document_types import INGESTION_SOURCE_GLOBAL_ID_TYPE
 from config.graphql.ratelimits import (
+    RateLimited,
     RateLimits,
     get_user_tier_rate,
     graphql_ratelimit,
@@ -1625,12 +1626,15 @@ MUTATION_FIELDS = {
         resolver=m_update_document_summary,
         name="updateDocumentSummary",
         description="Mutation to update a document's markdown summary for a specific corpus, creating a new version in the process.\nTakes UPDATE on the corpus and READ on the document itself, whoever wrote the earlier versions.",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
     "delete_document": strawberry.field(
         resolver=m_delete_document, name="deleteDocument"
     ),
     "delete_multiple_documents": strawberry.field(
-        resolver=m_delete_multiple_documents, name="deleteMultipleDocuments"
+        resolver=m_delete_multiple_documents,
+        name="deleteMultipleDocuments",
+        extensions=[RateLimited("WRITE_MEDIUM")],
     ),
     "upload_documents_zip": strawberry.field(
         resolver=m_upload_documents_zip,
@@ -1641,6 +1645,7 @@ MUTATION_FIELDS = {
         resolver=m_retry_document_processing,
         name="retryDocumentProcessing",
         description="Retry processing for a failed document.\n\nThis mutation allows users to manually trigger reprocessing of a document\nthat failed during the parsing pipeline. It's useful when transient errors\n(like network timeouts or service unavailability) have been resolved.\n\nRequirements:\n- Document must be in FAILED processing state\n- User must have UPDATE permission on the document",
+        extensions=[RateLimited("WRITE_MEDIUM")],
     ),
     "restore_deleted_document": strawberry.field(
         resolver=m_restore_deleted_document,
@@ -1668,7 +1673,9 @@ MUTATION_FIELDS = {
         description='Move EVERY document in a corpus to Trash and remove ALL of its folders.\n\nThis is the "empty everything" action. Documents are soft-deleted (they\nremain in the trash and are restorable until the trash is emptied); the\nfolder tree is removed. Nothing is permanently deleted here — callers can\nfollow up with ``emptyTrash`` to purge.\n\nRequires DELETE permission on the corpus.',
     ),
     "import_annotated_doc_to_corpus": strawberry.field(
-        resolver=m_import_annotated_doc_to_corpus, name="importAnnotatedDocToCorpus"
+        resolver=m_import_annotated_doc_to_corpus,
+        name="importAnnotatedDocToCorpus",
+        extensions=[RateLimited("WRITE_HEAVY")],
     ),
     "export_corpus": strawberry.field(
         resolver=m_export_corpus,

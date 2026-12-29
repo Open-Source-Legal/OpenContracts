@@ -37,6 +37,7 @@ from config.graphql.core.auth import require_authenticated
 from config.graphql.core.relay import (
     register_type,
 )
+from config.graphql.ratelimits import RateLimited
 from opencontractserver.enrichment.services import AuthorityNamespaceService
 from opencontractserver.enrichment.services.authority_permissions import DENIED
 from opencontractserver.utils.ids import from_global_id
@@ -397,20 +398,24 @@ MUTATION_FIELDS = {
         resolver=m_create_authority_namespace,
         name="createAuthorityNamespace",
         description="Create a manual AuthorityNamespace (superuser-only).",
+        extensions=[RateLimited("ADMIN_OPERATION")],
     ),
     "update_authority_namespace": strawberry.field(
         resolver=m_update_authority_namespace,
         name="updateAuthorityNamespace",
         description="Edit an AuthorityNamespace (superuser-only; stamps source='manual').",
+        extensions=[RateLimited("ADMIN_OPERATION")],
     ),
     "set_authority_namespace_aliases": strawberry.field(
         resolver=m_set_authority_namespace_aliases,
         name="setAuthorityNamespaceAliases",
         description="Replace a namespace's alias set (superuser-only).",
+        extensions=[RateLimited("ADMIN_OPERATION")],
     ),
     "delete_authority_namespace": strawberry.field(
         resolver=m_delete_authority_namespace,
         name="deleteAuthorityNamespace",
         description="Delete an AuthorityNamespace (superuser-only; guarded against orphaning).",
+        extensions=[RateLimited("ADMIN_OPERATION")],
     ),
 }

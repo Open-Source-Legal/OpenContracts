@@ -43,6 +43,7 @@ from config.graphql.core.relay import (
     register_type,
 )
 from config.graphql.core.scalars import GenericScalar
+from config.graphql.ratelimits import RateLimited
 from config.telemetry import record_event
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services import CorpusDocumentService
@@ -2093,72 +2094,113 @@ def m_delete_metadata_value(
 
 MUTATION_FIELDS = {
     "create_fieldset": strawberry.field(
-        resolver=m_create_fieldset, name="createFieldset"
+        resolver=m_create_fieldset,
+        name="createFieldset",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
     "update_fieldset": strawberry.field(
         resolver=m_update_fieldset,
         name="updateFieldset",
         description="Rename / re-describe a fieldset the caller may UPDATE.",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
-    "create_column": strawberry.field(resolver=m_create_column, name="createColumn"),
-    "update_column": strawberry.field(resolver=m_update_column, name="updateColumn"),
-    "delete_column": strawberry.field(resolver=m_delete_column, name="deleteColumn"),
+    "create_column": strawberry.field(
+        resolver=m_create_column,
+        name="createColumn",
+        extensions=[RateLimited("WRITE_SERIES")],
+    ),
+    "update_column": strawberry.field(
+        resolver=m_update_column,
+        name="updateColumn",
+        extensions=[RateLimited("WRITE_LIGHT")],
+    ),
+    "delete_column": strawberry.field(
+        resolver=m_delete_column,
+        name="deleteColumn",
+        extensions=[RateLimited("WRITE_LIGHT")],
+    ),
     "create_extract": strawberry.field(
         resolver=m_create_extract,
         name="createExtract",
         description='Create a new extract. If fieldset_id is provided, attach existing fieldset.\nOtherwise, a new fieldset is created. If no name is provided, fieldset name has\nform "[Extract name] Fieldset"',
+        extensions=[RateLimited("WRITE_MEDIUM")],
     ),
     "create_extract_iteration": strawberry.field(
         resolver=m_create_extract_iteration,
         name="createExtractIteration",
         description="Fork an existing Extract into a new iteration along a single axis.\n\nThree axes are supported, mirroring the three eval workflows:\n  * ``MODEL`` — same fieldset + same documents, new model_config.\n  * ``DOCUMENT_VERSIONS`` — same fieldset + same model_config, but each\n    document is replaced by the current row in its version tree.\n  * ``FIELDSET`` — clone the fieldset (with optional per-column\n    overrides), keep documents + model_config.\n\nThe new extract has ``parent_extract`` set to the source so the UI can\nwalk the iteration series. If ``auto_start`` is true the standard\n``run_extract`` task is queued exactly as ``StartExtract`` would.",
+        extensions=[RateLimited("AI_EXTRACT")],
     ),
-    "start_extract": strawberry.field(resolver=m_start_extract, name="startExtract"),
+    "start_extract": strawberry.field(
+        resolver=m_start_extract,
+        name="startExtract",
+        extensions=[RateLimited("AI_EXTRACT")],
+    ),
     "delete_extract": strawberry.field(resolver=m_delete_extract, name="deleteExtract"),
     "update_extract": strawberry.field(
         resolver=m_update_extract,
         name="updateExtract",
         description="Mutation to update an existing Extract object.\n\nSupports updating the name (title), corpus, fieldset, and error fields.\nEnsures proper permission checks are applied.",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
     "add_docs_to_extract": strawberry.field(
-        resolver=m_add_docs_to_extract, name="addDocsToExtract"
+        resolver=m_add_docs_to_extract,
+        name="addDocsToExtract",
+        extensions=[RateLimited("WRITE_MEDIUM")],
     ),
     "remove_docs_from_extract": strawberry.field(
-        resolver=m_remove_docs_from_extract, name="removeDocsFromExtract"
+        resolver=m_remove_docs_from_extract,
+        name="removeDocsFromExtract",
+        extensions=[RateLimited("WRITE_MEDIUM")],
     ),
     "approve_datacell": strawberry.field(
-        resolver=m_approve_datacell, name="approveDatacell"
+        resolver=m_approve_datacell,
+        name="approveDatacell",
+        extensions=[RateLimited("WRITE_SERIES")],
     ),
     "reject_datacell": strawberry.field(
-        resolver=m_reject_datacell, name="rejectDatacell"
+        resolver=m_reject_datacell,
+        name="rejectDatacell",
+        extensions=[RateLimited("WRITE_SERIES")],
     ),
-    "edit_datacell": strawberry.field(resolver=m_edit_datacell, name="editDatacell"),
+    "edit_datacell": strawberry.field(
+        resolver=m_edit_datacell,
+        name="editDatacell",
+        extensions=[RateLimited("WRITE_SERIES")],
+    ),
     "start_extract_for_doc": strawberry.field(
-        resolver=m_start_extract_for_doc, name="startExtractForDoc"
+        resolver=m_start_extract_for_doc,
+        name="startExtractForDoc",
+        extensions=[RateLimited("AI_EXTRACT")],
     ),
     "create_metadata_column": strawberry.field(
         resolver=m_create_metadata_column,
         name="createMetadataColumn",
         description="Create a metadata column for a corpus.",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
     "update_metadata_column": strawberry.field(
         resolver=m_update_metadata_column,
         name="updateMetadataColumn",
         description="Update a metadata column.",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
     "delete_metadata_column": strawberry.field(
         resolver=m_delete_metadata_column,
         name="deleteMetadataColumn",
         description="Delete a manual-entry metadata column definition (values cascade).",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
     "set_metadata_value": strawberry.field(
         resolver=m_set_metadata_value,
         name="setMetadataValue",
         description="Set a metadata value for a document.\n\nPermission model:\n- Requires Corpus UPDATE permission + Document READ permission\n- Metadata is a corpus-level feature, so corpus permission controls editing\n- Uses MetadataService for consistent permission checking",
+        extensions=[RateLimited("WRITE_SERIES")],
     ),
     "delete_metadata_value": strawberry.field(
         resolver=m_delete_metadata_value,
         name="deleteMetadataValue",
         description="Delete a metadata value for a document.\n\nPermission model:\n- Requires Corpus DELETE permission + Document READ permission\n- Metadata is a corpus-level feature, so corpus permission controls deletion\n- Uses MetadataService for consistent permission checking",
+        extensions=[RateLimited("WRITE_SERIES")],
     ),
 }

@@ -37,6 +37,7 @@ from config.graphql.core.relay import (
     register_type,
 )
 from config.graphql.core.scalars import GenericScalar
+from config.graphql.ratelimits import RateLimited
 from config.jwt_auth.exceptions import JSONWebTokenError
 from config.jwt_auth.refresh_token import signals as refresh_token_signals
 from config.jwt_auth.refresh_token.shortcuts import (
@@ -156,6 +157,14 @@ def m_refresh_token(
 
 
 MUTATION_FIELDS = {
-    "verify_token": strawberry.field(resolver=m_verify_token, name="verifyToken"),
-    "refresh_token": strawberry.field(resolver=m_refresh_token, name="refreshToken"),
+    "verify_token": strawberry.field(
+        resolver=m_verify_token,
+        name="verifyToken",
+        extensions=[RateLimited("READ_LIGHT")],
+    ),
+    "refresh_token": strawberry.field(
+        resolver=m_refresh_token,
+        name="refreshToken",
+        extensions=[RateLimited("READ_LIGHT")],
+    ),
 }
