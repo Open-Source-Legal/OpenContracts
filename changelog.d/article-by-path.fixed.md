@@ -3,8 +3,9 @@
   had an article, which is almost every one, the editor added a second document at
   `/documents/Readme.CAML`, and the front page went on showing the old text. An upload of
   `Readme.CAML` to a corpus, without a folder, is now the next version of its article, and its
-  description follows. As for any upload this takes UPDATE on the document that is replaced.
-  Without it the editor now reports an error.
+  description follows. As for any upload, only somebody who may change the document that is
+  replaced can do that (`shared/services/authorization/corpuses.py::can_replace_document`).
+  For anyone else the editor now reports an error.
 - **The article of a corpus is told apart by its path, not by its title**
   (`corpuses/models.py::CAML_ARTICLE_DOCUMENT_PATH_Q`). With another document titled
   `Readme.CAML` in the corpus, the front page, the article editor and the tools of the agents

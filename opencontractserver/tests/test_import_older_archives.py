@@ -518,6 +518,65 @@ class OlderArchiveTests(TestCase):
                 corpus.refresh_from_db()
                 self.assertEqual(corpus.description, "About")
 
+    def test_an_article_where_the_editor_used_to_save_it_with_the_hash_of_a_document(
+        self,
+    ):
+        """Its reference is unclear, but no other document can be the article."""
+        self.write_article(self.source)
+
+        def move(data):
+            for path in data["document_paths"]:
+                if path["path"] == CAML_ARTICLE_TITLE:
+                    path["path"] = FORMER_CAML_ARTICLE_PATHS[0]
+            self.give_hash(data, "Lease", CAML_ARTICLE_TITLE)
+
+        corpus = self.import_with(move)
+        self.assert_unclear(corpus, "Lease")
+        self.assertEqual(self.article_of(corpus), b"# About")
+
+    def test_two_documents_where_the_article_used_to_be(self):
+        """The front page was the one that was added first, whatever their order."""
+        self.write_article(self.source)
+        self.file_readme()
+        for first, expected in (
+            (CAML_ARTICLE_TITLE, b"# About"),
+            (README_PATH, b"# Other matter"),
+        ):
+            with self.subTest(first=first):
+
+                def move(data, first=first):
+                    places = dict(
+                        zip(
+                            (CAML_ARTICLE_TITLE, README_PATH), FORMER_CAML_ARTICLE_PATHS
+                        )
+                    )
+                    for path in data["document_paths"]:
+                        if path["path"] in places:
+                            year = 2025 if path["path"] == first else 2026
+                            path["created"] = f"{year}-01-01T00:00:00+00:00"
+                            path["path"] = places[path["path"]]
+                            path["folder_path"] = None
+
+                self.assertEqual(self.article_of(self.import_with(move)), expected)
+
+    def test_an_article_that_somebody_renamed(self):
+        """Its path makes it the article, so a corpus with a description leaves it out."""
+        self.write_article(self.source)
+        Document.objects.filter(
+            path_records__corpus=self.source, path_records__path=CAML_ARTICLE_TITLE
+        ).update(title="Overview")
+        described = Corpus.objects.create(
+            title="Target", description="Leases of 2026", creator=self.user
+        )
+        for target in (described, self.make_target()):
+            before = self.article_of(target)
+            self.import_with(lambda data: None, target)
+            self.assertEqual(self.article_of(target), before)
+            self.assertNotIn("Overview", self.folders(target))
+        self.assertEqual(
+            self.article_of(self.import_with(lambda data: None)), b"# About"
+        )
+
     def test_an_article_without_a_path_becomes_that_of_a_new_corpus(self):
         self.write_article(self.source)
         corpus = self.import_with(lambda data: data.pop("document_paths"))

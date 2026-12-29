@@ -595,20 +595,28 @@ def _restore_article_path(
 ) -> None:
     """Put the article of an older archive at its path.
 
-    It was found by its title, and the article editor saved it like any other upload.
+    It was found by its title, and the article editor saved it like any other upload. Of
+    several, the corpus showed the one that was added first. An archive has no IDs, but
+    the times of its paths.
     """
     if any(path.get("path") == CAML_ARTICLE_TITLE for path in live_paths):
         return
     alike = _named_like_article(documents)
     names = _names_by_ref(documents, unclear)
-    for path in live_paths:
-        if (
-            path.get("path") in FORMER_CAML_ARTICLE_PATHS
-            and not path.get("folder_path")
-            and names.get(path.get("document_ref", "")) in alike
-        ):
-            path["path"] = CAML_ARTICLE_TITLE
-            return
+    refs = {ref for ref, name in names.items() if name in alike}
+    if len(alike) == 1:  # Then an unclear reference can be to no other article.
+        (name,) = alike
+        refs |= {name, documents[name].get("pdf_file_hash") or name}
+    found = [
+        path
+        for path in live_paths
+        if path.get("path") in FORMER_CAML_ARTICLE_PATHS
+        and not path.get("folder_path")
+        and path.get("document_ref") in refs
+    ]
+    if found:
+        first = min(found, key=lambda path: path.get("created") or "")
+        first["path"] = CAML_ARTICLE_TITLE
 
 
 def _possible_articles(
@@ -618,8 +626,9 @@ def _possible_articles(
 ) -> set[str]:
     """The documents of an archive that can be the article of its corpus, by their names.
 
-    The path of the article tells which one it is. If it does not, because its reference
-    is unclear or because a document is without a path, all that are named like one can be.
+    The path of the article tells which one it is, whatever its title. If it does not,
+    because its reference is unclear or because a document is without a path, all that are
+    named like one can be.
     """
     alike = _named_like_article(documents)
     names = _names_by_ref(documents, unclear)
@@ -628,11 +637,15 @@ def _possible_articles(
         for path in live_paths
     ]
     articles = {name for path, name in filed if path == CAML_ARTICLE_TITLE}
-    if articles:
-        is_certain = None not in articles
-    else:  # None of those that are somewhere else is the article.
-        is_certain = alike <= {name for _, name in filed}
-    return {name for name in alike if name in articles or not is_certain}
+    if None in articles:
+        return alike
+    if not articles:  # None of those that are somewhere else is the article.
+        return set() if alike <= {name for _, name in filed} else alike
+    return {
+        name
+        for name in articles
+        if name and documents[name].get("file_type") == MARKDOWN_MIME_TYPE
+    }
 
 
 def _import_document_with_annotations(

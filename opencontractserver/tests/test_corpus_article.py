@@ -24,6 +24,7 @@ from opencontractserver.corpuses.services import (
 )
 from opencontractserver.document_imports.services import import_document_for_user
 from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.documents.versioning import restore_document
 from opencontractserver.llms.tools.core_tools.descriptions import (
     get_corpus_description,
 )
@@ -179,6 +180,46 @@ class FrontPageTests(ArticleTestCase):
             )
         self.assertTrue(deleted, error)
         self.assertIsNone(self.front_page())
+
+    def trash(self, path: str = CAML_ARTICLE_TITLE) -> DocumentPath:
+        document = DocumentPath.objects.live(corpus=self.corpus).get(path=path).document
+        with self.captureOnCommitCallbacks(execute=True):
+            deleted, error = DocumentLifecycleService.soft_delete_document(
+                self.owner, document, self.corpus
+            )
+        self.assertTrue(deleted, error)
+        return DocumentPath.objects.get(
+            corpus=self.corpus, document=document, is_current=True
+        )
+
+    def test_an_article_that_is_restored(self):
+        self.write_article()
+        trashed = self.trash()
+        with self.captureOnCommitCallbacks(execute=True):
+            restored, error = DocumentLifecycleService.restore_document(
+                self.owner, trashed
+            )
+        self.assertTrue(restored, error)
+        self.assertEqual(self.front_page(), "# Leases")
+        self.corpus.refresh_from_db()
+        self.assertEqual(self.corpus.description, "Leases")
+
+        self.trash()
+        with self.captureOnCommitCallbacks(execute=True):
+            restore_document(self.corpus, CAML_ARTICLE_TITLE, self.owner)
+        self.assertEqual(self.front_page(), "# Leases")
+
+    def test_an_article_that_is_restored_beside_another_one(self):
+        """The corpus has a new one by then, so the old one is an ordinary document."""
+        self.write_article("# Old")
+        trashed = self.trash()
+        self.write_article("# New")
+        restored, error = DocumentLifecycleService.restore_document(self.owner, trashed)
+        self.assertTrue(restored, error)
+        self.assertEqual(self.front_page(), "# New")
+        self.assertEqual(
+            self.texts(), {CAML_ARTICLE_TITLE: "# New", "/Readme.CAML": "# Old"}
+        )
 
 
 class ArticleEditorTests(ArticleTestCase):

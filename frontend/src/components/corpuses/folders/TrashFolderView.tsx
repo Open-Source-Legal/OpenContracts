@@ -39,6 +39,7 @@ import {
   EmptyTrashInput,
   EmptyTrashOutput,
 } from "../../../graphql/mutations";
+import { evictArticles } from "../../../graphql/cacheEvictions";
 import fallback_doc_icon from "../../../assets/images/defaults/default_doc_icon.jpg";
 import { OS_LEGAL_COLORS } from "../../../assets/configurations/osLegalStyles";
 import { getCreatorDisplay } from "../../../utils/userDisplay";
@@ -373,6 +374,7 @@ export const TrashFolderView: React.FC<TrashFolderViewProps> = ({
     RestoreDeletedDocumentOutput,
     RestoreDeletedDocumentInput
   >(RESTORE_DELETED_DOCUMENT, {
+    update: (cache) => evictArticles(cache),
     onCompleted: (data) => {
       if (data.restoreDeletedDocument.ok) {
         setRestoreSuccess("Document restored successfully");

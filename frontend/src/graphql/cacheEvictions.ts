@@ -9,6 +9,8 @@ import { ApolloCache } from "@apollo/client";
  *   / `descendantDocumentCount` badges shown in the sidebar.
  * - `corpusDocumentIds` — the flat id list backing the grid's "Select All".
  * - `deletedDocumentsInCorpus` — the Trash view listing.
+ *
+ * The article of a corpus is one of its documents too, see `evictArticles`.
  */
 const CORPUS_DOCUMENT_CACHE_FIELDS = [
   "documents",
@@ -16,6 +18,18 @@ const CORPUS_DOCUMENT_CACHE_FIELDS = [
   "corpusDocumentIds",
   "deletedDocumentsInCorpus",
 ] as const;
+
+/**
+ * Forget which document is the article of each cached corpus. It can be the one
+ * that was removed, moved into a folder or restored.
+ */
+export function evictArticles(cache: ApolloCache<unknown>): void {
+  for (const id of Object.keys(cache.extract() as object)) {
+    if (id.startsWith("CorpusType:")) {
+      cache.evict({ id, fieldName: "readmeCamlDocument" });
+    }
+  }
+}
 
 /**
  * Evict every corpus-scoped document/folder cache field so active queries
@@ -41,5 +55,6 @@ export function evictCorpusDocumentCaches(cache: ApolloCache<unknown>): void {
     // the active watcher for the current corpus refetch.
     cache.evict({ fieldName });
   }
+  evictArticles(cache);
   cache.gc();
 }
