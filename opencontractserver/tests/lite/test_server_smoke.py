@@ -229,6 +229,18 @@ class LiteServerSmokeTests(SimpleTestCase):
         with self.server.open("/corpuses") as response:
             self.assertIn(b"no frontend build was found", response.read())
 
+    def test_the_page_may_read_the_documents_the_browser_keeps(self):
+        """PDF.js fetches them from blob: addresses. Only here does Django serve
+        the page, so only here does its policy decide."""
+        with self.server.open("/corpuses") as response:
+            policy = response.headers["Content-Security-Policy"]
+        directives = {
+            name: sources
+            for name, *sources in map(str.split, filter(None, policy.split(";")))
+        }
+        self.assertIn("blob:", directives["connect-src"])
+        self.assertIn("'self'", directives["connect-src"])
+
     def test_a_second_server_on_the_same_data_is_refused(self):
         """It would run the first one's unfinished work a second time."""
         second = run_manage(

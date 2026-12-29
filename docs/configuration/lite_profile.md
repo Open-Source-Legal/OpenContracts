@@ -93,7 +93,9 @@ annotations), embedded and searchable about 8 seconds after upload.
   (`lite/bootstrap.py`), every migration is recorded as applied, and the rows
   that data migrations create are written by re-running those migrations' own
   `RunPython` steps (`lite/seeds.py::SEED_MIGRATIONS`). A bootstrapped database
-  has the same seed rows as a migrated PostgreSQL one. An existing database is
+  has the same seed rows as a migrated PostgreSQL one. Rows made that way have no
+  slug, which their pages are found by; `lite/seeds.py::assign_missing_slugs`
+  gives them one, also on every later start. An existing database is
   upgraded by a normal `migrate`, so new migrations have to run on SQLite too:
   use `PostgresRunSQL` for SQL that only PostgreSQL needs.
   `tests/lite/test_upgrade.py` upgrades a database from the profile's first

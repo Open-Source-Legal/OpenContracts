@@ -288,6 +288,9 @@ _csp = SECURE_CSP_DIRECTIVES.copy()
 _csp["connect-src"] = list(_csp.get("connect-src", ["'self'"])) + [
     "ws://localhost:*",
     "ws://127.0.0.1:*",
+    # PDF.js fetches a document that is opened in a corpus from the browser's
+    # copy (getCachedPDFUrl in cachedRest.ts), which has a blob: address.
+    "blob:",
 ]
 # The frontend's index.html loads its typefaces from Google Fonts. Behind the
 # frontend container that page is not subject to Django's CSP; here it is.
