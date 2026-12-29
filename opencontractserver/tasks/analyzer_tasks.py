@@ -34,15 +34,16 @@ def import_analysis(
     analysis_id: int | str,
     analysis_results: OpenContractsGeneratedCorpusPythonType,
 ) -> bool:
-    """Store what an external analyzer reports, if the run is still allowed.
-
-    The analyzer can take long. Meanwhile whoever started the run may have lost the
-    corpus or a document, or a legal hold may stop every change of them.
-    """
+    """Store what an external analyzer reports. The view has asked whether that is still
+    allowed, and this asks again, because it may have waited in a queue."""
     logger.info(f"import_analysis - creator_id: {creator_id}")
     logger.info(f"import_analysis - analysis_id: {analysis_id}")
 
     if AnalysisLifecycleService.results_refusal(analysis_id):
+        # The view imports this module. It has told the owner that the run is complete.
+        from opencontractserver.analyzer.views import _create_analysis_notification
+
+        _create_analysis_notification(Analysis.objects.get(pk=analysis_id), False)
         return False
     return import_annotations_from_analysis(
         analysis_id=analysis_id,

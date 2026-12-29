@@ -5,15 +5,18 @@ pass on what a rule decided earlier, or for somebody else.
 """
 
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from asgiref.sync import async_to_sync
 from django.contrib.auth.models import AnonymousUser
-from django.test import override_settings
+from django.test import TransactionTestCase, override_settings
+from pydantic_ai.models.test import TestModel
+from rest_framework.test import APIRequestFactory
 from walls import barriers
 
-from opencontractserver.analyzer.models import Analysis
+from opencontractserver.analyzer.models import Analysis, Analyzer
 from opencontractserver.analyzer.services import AnalysisLifecycleService
+from opencontractserver.analyzer.views import AnalysisCallbackView
 from opencontractserver.annotations.models import Annotation
 from opencontractserver.conversations.models import ChatMessage, Conversation
 from opencontractserver.corpuses.models import (
@@ -22,13 +25,16 @@ from opencontractserver.corpuses.models import (
     CorpusActionExecution,
     CorpusActionTrigger,
 )
-from opencontractserver.corpuses.services import CorpusService
-from opencontractserver.documents.models import Document
+from opencontractserver.corpuses.services import CorpusDocumentService, CorpusService
+from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.extracts.models import Column, Fieldset
+from opencontractserver.llms import agents
 from opencontractserver.llms.agents.core_agents import AgentConfig, CorpusAgentContext
+from opencontractserver.llms.agents.pydantic_ai_agents import _get_function_tools
 from opencontractserver.llms.tools.core_tools.extracts_and_analyzers import (
     start_analysis,
 )
+from opencontractserver.notifications.models import Notification
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tasks.analyzer_tasks import import_analysis
 from opencontractserver.tasks.corpus_tasks import process_corpus_action
@@ -95,8 +101,7 @@ class ReportedResultTests(RunCase):
         )
         self.analysis.analyzed_documents.add(self.document)
 
-    def report(self, *documents) -> int:
-        """How many annotations the results leave."""
+    def results(self, *documents) -> Any:
         label = {
             "id": "1",
             "text": "Lease",
@@ -105,7 +110,7 @@ class ReportedResultTests(RunCase):
             "icon": "tag",
             "label_type": "DOC_TYPE_LABEL",
         }
-        results: Any = {
+        return {
             "doc_labels": {"1": label},
             "text_labels": {},
             "label_set": {
@@ -121,7 +126,10 @@ class ReportedResultTests(RunCase):
                 for document in documents or [self.document]
             },
         }
-        import_analysis(self.editor.pk, self.analysis.pk, results)
+
+    def report(self, *documents) -> int:
+        """How many annotations the results leave."""
+        import_analysis(self.editor.pk, self.analysis.pk, self.results(*documents))
         self.analysis.refresh_from_db()
         return Annotation.objects.filter(analysis=self.analysis).count()
 
@@ -141,6 +149,87 @@ class ReportedResultTests(RunCase):
     def test_whoever_lost_the_corpus(self):
         grant(self.editor, self.corpus, [])
         self.assert_refused()
+
+    def test_what_does_not_concern_a_run_that_is_over(self):
+        """Switching something off stops the next run, and a new version of the document
+        does not make the results wrong."""
+        action = CorpusAction.objects.create(
+            name="Label",
+            corpus=self.corpus,
+            analyzer=self.analyzer,
+            trigger=CorpusActionTrigger.ADD_DOCUMENT,
+            creator=self.owner,
+            disabled=True,
+        )
+        Analyzer.objects.filter(pk=self.analyzer.pk).update(disabled=True)
+        DocumentPath.objects.filter(document=self.document).update(is_current=False)
+        grant(self.editor, self.document, [P.READ])
+        self.assertEqual(self.report(), 1)
+        Annotation.objects.all().delete()
+        grant(self.editor, self.corpus, [P.READ])  # The action does not rest on them.
+        Analysis.objects.filter(pk=self.analysis.pk).update(corpus_action=action)
+        self.assertEqual(self.report(), 1)
+
+    @enforced
+    def test_an_action_for_all_corpuses_stops_at_a_hold_on_one_of_them(self):
+        admin = User.objects.create_superuser("installer", password="x")
+        action = CorpusAction.objects.create(
+            name="Label everything",
+            corpus=Corpus.objects.create(title="Templates", creator=admin),
+            analyzer=self.analyzer,
+            trigger=CorpusActionTrigger.ADD_DOCUMENT,
+            creator=admin,
+            run_on_all_corpuses=True,
+        )
+        Analysis.objects.filter(pk=self.analysis.pk).update(corpus_action=action)
+        self.analysis.refresh_from_db()
+        self.assertTrue(AnalysisLifecycleService.still_allowed(self.analysis))
+        self.assertEqual(self.report(), 1)
+        Annotation.objects.all().delete()
+        barriers.hold(
+            "Litigation",
+            objects=[self.corpus],
+            permissions=["corpuses.update_corpus"],
+        )
+        self.assertFalse(AnalysisLifecycleService.still_allowed(self.analysis))
+        self.assert_refused()
+
+    def test_the_analyzer_and_the_owner_are_told(self):
+        token = self.analysis.rotate_callback_token()
+
+        def post() -> int:
+            request = APIRequestFactory().post(
+                "/", self.results(), format="json", HTTP_CALLBACK_TOKEN=token
+            )
+            with self.captureOnCommitCallbacks(execute=True):
+                response = AnalysisCallbackView.as_view()(
+                    request, analysis_id=self.analysis.pk
+                )
+            self.analysis.refresh_from_db()
+            return response.status_code
+
+        def notices() -> list[str]:
+            rows = Notification.objects.filter(
+                recipient=self.editor, data__analysis_id=self.analysis.pk
+            )
+            return list(rows.order_by("pk").values_list("data__status", flat=True))
+
+        grant(self.editor, self.corpus, [P.READ])
+        self.assertEqual(post(), 403)
+        self.assertEqual(self.analysis.status, JobStatus.FAILED)
+        self.assertEqual(notices(), ["failed"])
+        grant(self.editor, self.corpus, [P.READ, P.UPDATE])
+        self.assertEqual(post(), 200)  # The token was not used up.
+        self.assertEqual(self.analysis.status, JobStatus.COMPLETED)
+        self.assertFalse(self.analysis.error_message)
+        self.assertEqual(notices(), ["failed", "completed"])
+        self.assertEqual(Annotation.objects.filter(analysis=self.analysis).count(), 1)
+
+    def test_the_owner_is_told_if_it_waited_too_long(self):
+        grant(self.editor, self.corpus, [P.READ])
+        self.assert_refused()
+        notice = Notification.objects.get(recipient=self.editor)
+        self.assertEqual(notice.data["status"], "failed")
 
     def test_a_deactivated_account(self):
         User.objects.filter(pk=self.editor.pk).update(is_active=False)
@@ -228,6 +317,14 @@ class ArticleVersionTests(RunCase):
     def test_readers_see_the_current_version_and_the_owner_all_of_them(self):
         self.assertEqual(self.shown(self.reader), ["Second"])
         self.assertEqual(self.shown(self.owner), ["Second", "First"])
+
+    def test_without_walls_the_owner_costs_no_query(self):
+        versions = [self.corpus.readme_caml_document]
+        with self.assertNumQueries(0):
+            shown = CorpusDocumentService.readable_article_versions(
+                self.owner, self.corpus, versions
+            )
+        self.assertEqual(shown, versions)
 
     @enforced
     def test_a_wall_hides_the_text_from_both(self):
@@ -347,6 +444,72 @@ class AgentDocumentTests(RunCase):
                 start_analysis(**options, document_ids=[memo.pk])
             with self.assertRaises(ValueError):
                 start_analysis(**options, document_id=memo.pk)
+
+
+@enforced
+class AgentToolTests(TransactionTestCase):
+    """The tools of a chat that was opened before the wall went up."""
+
+    def test_they_do_not_name_what_is_closed_now(self):
+        owner = User.objects.create_user("tool-owner")
+        reader = User.objects.create_user("tool-reader")
+        corpus = Corpus.objects.create(title="Deals", creator=owner)
+        lease, memo = (
+            corpus.add_document(
+                document=Document.objects.create(title=title, creator=owner),
+                user=owner,
+            )[0]
+            for title in ("Lease", "Memo")
+        )
+        grant(reader, corpus, [P.READ])
+
+        async def no_events(question):
+            for event in list[Any]():
+                yield event
+
+        with (
+            patch(
+                "opencontractserver.llms.agents.pydantic_ai_agents.abuild_agent_model",
+                return_value=TestModel(call_tools=[]),
+            ),
+            patch.object(
+                agents,
+                "for_document",
+                new_callable=AsyncMock,
+                return_value=MagicMock(stream=no_events),
+            ) as delegate,
+        ):
+            agent: Any = async_to_sync(agents.for_corpus)(
+                corpus=corpus,
+                user_id=reader.pk,
+                persist=False,
+                model="openai:gpt-4o",
+                embedder="no.embedding",
+            )
+            tools = _get_function_tools(agent.pydantic_ai_agent)
+            context = MagicMock(deps=agent.agent_deps)
+
+            def call(name, **arguments):
+                return async_to_sync(tools[name].function)(context, **arguments)
+
+            def ask(document):
+                return call("ask_document", document_id=document.pk, question="?")
+
+            def titles():
+                return {each["title"] for each in call("list_documents")}
+
+            self.assertEqual(titles(), {"Lease", "Memo"})
+            ask(memo)
+            delegate.assert_awaited_once()
+            delegate.reset_mock()
+            barriers.screen("Conflict", parties=[reader], objects=[memo])
+            self.assertEqual(titles(), {"Lease"})
+            answer = ask(memo)["answer"]
+            self.assertIn("does not belong", answer)
+            self.assertNotIn("Memo", answer)
+            delegate.assert_not_awaited()
+            ask(lease)
+            delegate.assert_awaited_once()
 
 
 class PipelineTests(RunCase):

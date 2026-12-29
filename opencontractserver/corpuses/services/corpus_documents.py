@@ -337,9 +337,12 @@ class CorpusDocumentService(BaseService):
         """
         from opencontractserver.documents.models import Document
 
+        reads_all = is_creator(user, corpus)
+        if reads_all and not ethical_walls.applies(user, Document):
+            return versions
         pks = [version.pk for version in versions]
         readable = Document.objects.filter(ethical_walls.fence(Document, user))
-        if not is_creator(user, corpus):
+        if not reads_all:
             own = cls.filter_visible(Document, user).filter(pk__in=pks)
             readable = readable.filter(
                 Q(pk=corpus.readme_caml_document_id) | Q(pk__in=own.values("pk"))

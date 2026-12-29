@@ -25,6 +25,7 @@ from opencontractserver.constants.document_processing import (
 from opencontractserver.shared.services.authorization import log_denial, one_of
 from opencontractserver.shared.services.authorization.corpus_actions import (
     applies_to,
+    can_manage,
     can_use_resource,
     configuration_allowed,
 )
@@ -301,10 +302,13 @@ class AnalysisLifecycleService(BaseService):
             return False
         # An agent chooses the analyzer itself. Any other action names it.
         if action is not None and not action.is_agent_action:
-            return action.analyzer_id == analyzer.pk and configuration_allowed(action)
-        return can_use_resource(user, analyzer, corpus.pk) and (
-            cls._runs_as_admin(user, corpus)
-            or cls.user_has(corpus, user, PermissionTypes.UPDATE)
+            return (
+                action.analyzer_id == analyzer.pk
+                and cls._installer_may_change(action, corpus)
+                and configuration_allowed(action)
+            )
+        return can_use_resource(user, analyzer, corpus.pk) and cls._may_change(
+            user, corpus
         )
 
     @staticmethod
@@ -315,12 +319,15 @@ class AnalysisLifecycleService(BaseService):
         return list(rows.values_list("id", flat=True))
 
     @classmethod
-    def documents_to_run(cls, analysis: Analysis, document_ids: list[Any]) -> list[Any]:
+    def documents_to_run(
+        cls, analysis: Analysis, document_ids: list[Any], *, replaced: bool = False
+    ) -> list[Any]:
         """Those of ``document_ids`` that ``analysis`` may go on with.
 
         In a corpus that is what the corpus holds now, as far as whoever started the
-        run can read it there. By itself a document takes READ of its own. The run
-        leaves out the others and says so.
+        run can read it there. By itself a document takes READ of its own, and so does
+        an earlier version in the corpus, with ``replaced``. The run leaves out the
+        others and says so.
         """
         from opencontractserver.documents.models import Document
 
@@ -329,7 +336,10 @@ class AnalysisLifecycleService(BaseService):
             readable = cls.filter_visible(Document, analysis.creator)
         else:
             readable = documents_in_corpus(
-                Document.objects.all(), analysis.creator, corpus_id
+                Document.objects.all(),
+                analysis.creator,
+                corpus_id,
+                include_history=replaced,
             )
         found = readable.filter(pk__in=document_ids).values_list("pk", flat=True)
         still_open = set(found)
@@ -356,18 +366,56 @@ class AnalysisLifecycleService(BaseService):
     def results_refusal(cls, analysis_id: Any) -> str:
         """Why the results of an external analyzer may not be stored any more, or ``""``.
 
-        Documents that the run may not go on with leave ``analyzed_documents``, and the
-        import keeps to those that are left.
+        The analyzer can take long. Meanwhile whoever started the run may have lost the
+        corpus, or a legal hold may stop every change of it. Documents that they cannot
+        read any more leave ``analyzed_documents``, and the import keeps to those that are
+        left. One that has been replaced meanwhile stays: the results are about it.
         """
         from opencontractserver.analyzer.models import Analysis
 
         analysis = Analysis.objects.get(pk=analysis_id)
-        if not cls.still_allowed(analysis):
+        if not cls._may_store_results(analysis):
             return cls.refuse_run(analysis)
         submitted = list(analysis.analyzed_documents.values_list("pk", flat=True))
-        if submitted and not cls.documents_to_run(analysis, submitted):
+        if submitted and not cls.documents_to_run(analysis, submitted, replaced=True):
             return cls.refuse_run(analysis, cls.DOCUMENTS_REFUSED)
         return ""
+
+    @classmethod
+    def _may_store_results(cls, analysis: Analysis) -> bool:
+        """``still_allowed`` for a run that is over. It asks about rights alone: switching
+        off the action or the analyzer stops the next run, and not what this one found.
+        """
+        from opencontractserver.corpuses.models import Corpus
+
+        user, corpus = analysis.creator, analysis.analyzed_corpus
+        action = analysis.corpus_action
+        if is_deactivated(user):
+            return False
+        if corpus is None:  # The results are private to the run.
+            return True
+        if not cls.is_readable(Corpus, corpus.pk, user):
+            return False
+        if action is None or action.is_agent_action:
+            return cls._may_change(user, corpus)
+        installer = action.creator
+        return (
+            can_manage(installer, action.corpus)
+            and (site_admin(installer) or not action.run_on_all_corpuses)
+            and cls._installer_may_change(action, corpus)
+        )
+
+    @classmethod
+    def _may_change(cls, user: Any, corpus: Corpus) -> bool:
+        return cls._runs_as_admin(user, corpus) or cls.user_has(
+            corpus, user, PermissionTypes.UPDATE
+        )
+
+    @staticmethod
+    def _installer_may_change(action: Any, corpus: Corpus) -> bool:
+        """An action for all corpuses writes into ones that its installer has no right to,
+        but not past a legal hold on them."""
+        return not walled(action.creator, corpus, PermissionTypes.UPDATE)
 
     @classmethod
     def _skip_documents(cls, analysis: Analysis, document_ids: list[int]) -> None:

@@ -9,6 +9,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from opencontractserver.analyzer.models import Analysis
+from opencontractserver.analyzer.services import AnalysisLifecycleService
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.notifications.models import (
     Notification,
@@ -120,6 +121,16 @@ class AnalysisCallbackView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        if refusal := AnalysisLifecycleService.results_refusal(analysis.pk):
+            # Here too the token stays valid, in case the rights come back.
+            _create_analysis_notification(analysis, success=False)
+            return Response(
+                {"message": refusal, "analysis_id": f"{analysis_id}"},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        # That may have taken documents out of the run.
+        analysis.refresh_from_db()
+
         token_hash = analysis.callback_token_hash
         import_task = import_analysis.si(
             creator_id=analysis.creator.id,
@@ -147,6 +158,7 @@ class AnalysisCallbackView(APIView):
             )
             analysis.analysis_completed = timezone.now()
             analysis.status = JobStatus.COMPLETED
+            analysis.error_message = None  # Of an earlier try that was refused.
             analysis.save()
             transaction.on_commit(queue_import)
 

@@ -1,1 +1,1 @@
-- **Uploads by a worker are processed if the creator of the corpus is behind an ethical wall.** They ended as failed, although walls stop people and not the pipeline (`opencontractserver/tasks/doc_tasks.py::_processing_refusal`).
+- **A document that a worker uploads is processed if the creator of the corpus is behind an ethical wall.** It ended as failed, although walls stop people and not the pipeline (`opencontractserver/tasks/doc_tasks.py::_processing_refusal`). An upload into a folder path and a ZIP archive still act as that creator and are refused.

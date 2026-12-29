@@ -437,8 +437,9 @@ class CorpusAgentContext:
 
         A socket keeps its agent for many turns. Meanwhile a document can be trashed,
         replaced or put behind an ethical wall, so tools ask here and do not read
-        ``documents``. ``CorpusDocumentService`` asks for READ on the corpus. A session
-        without a user reads as a visitor (see ``_assert_access``).
+        ``documents``. Before each call they load the corpus again and ask for READ on it
+        (``pydantic_ai_tools.py::_check_user_permissions``), so it does not matter that
+        ``corpus`` is as old as the chat. A session without a user reads as a visitor.
         """
 
         def load() -> list[Document]:
