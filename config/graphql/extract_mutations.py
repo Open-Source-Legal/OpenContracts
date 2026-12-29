@@ -1112,15 +1112,7 @@ def _mutate_StartExtract(payload_cls, root, info, extract_id):
 
     # Start celery task to process extract
     pk = from_global_id(extract_id)[1]
-    extract = one_of(
-        extract_details(info.context.user).filter(
-            creator=info.context.user,
-            fieldset__in=BaseService.filter_visible(Fieldset, info.context.user),
-        ),
-        pk,
-        info.context.user,
-        PermissionTypes.UPDATE,
-    )
+    extract = ExtractService.startable(info.context.user, pk)
     if extract is None:
         return payload_cls(
             ok=False, message="Extract not found or access denied.", obj=None
@@ -1650,10 +1642,10 @@ def _mutate_CreateMetadataColumn(
 
     try:
         user = info.context.user
-        corpus = BaseService.get_or_none(Corpus, from_global_id(corpus_id)[1], user)
-        if corpus is None or BaseService.require_permission(
-            corpus, user, PermissionTypes.UPDATE
-        ):
+        corpus = BaseService.get_or_none(
+            Corpus, from_global_id(corpus_id)[1], user, PermissionTypes.UPDATE
+        )
+        if corpus is None:
             return payload_cls(ok=False, message=not_found_msg)
 
         # Get or create metadata fieldset for corpus

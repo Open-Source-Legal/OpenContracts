@@ -65,7 +65,7 @@ def actions_shown(rows, user):
     )
 
 
-def can_change_action(user, action, verb, **options):
+def can_change_action(user, action, verb):
     """Deleting takes UPDATE on the corpus, whoever set the action up.
 
     One that runs on all corpuses is for site administrators. Anything else takes
@@ -77,11 +77,9 @@ def can_change_action(user, action, verb, **options):
             return False
         if walled(user, action, P.DELETE):
             return False
-        if not action.corpus.user_can(user, P.UPDATE, **options):
+        if not action.corpus.user_can(user, P.UPDATE):
             return False
-    return all(
-        can_access(user, action, needed, **options) for needed in wanted - {P.DELETE}
-    )
+    return all(can_access(user, action, needed) for needed in wanted - {P.DELETE})
 
 
 def can_use_resource(user, resource, corpus_id, *, global_action=False):

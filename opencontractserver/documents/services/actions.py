@@ -17,7 +17,9 @@ docs/refactor_plans/2026-05-19-service-layer-centralization-design.md.
 from typing import Any, Optional
 
 from opencontractserver.shared.services import BaseService
-from opencontractserver.shared.services.authorization.annotations import parent_rights
+from opencontractserver.shared.services.authorization.annotation_rights import (
+    parent_rights,
+)
 
 
 class DocumentActionsService(BaseService):

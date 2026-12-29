@@ -23,7 +23,7 @@ from weakref import WeakValueDictionary
 
 from django.apps import apps
 from django.db import DEFAULT_DB_ALIAS, transaction
-from django.db.models import BooleanField, Model, Value
+from django.db.models import Model
 
 from opencontractserver.shared.audit_actor import naming_the_actor
 from opencontractserver.shared.request_memo import forget_memos, request_memo
@@ -177,12 +177,10 @@ class GrantSnapshot:
 
 
 class _Held(NamedTuple):
-    """Codenames of the permissions that somebody holds on one row."""
+    """Codenames of the permissions that somebody holds on one row, also by group."""
 
     read: GrantSnapshot
-    own: frozenset[str]
-    # Including those that come through a group.
-    all: frozenset[str]
+    codenames: frozenset[str]
 
 
 def grant_table(model: type[Model], *, groups: bool = False) -> Any:
@@ -197,12 +195,11 @@ def grant_table(model: type[Model], *, groups: bool = False) -> Any:
         return None
 
 
-def granted_codenames(user, instance, *, include_groups: bool = True) -> frozenset[str]:
+def granted_codenames(user, instance) -> frozenset[str]:
     """The permissions that ``user`` was granted on ``instance``. At most one query."""
     if user.id is None:  # A visitor without an account.
         return frozenset()
-    held = _held([instance], user)[instance.pk]
-    return held.all if include_groups else held.own
+    return _held([instance], user)[instance.pk].codenames
 
 
 def load_grants(rows: Iterable[Model], user: Any) -> None:
@@ -229,10 +226,10 @@ def _held(rows: list[Any], user: Any) -> dict[Any, _Held]:
             )
             for row in unknown
         }
-        own, every = _query(unknown, user)
+        found = _query(unknown, user)
         for row in unknown:
             held[row.pk] = memo[(*_place(row), user.id)] = _Held(
-                reads[row.pk], frozenset(own[_key(row)]), frozenset(every[_key(row)])
+                reads[row.pk], frozenset(found[_key(row)])
             )
     return held
 
@@ -242,28 +239,23 @@ def _key(row: Any) -> Any:
     return row._meta.pk.to_python(row.pk)
 
 
-def _query(rows: list[Any], user: Any) -> tuple[Any, Any]:
-    """The codenames by row: the user's own, and all of them."""
+def _query(rows: list[Any], user: Any) -> defaultdict[Any, set[str]]:
+    """The codenames by row, granted to the user or to one of their groups."""
     model, using = type(rows[0]), rows[0]._state.db
     pks = [row.pk for row in rows]
 
     def grants(groups: bool, **holder: Any) -> Any:
         table = grant_table(model, groups=groups)._default_manager.using(using)
-        return (
-            table.filter(content_object_id__in=pks, **holder)
-            .annotate(is_own=Value(not groups, output_field=BooleanField()))
-            .values_list("content_object_id", "permission__codename", "is_own")
+        return table.filter(content_object_id__in=pks, **holder).values_list(
+            "content_object_id", "permission__codename"
         )
 
-    own: defaultdict[Any, set[str]] = defaultdict(set)
-    every: defaultdict[Any, set[str]] = defaultdict(set)
     direct = grants(False, user_id=user.id)
     by_group = grants(True, group_id__in=user.groups.values("pk"))
-    for pk, codename, is_own in direct.union(by_group):
-        every[pk].add(codename)
-        if is_own:
-            own[pk].add(codename)
-    return own, every
+    found: defaultdict[Any, set[str]] = defaultdict(set)
+    for pk, codename in direct.union(by_group):
+        found[pk].add(codename)
+    return found
 
 
 def model_permission_grants(user) -> frozenset[str]:

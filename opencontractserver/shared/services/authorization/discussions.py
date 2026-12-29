@@ -79,13 +79,13 @@ def _started(conversation, user) -> bool:
     )
 
 
-def can_change(user, conversation, action, **options):
+def can_change(user, conversation, action):
     """Any action but READ. Authorship counts as in ``_started``."""
     if conversation.creator_id == getattr(user, "pk", None) and not _started(
         conversation, user
     ):
         return False
-    return can_access(user, conversation, action, **options)
+    return can_access(user, conversation, action)
 
 
 def can_moderate(conversation, user, action: str | None = None) -> bool:

@@ -7,7 +7,7 @@ from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.types.enums import PermissionTypes
 
 from . import MALFORMED_KEY, codename, log_attempt, log_denial
-from .policies import allowed
+from .policies import allowed, can_change
 
 
 def is_readable(manager, pk, user):
@@ -22,33 +22,36 @@ def is_readable(manager, pk, user):
 def lookup(manager, pk, user, permission=None):
     """Keep missing and inaccessible keys indistinguishable. Writes need their own action.
 
+    The row is looked up among those that ``user`` can read, whatever it is wanted for. So
+    a missing one and a hidden one take the same query, and nothing more. Only somebody who
+    can read it waits for the answer about the change.
+
     One row needs neither the walk over its whole tree nor the prefetches that
     save queries on a list of documents. Its relations load when they are read.
     """
     if pk is None:
         return None
-    if permission is None or permission == PermissionTypes.READ:
-        if not hasattr(manager, "visible_to_user"):
-            raise TypeError(
-                f"{manager.model.__name__} manager does not implement visible_to_user()."
-            )
-        rows = without_tree_walk(manager.visible_to_user(user))
-        try:
-            found = rows.prefetch_related(None).filter(pk=pk).first()
-        except MALFORMED_KEY:
-            return None
-        if found is None:
-            read = codename(manager.model, PermissionTypes.READ)
-            refusals.not_found(getattr(user, "pk", user), manager.model, pk, read)
-        return found
+    model = manager.model
+    if not hasattr(manager, "visible_to_user"):
+        raise TypeError(
+            f"{model.__name__} manager does not implement visible_to_user()."
+        )
+    rows = without_tree_walk(manager.visible_to_user(user))
     try:
-        instance = without_tree_walk(manager.all()).get(pk=pk)
-    except (manager.model.DoesNotExist, *MALFORMED_KEY):
+        found = rows.prefetch_related(None).filter(pk=pk).first()
+    except MALFORMED_KEY:
         return None
-    if manager.user_can(user, instance, permission):
-        return instance
-    log_denial(user, instance, permission)
-    return None
+    if permission is None or permission == PermissionTypes.READ:
+        if found is None:
+            read = codename(model, PermissionTypes.READ)
+            refusals.not_found(getattr(user, "pk", user), model, pk, read)
+        return found
+    if found is None:
+        log_attempt(user, model, pk, permission)
+    elif not can_change(user, found, permission):
+        log_denial(user, found, permission)
+        return None
+    return found
 
 
 def lookup_all(manager, pks, user, permission):

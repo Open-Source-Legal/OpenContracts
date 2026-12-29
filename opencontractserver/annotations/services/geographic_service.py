@@ -26,6 +26,7 @@ from opencontractserver.constants.annotations import (
     OC_COUNTRY_LABEL,
     OC_STATE_LABEL,
 )
+from opencontractserver.shared.services.authorization.annotations import rows_in_corpus
 from opencontractserver.shared.services.base import BaseService
 
 logger = logging.getLogger(__name__)
@@ -392,22 +393,10 @@ class GeographicAnnotationService(BaseService):
         if not visible_docs.exists():
             return []
 
-        # Corpus-scoped — annotations tied to documents the viewer can see.
-        # ``corpus_id=corpus.pk`` already constrains the row set; the
-        # ``document_id__in=visible_docs`` clause is the MIN-permission
-        # gate (document-level READ). ``.values("pk")`` keeps the
-        # queryset unevaluated so Django compiles a SQL subquery — no
-        # Python-side materialisation of every visible document PK.
-        qs = Annotation.objects.filter(
-            corpus_id=corpus.pk,
-            document_id__in=visible_docs.values("pk"),
+        # Pins sit on a document. Parser output that its copies share has none.
+        qs = rows_in_corpus(Annotation, user, corpus.pk, visible_docs).filter(
+            corpus_id=corpus.pk, document__isnull=False
         )
-        from opencontractserver.utils.source_visibility import (
-            apply_source_privacy_gate,
-        )
-
-        qs = apply_source_privacy_gate(qs, user)
-
         return _aggregate_pins(qs, label_types=label_types, bbox=bbox)
 
     @classmethod

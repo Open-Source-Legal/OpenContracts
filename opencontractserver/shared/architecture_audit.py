@@ -227,7 +227,7 @@ def format_violation(module_path: Path, lineno: int, name: str) -> tuple[str, st
 
 
 # These read and write the grant tables for everybody else.
-GRANT_MODULES: frozenset[str] = frozenset({"permissioning.py", "source_visibility.py"})
+GRANT_MODULES: frozenset[str] = frozenset({"permissioning.py"})
 
 
 def iter_authorization_consumers():
@@ -258,6 +258,21 @@ def iter_jobs_and_tools():
             parts[0] in {"llms", "discovery", "tasks", "utils"}
             or path.stem.endswith("tasks")
         ) and not ("services" in parts or path in requests):
+            yield path
+
+
+def iter_services():
+    """Services, signals and other code that is called for somebody by one of the above.
+
+    The ingestion pipeline and the benchmarks work for nobody in particular.
+    """
+    others = {*iter_request_modules(), *iter_jobs_and_tools()}
+    root = GRAPHQL_DIR.parents[1] / "opencontractserver"
+    for path in iter_authorization_consumers():
+        if path not in others and path.relative_to(root).parts[0] not in {
+            "pipeline",
+            "benchmarks",
+        }:
             yield path
 
 

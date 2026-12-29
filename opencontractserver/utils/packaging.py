@@ -224,7 +224,7 @@ def unpack_corpus_from_export(
                 v2_fields["allow_comments"] = v2_data["allow_comments"]
 
         if corpus_id is not None:
-            from opencontractserver.shared.services.authorization.corpuses import (
+            from opencontractserver.shared.services.authorization.imports import (
                 import_destination,
             )
 

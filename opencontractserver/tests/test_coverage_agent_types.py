@@ -456,8 +456,14 @@ class AgentConfigurationFieldResolverTestCase(TestCase):
         self.assertEqual(
             node["corpus"]["id"], to_global_id("CorpusType", self.corpus.id)
         )
-        # Creator-owned, never explicitly shared.
-        self.assertEqual(node["myPermissions"], _every_right("agentconfiguration"))
+        # The corpus decides. No rule reads a grant on an agent, so it cannot be shared.
+        self.assertEqual(
+            node["myPermissions"],
+            [
+                f"{verb}_agentconfiguration"
+                for verb in ("create", "read", "remove", "update")
+            ],
+        )
         self.assertIs(node["isPublished"], False)
         self.assertEqual(node["objectSharedWith"], [])
 

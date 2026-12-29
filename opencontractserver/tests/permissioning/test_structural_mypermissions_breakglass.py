@@ -29,7 +29,9 @@ from opencontractserver.annotations.services import (
 )
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
-from opencontractserver.shared.services.authorization.annotations import row_rights
+from opencontractserver.shared.services.authorization.annotation_rights import (
+    row_rights,
+)
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 

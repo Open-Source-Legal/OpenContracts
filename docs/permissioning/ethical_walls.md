@@ -213,8 +213,8 @@ With enforcement **on**:
 
 - One short query finds out which permissions the walls take from this person
   (`shared/services/authorization/ethical_walls.py::_taken_away`). An HTTP request asks
-  once and remembers the answer. Sockets, MCP and Celery tasks ask once for every list
-  and every check, so a new wall takes effect while they run.
+  once and remembers the answer, and so does an MCP call. Sockets and Celery tasks ask
+  once for every list and every check, so a new wall takes effect while they run.
 - **People no wall concerns** pay nothing else: their queries are the ones of an
   install without walls. A screen concerns the people listed on it. A restricted
   wall concerns everybody who is *not* listed, so the first one brings the cost
@@ -254,7 +254,15 @@ access, when, for which user or group, and on which object:
 - every permission that is granted or revoked. Saving the same grants again records
   nothing. A new version of a document records the grants it takes over. Grants that go
   because their object or holder is deleted are not recorded, and neither are those that
-  `remove_unread_grants` or `corpuses.0064` deletes, which never counted.
+  `remove_unread_grants` or `corpuses.0064` deletes, which never counted;
+- every corpus or analysis that is made public or private (`made_public`, `made_private`);
+- everyone who joins or leaves a group (`group_joined`, `group_left`);
+- every change of `is_superuser`, `is_staff` or `is_active` of an account
+  (`account_changed`).
+
+The last three are written by `shared/access_events.py`. Changes that a script makes with
+`QuerySet.update` leave no entry. The documents that open or close along with a corpus have
+none of their own.
 
 Entries stay readable after the wall, user or group they mention is deleted.
 
@@ -267,7 +275,7 @@ migrations and the personal corpus of a new account. In a script, wrap the chang
 
 Creating an object grants its creator rights, so a large import or extract adds several
 rows for each document or cell. Nothing deletes old entries. `WALLS_AUDIT_GRANTS=false`
-leaves grants out, and `AUDIT_REFUSED_WRITES=false` refused writes. Changes of walls are
+leaves grants out, and `AUDIT_REFUSED_WRITES=false` refused writes. Everything else is
 always recorded.
 
 **A refused write** is there too, with the action `write_refused`: who tried, the

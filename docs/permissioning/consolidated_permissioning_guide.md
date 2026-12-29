@@ -34,6 +34,16 @@ one is refused with an error.
 
 Checks in the browser only decide what to show. The server checks every operation.
 
+A copy needs the same care as the row. What an export, a log or a summary repeats from a row
+takes the right that the row takes, and a filter that names a hidden row must answer as if
+there were none (`config/graphql/core/filtering.py::visible_rows`,
+`tests/permissioning/test_copied_details.py`).
+
+**A link to a file is not checked again.** The server hands out signed links to people who
+may read the document. Such a link works for whoever has it until it expires, also after
+access is taken away: see
+[storage](../configuration/choose-storage-backend.md#how-long-a-link-to-a-file-works).
+
 ## Why does someone have access, or not?
 
 ```bash
@@ -145,8 +155,10 @@ author has no more rights than anyone else.
 **Only the creator** can appoint moderators (from the profiles they can see), save the
 article of a corpus with `updateCorpusDescription` or have a logo made for it, embed it again,
 manage ingestion sources, change a corpus action or delete a column of an extract,
-whatever has been granted. Upload tokens are for the creator and superusers. All of this stops at a wall
-(`roles.py::owned_rows`). The short description and the icon of a corpus are not
+whatever has been granted. Upload tokens are for the creator and superusers. All of this
+stops at a wall, and at a legal hold on UPDATE, whatever right it takes itself
+(`roles.py::owned_rows`, `authored`). Only taking an upload token back works under a hold,
+because the hold does not stop the uploads that the token lets in. The short description and the icon of a corpus are not
 reserved: `updateCorpus` changes them for anyone with UPDATE. The article editor on the
 corpus page uploads `Readme.CAML` to the path of the article
 (`document_imports/services.py::_article_path`), so the rules for uploads apply to it instead:
@@ -154,7 +166,10 @@ UPDATE on the corpus, and for a new version also what `corpuses.py::can_replace_
 
 ## Annotations, relationships and notes
 
-[`annotations.py`](../../opencontractserver/shared/services/authorization/annotations.py)
+[`annotations.py`](../../opencontractserver/shared/services/authorization/annotations.py) for lists,
+[`annotation_rights.py`](../../opencontractserver/shared/services/authorization/annotation_rights.py)
+for a row at hand,
+[`notes.py`](../../opencontractserver/shared/services/authorization/notes.py)
 
 | | Rule |
 | --- | --- |
@@ -222,7 +237,7 @@ worker uploads, except for the labels of built-in features
 ([`corpuses/services/labels.py`](../../opencontractserver/corpuses/services/labels.py)).
 The label selector also takes UPDATE on the corpus. If the set has the label already, but
 not for this person, nothing is added twice: they get the same refusal as for a label that
-they may not add (`corpuses.py::unavailable_labels`).
+they may not add (`labels.py::unavailable_labels`).
 
 New corpuses use the default label set, which everyone sees. The first label that it
 lacks gives the corpus a set of its own (`Corpus.ensure_labels_and_labelset`), which
@@ -235,7 +250,7 @@ and UPDATE on the corpus give the same on the set
 of an imported or forked corpus does so too. Rights on the set itself count as well. Any
 other private set needs a grant of its own, also from people who can read a corpus that
 uses it. Whoever may annotate in a corpus can use the labels of its set without such a
-grant (`annotations.py::can_use_label`).
+grant (`labels.py::can_use_label`).
 
 An export or fork takes along the labels that its rows carry. It adds the unused labels of
 the set for whoever may annotate in the corpus or read the set, and for anyone else those
@@ -257,8 +272,11 @@ set and row that carries it
   also limited to documents with READ of their own. Results may be visible in the corpus
   as well, see [Private results](#private-results).
 - Visitors can see a public analysis in a public corpus. They never see extracts.
+- Starting an extract takes UPDATE on it and READ on its schema
+  (`ExtractService.startable`).
 - Running an analyzer on a corpus takes UPDATE on the corpus, and the analyzer must be
-  readable and enabled. Superusers can run one on any corpus they can read.
+  readable and enabled. Superusers can run one on any corpus they can read
+  (`AnalysisLifecycleService.runnable_corpus`). Nobody else hears whether one is running.
   `analyzer/services/run_input.py::vetted_run_input` decides which options are allowed.
   On a document outside a corpus, READ is enough, and the results are private.
 - Rights can go while a job waits in a queue. So the jobs that run an analyzer, send
@@ -272,8 +290,10 @@ set and row that carries it
   (`enrichment/services/authority_permissions.py::may_use_llm_tier`).
 - An analysis shows its analyzer, and an extract its schema, to people who can read that
   too. Filters and agent tools follow the same rule, so they cannot confirm a guess.
+- A cell is read with its extract and with READ on the document itself, and so is what it
+  quotes. A grant on the cell is not needed (`sources.py::datacell_details`).
 - Correcting, approving or rejecting a cell takes UPDATE on the extract and READ on the
-  document itself (`ExtractService.editable_datacells`).
+  document itself (`ExtractService.editable_datacell`).
 - Tracebacks and logs are for whoever the row belongs to and for site administrators:
   those of analyses, cells, documents and corpus actions
   (`config/graphql/core/permissions.py::resolve_diagnostics`). The short error message of
@@ -300,7 +320,8 @@ results would go with it.
 **Corpus actions** ([`corpus_actions.py`](../../opencontractserver/shared/services/authorization/corpus_actions.py)).
 Creating one takes READ and CRUD on the corpus. Whoever has UPDATE on the corpus sees its
 actions and can delete them, whoever created them. The instructions and tools of an
-action take READ on the action itself. Its creator can change one while they
+action take READ on the action itself, also in an export and in the log of a run. Its
+creator can change one while they
 have READ and UPDATE on the corpus. Running one by hand takes UPDATE on the corpus and
 rights on the action itself. Creating or deleting one that runs on all corpuses also takes
 a superuser. An entry of the execution log has rights of its own, and also needs READ on
@@ -412,7 +433,8 @@ Tools that need approval, on a public corpus or document: an unattended run gets
 them (`pydantic_ai_agents.py::_tools_in_scope`). A chat keeps those that every agent
 brings, and a person approves each call, but gets none that an agent configuration adds.
 
-**Agent configurations.** Active global agents are for everyone. A corpus agent is for
+**Agent configurations.** Active global agents are for everyone, and any superuser manages
+them. Having made one gives no right to it. A corpus agent is for
 whoever can read the corpus, and changing it takes CRUD there.
 
 **Memory.** The memory of a corpus is read with the corpus and changed with CRUD on it.
@@ -459,7 +481,8 @@ people, and `tests/architecture/test_retrieval_scope.py` keeps rules out of the 
 | Metadata | in a public corpus |
 | Thread | it is public, or the corpus and document it is about are |
 | Analysis | it and its corpus are public |
-| Chat, extract, research report | never |
+| Extract | never. The link preview of a public one in a public corpus shows its name (`sources.py::previewed_extracts`) |
+| Chat, research report | never |
 | Totals of the installation (`systemStats`) | always, on purpose. They count users, documents, corpuses, conversations and annotations, private ones too, for the landing page. They name nothing |
 
 ## Administrators
@@ -498,12 +521,15 @@ same answer for a missing object and a forbidden one. The rules are in the
 | What do the actions mean? | `actions.py` |
 | Creator, grants, public flag, and what a public corpus shows | `standard.py` |
 | Documents in a corpus, publishing, replacing | `corpuses.py` |
-| Annotations, relationships between them, notes, feedback, comments | `annotations.py` |
+| Annotations and relationships between them: which ones, and where to add some | `annotations.py` |
+| Annotations and relationships between them: changing, deleting, comments | `annotation_rights.py` |
+| Notes and feedback | `notes.py` |
 | Analyses, extracts, their results, schemas, metadata | `sources.py` |
 | Relationships between documents, citations | `links.py` |
 | Conversations, messages, moderation | `discussions.py` |
 | Profiles, awards, agents, folders, posters, reports, notifications | `discovery.py` |
-| Label sets: the set of a corpus | `labels.py` |
+| Labels and label sets | `labels.py` |
+| Where to import documents, and with which labels | `imports.py` |
 | Finding one row, or a batch, for somebody | `lookups.py` |
 | What a search may return | `retrieval.py` |
 | What can be mentioned | `mentions.py` |
@@ -523,7 +549,9 @@ that a service has just returned for this user, or add `ethical_walls.py::scope_
    two tables next to the model, as in `CorpusUserObjectPermission` and
    `CorpusGroupObjectPermission`. Without them a grant has no effect.
 2. Add an entry to `POLICIES`, with `STANDARD` if that is the rule, and
-   `grants=False` if grants on the row itself give nothing. Do not override
+   `grants=False` if grants on the row itself give nothing. If a service decides instead,
+   or nobody ever asks for a row, say so in `DECIDED_ELSEWHERE` next to it;
+   `tests/architecture/test_policy_register.py` fails for a model in neither. Do not override
    `visible_to_user` or `user_can`; `tests/architecture/test_policy_ownership.py` fails
    if you do.
 3. Add a row to `build_rows` in `tests/permissioning/test_policies.py`. It checks that

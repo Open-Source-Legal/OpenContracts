@@ -48,9 +48,9 @@ def forget_memos() -> None:
 def current_scope() -> Any:
     """What access checks may remember things for.
 
-    The HTTP request being answered, else the decision being made (``deciding``), else
-    ``None``. Sockets and tasks can outlast a change of rights, so they get no more
-    than one decision.
+    The HTTP request or MCP call being answered, else the decision being made
+    (``deciding``), else ``None``. Sockets and tasks can outlast a change of rights, so
+    they get no more than one decision.
     """
     return _current.get()
 

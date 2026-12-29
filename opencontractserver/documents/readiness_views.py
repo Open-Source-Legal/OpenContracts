@@ -8,13 +8,13 @@ from rest_framework.views import APIView
 from opencontractserver.constants.readiness import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services.corpus_documents import CorpusDocumentService
-from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.documents.models import Document
 from opencontractserver.documents.readiness import (
     assess_document,
     assess_documents,
     request_repair,
 )
-from opencontractserver.shared.services.authorization.ethical_walls import scope_fence
+from opencontractserver.shared.services.authorization.corpuses import covered_paths_of
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.worker_uploads.auth import WorkerTokenAuthentication
@@ -51,9 +51,7 @@ def corpus_page(request, documents, corpus):
 
 class DocumentReadinessView(APIView):
     def _corpus(self, request, document, corpus_id):
-        paths = DocumentPath.objects.select_related("corpus").live(
-            scope_fence(request.user, document="document"), document=document
-        )
+        paths = covered_paths_of(request.user, document).select_related("corpus")
         if corpus_id is not None:
             path = paths.filter(corpus_id=corpus_id).first()
             if path is None:

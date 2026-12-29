@@ -12,7 +12,7 @@ from django.contrib.auth.models import (
     Group,
 )
 from django.contrib.auth.models import UserManager as DjangoUserManager
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from django.db.models import QuerySet
 from django.urls import reverse
 from django.utils import timezone
@@ -280,6 +280,11 @@ class User(PermissionStateMixin, AbstractUser):
         super().set_unusable_password()
         self._password_withdrawn = True
 
+    def _store(self, *args: Any, **kwargs: Any) -> None:
+        """No flag of an account changes without its entry in the audit trail."""
+        with transaction.atomic():
+            super().save(*args, **kwargs)
+
     def save(self, *args: Any, **kwargs: Any) -> None:
         # ``set_password`` leaves the raw value here until the row is saved.
         changed = getattr(self, "_password", None) is not None
@@ -389,7 +394,7 @@ class User(PermissionStateMixin, AbstractUser):
             scope_qs = user_cls.objects.all()
             for attempt in range(HANDLE_INSERT_RETRY_ATTEMPTS):
                 try:
-                    super().save(*args, **kwargs)
+                    self._store(*args, **kwargs)
                     break
                 except IntegrityError:
                     # Don't string-parse the DB error message — formats vary
@@ -434,7 +439,7 @@ class User(PermissionStateMixin, AbstractUser):
                             fallback_prefix="user",
                         )
         else:
-            super().save(*args, **kwargs)
+            self._store(*args, **kwargs)
 
         # after save user has ID
         # add user to group only after creating

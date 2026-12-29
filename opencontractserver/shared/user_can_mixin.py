@@ -130,17 +130,10 @@ class UserCanMixin:
         user: int | str | UserModel | AnonymousUser | None,
         instance: Model,
         permission: PermissionTypes,
-        *,
-        include_group_permissions: bool = True,
     ) -> bool:
         from opencontractserver.shared.services.authorization.policies import can
 
-        return can(
-            user,
-            instance,
-            permission,
-            include_group_permissions=include_group_permissions,
-        )
+        return can(user, instance, permission)
 
 
 class PermissionStateMixin:
@@ -193,8 +186,6 @@ class InstanceUserCanMixin:
         self,
         user: int | str | UserModel | AnonymousUser | None,
         permission: PermissionTypes,
-        *,
-        include_group_permissions: bool = True,
     ) -> bool:
         # ``_default_manager`` is supplied by every concrete Django model
         # class this mixin is paired with — not by the mixin itself — so
@@ -207,9 +198,4 @@ class InstanceUserCanMixin:
                 f"({type(manager).__name__}) does not implement user_can(). "
                 "Ensure the manager extends BaseVisibilityManager / UserCanMixin."
             )
-        return manager.user_can(
-            user,
-            self,
-            permission,
-            include_group_permissions=include_group_permissions,
-        )
+        return manager.user_can(user, self, permission)

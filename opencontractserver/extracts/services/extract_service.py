@@ -116,6 +116,22 @@ class ExtractService(BaseService):
         return extract
 
     @classmethod
+    def startable(cls, user, extract_id) -> "Extract | None":
+        """The extract, if ``user`` may run it: with UPDATE, and READ on its schema.
+
+        ``run_extract`` asks again.
+        """
+        from opencontractserver.extracts.models import Fieldset
+
+        schemas = cls.filter_visible(Fieldset, user)
+        return one_of(
+            cls._editable(user).filter(fieldset__in=schemas),
+            extract_id,
+            user,
+            PermissionTypes.UPDATE,
+        )
+
+    @classmethod
     def delete_column(cls, user, column_pk) -> ServiceResult[None]:
         """Delete a column of an extraction schema. For its author only.
 
@@ -202,18 +218,13 @@ class ExtractService(BaseService):
         """
         Get datacells from an extract, filtered by document permissions.
         """
-        from opencontractserver.documents.models import Document
         from opencontractserver.extracts.models import Column, Datacell
 
-        documents = cls.filter_visible(Document, user)
+        qs = cls.filter_visible(Datacell, user).filter(extract=extract)
         if document_id is not None:
-            documents = documents.filter(pk=document_id)
+            qs = qs.filter(document_id=document_id)
         else:
-            documents = documents.filter(pk__in=extract.documents.values("pk"))
-        qs = Datacell.objects.filter(
-            extract__in=extract_details(user).filter(pk=extract.pk),
-            document__in=documents,
-        )
+            qs = qs.filter(document__in=extract.documents.values("pk"))
 
         # Optimize query
         qs = (
@@ -230,7 +241,6 @@ class ExtractService(BaseService):
                 "approved_by",
                 "rejected_by",
             )
-            .prefetch_related("sources")
             .distinct()
         )
 

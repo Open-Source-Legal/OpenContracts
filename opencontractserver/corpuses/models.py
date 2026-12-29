@@ -580,11 +580,17 @@ class Corpus(InstanceUserCanMixin, TreeNode):
 
         self.modified = timezone.now()
 
+        from opencontractserver.shared.access_events import record_publication
+
         update_fields = kwargs.get("update_fields")
         if not self.pk or (
             update_fields is not None and "is_public" not in update_fields
         ):
-            super().save(*args, **kwargs)
+            is_new = not self.pk
+            with transaction.atomic():
+                super().save(*args, **kwargs)
+                if is_new and self.is_public:
+                    record_publication(self)
             return
 
         from opencontractserver.corpuses.services.visibility import (
@@ -601,7 +607,8 @@ class Corpus(InstanceUserCanMixin, TreeNode):
                 .values_list("is_public", flat=True)
                 .first()
             )
-            changed = previous is not None and previous != self.is_public
+            # There is no row yet if the ID was given, or if the first save was undone.
+            changed = self.is_public != bool(previous)
             doc_ids: list[int] = []
             if changed and self.is_public:
                 doc_ids = check_publication(self, lock=True)
@@ -610,6 +617,8 @@ class Corpus(InstanceUserCanMixin, TreeNode):
                 self._propagate_public_status_to_documents(doc_ids)
             elif changed and not self.is_public:
                 CorpusVisibilityService.retract(self)
+            if changed:
+                record_publication(self)
 
     def _propagate_public_status_to_documents(self, doc_ids: list[int]) -> None:
         """Publish checked documents inside the corpus save transaction."""

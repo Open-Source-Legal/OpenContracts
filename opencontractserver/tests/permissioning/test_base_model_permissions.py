@@ -214,20 +214,11 @@ class BaseVisibilityManagerTestCase(TestCase):
         self.assertIn(self.public_corpus, corpus_list)
 
     @patch("django.apps.apps.get_model")
-    def test_general_exception_fallback(self, mock_get_model):
-        """Test general exception handling falls back to creator/public filter - covers lines 188-196"""
-        # Make apps.get_model raise a general exception to trigger exception handling
-        mock_get_model.side_effect = Exception("Mocked general exception")
-
-        # Exclude personal corpuses to focus on explicitly-created test corpuses
-        corpuses = Corpus.objects.visible_to_user(self.other_user).exclude(
-            is_personal=True
-        )
-        corpus_list = list(corpuses)
-
-        # Should only see public corpus (fallback to creator/public filtering)
-        self.assertEqual(len(corpus_list), 1)
-        self.assertIn(self.public_corpus, corpus_list)
+    def test_an_unexpected_error_is_not_hidden(self, mock_get_model):
+        """It must not pass for a shorter list. A model without grant tables may."""
+        mock_get_model.side_effect = RuntimeError("Mocked failure")
+        with self.assertRaisesMessage(RuntimeError, "Mocked failure"):
+            list(Corpus.objects.visible_to_user(self.other_user))
 
     @patch("django.apps.apps.get_model")
     def test_lookup_error_fallback_within_legacy_logic(self, mock_get_model):

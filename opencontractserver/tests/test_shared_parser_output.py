@@ -30,9 +30,7 @@ from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.pipeline.base.parser import BaseParser
 from opencontractserver.pipeline.utils import get_default_embedder_path
-from opencontractserver.shared.services.authorization.annotations import (
-    label_reaches_beyond,
-)
+from opencontractserver.shared.services.authorization.labels import label_reaches_beyond
 from opencontractserver.tasks.export_tasks_v2 import build_corpus_v2_zip
 from opencontractserver.tasks.import_tasks_v2 import import_corpus_v2_from_bytes
 from opencontractserver.tests._corpus_fixture import _MINIMAL_PDF_BYTES

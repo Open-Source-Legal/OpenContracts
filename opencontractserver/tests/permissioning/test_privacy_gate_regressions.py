@@ -203,7 +203,7 @@ class LabelDistributionPrivacyRegressionTestCase(_PrivacyFixtureBase):
     def test_group_granted_viewer_sees_private_labels(self):
         """Completes the aggregate-surface grant matrix: a GROUP-level READ
         grant on the source analysis unlocks its label in the aggregate
-        (the gate flows through apply_source_privacy_gate, whose group
+        (the gate flows through ``sources.source_visible``, whose group
         handling is pinned elsewhere — this pins the aggregate surface
         end-to-end)."""
         from django.contrib.auth.models import Group

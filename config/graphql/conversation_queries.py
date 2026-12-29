@@ -40,6 +40,7 @@ from config.graphql import enums
 from config.graphql._util import ordered, strip_unset
 from config.graphql.core.auth import login_required
 from config.graphql.core.filtering import setup_filterset
+from config.graphql.core.pages import as_page
 from config.graphql.core.relay import (
     get_node_from_global_id,
     resolve_django_connection,
@@ -324,6 +325,10 @@ def _resolve_Query_search_messages(
     # Convert global IDs to database IDs
     corpus_pk = from_global_id(corpus_id)[1] if corpus_id else None
     conversation_pk = from_global_id(conversation_id)[1] if conversation_id else None
+    user = info.context.user
+    for model, pk in ((Corpus, corpus_pk), (Conversation, conversation_pk)):
+        if pk and not BaseService.is_readable(model, pk, user):
+            return []
 
     # Get embedder path from settings if no corpus specified
     embedder_path = None
@@ -416,12 +421,13 @@ def _resolve_Query_chat_messages(root, info, conversation_id, order_by=None, **k
     queryset = queryset.filter(conversation_id=conversation_pk)
 
     # Apply ordering
-    return ordered(
+    messages = ordered(
         queryset,
         order_by,
         ("created_at", "modified", "msg_type"),
         default="created_at",
     )
+    return as_page(messages.select_related("creator"))
 
 
 def q_chat_messages(

@@ -33,6 +33,9 @@ from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, IngestionSource
 from opencontractserver.extracts.models import Datacell
 from opencontractserver.shared.services.authorization.annotations import export_rows
+from opencontractserver.shared.services.authorization.corpus_actions import (
+    setups_shown,
+)
 from opencontractserver.shared.services.authorization.corpuses import readable_paths
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.dicts import (
@@ -690,7 +693,8 @@ def package_action_trail(
     # Configuration and execution payloads embed linked object identifiers
     # and diagnostics. Require access to the linked resources as well.
     actions = []
-    visible_actions = BaseService.filter_visible(CorpusAction, user).filter(
+    # An editor sees an action to delete it. Its instructions take READ on the action.
+    visible_actions = setups_shown(CorpusAction.objects.all(), user).filter(
         Q(fieldset__isnull=True)
         | Q(fieldset__in=BaseService.filter_visible(Fieldset, user)),
         Q(analyzer__isnull=True)

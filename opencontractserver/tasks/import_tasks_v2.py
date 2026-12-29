@@ -471,7 +471,7 @@ def _setup_corpus_and_labels(
     Returns:
         Tuple of (corpus_obj, label_set, label_lookup, doc_label_lookup)
     """
-    from opencontractserver.shared.services.authorization.corpuses import (
+    from opencontractserver.shared.services.authorization.imports import (
         import_destination,
     )
 

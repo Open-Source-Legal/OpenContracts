@@ -33,6 +33,9 @@ from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services.authorization import one_of
 from opencontractserver.shared.services.authorization.corpuses import active_paths
+from opencontractserver.shared.services.authorization.labels import (
+    supplied_by_label_set,
+)
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.compact_pawls import expand_pawls_pages
@@ -540,9 +543,8 @@ class AnnotationVersionReviewService(BaseService):
         annotation, document = decision.annotation, decision.target_document
         label = annotation.annotation_label
         if label_id is not None and label_id != annotation.annotation_label_id:
-            label = AnnotationLabel.objects.filter(
-                pk=label_id, included_in_labelset=corpus.label_set
-            ).first()
+            offered = supplied_by_label_set(user, corpus.label_set_id)
+            label = AnnotationLabel.objects.filter(offered, pk=label_id).first()
             if label is None or label.label_type != annotation.annotation_type:
                 raise ValidationError("Choose a compatible label from this corpus.")
         if placement is None and decision.successor is None:

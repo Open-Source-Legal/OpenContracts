@@ -85,24 +85,13 @@ class GrantMemoTests(TestCase):
     def test_many_rows_take_one_query(self):
         rows = [self.loaded(corpus) for corpus in self.corpora]
         everything = {"read_corpus", "update_corpus"}
-        expected = [
-            ({"read_corpus"}, {"read_corpus"}),
-            (set(), everything),
-            ({"read_corpus"}, everything),
-            (set(), set()),
-        ]
+        expected = [{"read_corpus"}, everything, everything, set()]
         with answering(SimpleNamespace()):
             with self.assertNumQueries(1):
                 load_grants(rows, self.reader)
             with self.assertNumQueries(0):
                 load_grants(rows, self.reader)
-                found = [
-                    (
-                        granted_codenames(self.reader, row, include_groups=False),
-                        granted_codenames(self.reader, row),
-                    )
-                    for row in rows
-                ]
+                found = [granted_codenames(self.reader, row) for row in rows]
             self.assertEqual(found, expected)
             # Only what changed is looked up again.
             set_permissions_for_obj_to_user(self.reader, rows[0], [])
@@ -559,17 +548,12 @@ class CurrentGrantsTests(TransactionTestCase):
                     info = SimpleNamespace(context=request)
 
                     def assert_current(allowed):
-                        for groups in (False, True):
-                            for scope in (None, request):
-                                with answering(scope):
-                                    self.assertEqual(
-                                        held.user_can(
-                                            reader,
-                                            PermissionTypes.PUBLISH,
-                                            include_group_permissions=groups,
-                                        ),
-                                        allowed,
-                                    )
+                        for scope in (None, request):
+                            with answering(scope):
+                                self.assertEqual(
+                                    held.user_can(reader, PermissionTypes.PUBLISH),
+                                    allowed,
+                                )
                         self.assertEqual(
                             "publish_corpus" in resolve_my_permissions(held, info),
                             allowed,

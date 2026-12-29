@@ -13,7 +13,7 @@ from opencontractserver.corpuses.models import Corpus, CorpusCategory
 from opencontractserver.corpuses.services import CorpusService, CorpusVisibilityService
 from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Extract
-from opencontractserver.shared.services.authorization.annotations import can_use_label
+from opencontractserver.shared.services.authorization.labels import can_use_label
 
 User = get_user_model()
 

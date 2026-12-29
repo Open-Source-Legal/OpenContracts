@@ -88,16 +88,6 @@ class UserCanModifyCorpusTests(TestCase):
     def test_user_with_group_update_can_modify(self) -> None:
         self.assertTrue(self.corpus.user_can(self.group_member, PermissionTypes.UPDATE))
 
-    def test_group_perm_ignored_when_disabled(self) -> None:
-        """``include_group_permissions=False`` must skip group grants."""
-        self.assertFalse(
-            self.corpus.user_can(
-                self.group_member,
-                PermissionTypes.UPDATE,
-                include_group_permissions=False,
-            )
-        )
-
     def test_outsider_cannot_modify(self) -> None:
         self.assertFalse(self.corpus.user_can(self.outsider, PermissionTypes.UPDATE))
 
