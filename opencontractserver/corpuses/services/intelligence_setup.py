@@ -127,25 +127,33 @@ class CorpusIntelligenceSetupService(BaseService):
         if corpus is None:
             return ServiceResult.failure(cls._NOT_FOUND_MESSAGE)
 
+        # Whoever cannot see the actions of the corpus is told of none.
+        actions = cls.filter_visible(CorpusAction, user)
+        can_setup = cls.user_has(corpus, user, PermissionTypes.CRUD)
         reference_available = cls._reference_analyzer() is not None
-        reference_installed = cls._reference_action_qs(corpus).exists()
+        reference_installed = (
+            cls._reference_action_qs(corpus)
+            .filter(pk__in=actions.values("pk"))
+            .exists()
+        )
         available = set(
             CorpusActionTemplate.objects.filter(
                 name__in=INTELLIGENCE_SETUP_TEMPLATE_NAMES, is_active=True
             ).values_list("name", flat=True)
         )
         installed = list(
-            CorpusAction.objects.filter(
+            actions.filter(
                 corpus=corpus,
                 source_template__name__in=INTELLIGENCE_SETUP_TEMPLATE_NAMES,
             ).values_list("source_template__name", flat=True)
         )
         # Only deployment-available templates count as missing — an inactive
-        # or unseeded template can never install (see is_fully_set_up).
+        # or unseeded template can never install (see is_fully_set_up). What is
+        # missing concerns whoever can install it.
         missing = [
             name
             for name in INTELLIGENCE_SETUP_TEMPLATE_NAMES
-            if name in available and name not in installed
+            if can_setup and name in available and name not in installed
         ]
         return ServiceResult.success(
             IntelligenceSetupStatus(
@@ -155,7 +163,7 @@ class CorpusIntelligenceSetupService(BaseService):
                 missing_template_names=missing,
                 # Mirrors setup()'s gate so the CTA never renders for viewers
                 # whose click is guaranteed to fail.
-                can_setup=cls.user_has(corpus, user, PermissionTypes.CRUD),
+                can_setup=can_setup,
             )
         )
 

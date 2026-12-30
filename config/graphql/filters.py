@@ -586,7 +586,10 @@ class LabelFilter(django_filters.FilterSet):
     ) -> QuerySet:
         analysis_pks = [from_global_id(value)[1] for value in value.split(",")]
         analyses = visible_rows(self, Analysis).filter(pk__in=analysis_pks)
-        return queryset.filter(analyzer__in=analyses.values("analyzer_id"))
+        analyzers = visible_rows(self, Analyzer).filter(
+            pk__in=analyses.values("analyzer_id")
+        )
+        return queryset.filter(analyzer__in=analyzers)
 
     def filter_by_labelset_id(
         self, queryset: QuerySet, name: str, value: Any
@@ -670,7 +673,9 @@ class AssignmentFilter(django_filters.FilterSet):
 
     def filter_document_id(self, queryset: QuerySet, name: str, value: Any) -> QuerySet:
         django_pk = from_global_id(value)[1]
-        return queryset.filter(document_id=django_pk)
+        return queryset.filter(
+            document__in=visible_rows(self, Document).filter(pk=django_pk)
+        )
 
     class Meta:
         model = Assignment

@@ -617,17 +617,25 @@ def _resolve_ExtractType_iteration_axis(root, info):
 
     Port of ExtractType.resolve_iteration_axis
     """
+    from opencontractserver.extracts.services import ExtractService
+
     parent = resolve_visible_fk(root, info, "parent_extract_id", "ExtractType")
     if parent is None:
         return None
-    # Compare cheap signals first. Sets compared by PK to avoid hitting
-    # the DB more than necessary; if iteration has fewer/more docs we
-    # treat that as DOCUMENT_VERSIONS too.
-    if root.fieldset_id != parent.fieldset_id:
+    # As far as the viewer can tell: by the schemas and documents that they can read.
+    # Compare cheap signals first. If the iteration has fewer or more documents, that
+    # is DOCUMENT_VERSIONS too.
+    if root.fieldset_id != parent.fieldset_id and all(
+        resolve_visible_fk(extract, info, "fieldset_id", "FieldsetType")
+        for extract in (root, parent)
+    ):
         return "FIELDSET"
-    own_doc_ids = set(root.documents.values_list("id", flat=True))
-    parent_doc_ids = set(parent.documents.values_list("id", flat=True))
-    if own_doc_ids != parent_doc_ids:
+
+    def documents(extract):
+        shown = ExtractService.get_visible_documents(extract, info.context.user)
+        return set(shown.order_by().values_list("pk", flat=True))
+
+    if documents(root) != documents(parent):
         return "DOCUMENT_VERSIONS"
     if (root.model_config or {}) != (parent.model_config or {}):
         return "MODEL"
