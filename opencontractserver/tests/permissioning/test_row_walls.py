@@ -316,6 +316,27 @@ class ManyRowsTests(PolicyCase):
                         self.assertIn(P.UPDATE, held[0][row.pk])
         self.assertEqual(costs[:3], costs[3:])
 
+    def test_nor_does_what_made_the_rows_of_a_page(self):
+        """Another thread grants something once the runs of a page have been looked up."""
+        load = policies.load_for_checks
+
+        def meanwhile(*args):
+            load(*args)
+            with answering(SimpleNamespace()):
+                grant(self.former, self.corpus, [P.READ])
+
+        costs = []
+        for count in (2, 7):
+            cells = self.results_of_runs(count)[0]
+            with patch.object(policies, "load_for_checks", meanwhile):
+                with CaptureQueriesContext(connection) as captured:
+                    held = rights(cells, self.owner)
+            self.assertTrue(all(P.UPDATE in held[cell.pk] for cell in cells))
+            costs.append(
+                sum('FROM "extracts_extract"' in each["sql"] for each in captured)
+            )
+        self.assertEqual(costs[0], costs[1])
+
     def test_a_grant_to_somebody_else_costs_a_page_one_query(self):
         """Another thread grants something as soon as the page has loaded its grants."""
         pages = [self.corpus]

@@ -178,7 +178,9 @@ In `opencontractserver/documents/versioning.py`. Handles new imports and updates
 
 ### Moving, deleting and restoring
 
-The services write a new `DocumentPath` for each of these, and leave the document alone:
+The services write a new `DocumentPath` for each of these. The content and the version of the
+document stay as they are. `Document.is_public` can change: restoring into a public corpus
+sets it, and deleting from one clears it if no other public corpus has the document.
 
 | Operation | Service | Rules |
 | --- | --- | --- |

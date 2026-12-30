@@ -91,12 +91,20 @@ def _standard_rows(rows, user):
 
 
 def _is_listed(user, row) -> bool:
-    known = request_memo("listed rows").get((user.pk, type(row), row.pk))
-    if known is not None:
-        read, listed = known
-        if read.valid(transaction.get_connection(row._state.db)):
-            return listed
-    rows = without_tree_walk(type(row)._default_manager.all())
+    model, memo = type(row), request_memo("listed rows")
+    key = (user.pk, model, row.pk)
+    if key in memo:
+        connection = transaction.get_connection(row._state.db)
+        if not memo[key][0].valid(connection):
+            # Then so is what was looked up with it, as in ``grant_cache``.
+            outdated = {
+                pk
+                for (holder, kind, pk), (read, _) in memo.items()
+                if (holder, kind) == key[:2] and not read.valid(connection)
+            }
+            _remember_listed(user, model, outdated, connection)
+        return memo[key][1]
+    rows = without_tree_walk(model._default_manager.all())
     return visible(rows.filter(pk=row.pk), user).exists()
 
 
@@ -113,12 +121,17 @@ def _look_up_listed(rows, user) -> None:
         if known is None or not known[0].valid(connection):
             unknown.add(row.pk)
     if unknown:
-        # Taken before the query, as in ``grant_cache``.
-        read = GrantSnapshot(connection)
-        stored = without_tree_walk(model._default_manager.filter(pk__in=unknown))
-        listed = set(visible(stored, user).values_list("pk", flat=True))
-        for pk in unknown:
-            memo[user.pk, model, pk] = read, pk in listed
+        _remember_listed(user, model, unknown, connection)
+
+
+def _remember_listed(user, model, pks, connection) -> None:
+    # Taken before the query. A change of rights during it makes the answers invalid.
+    read = GrantSnapshot(connection)
+    stored = without_tree_walk(model._default_manager.filter(pk__in=pks))
+    listed = set(visible(stored, user).values_list("pk", flat=True))
+    request_memo("listed rows").update(
+        {(user.pk, model, pk): (read, pk in listed) for pk in pks}
+    )
 
 
 def _changeable_by_own_rights(rows, user, action):
