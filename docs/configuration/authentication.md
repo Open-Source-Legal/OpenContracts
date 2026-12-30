@@ -278,6 +278,7 @@ To give an Auth0 user admin access:
 - Superusers edit `is_superuser`, groups and permissions. Other staff with
   `users.change_user` manage the accounts that hold no more permissions than their own
   (`opencontractserver/users/admin.py::UserAdmin`)
+- Groups and API tokens are for superusers, whatever permissions other staff have
 - Users without these flags can still use the main frontend application
 - Changes take effect on the user's next login (when a new token is issued)
 
