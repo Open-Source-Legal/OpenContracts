@@ -434,9 +434,11 @@ Tools that need approval, on a public corpus or document: an unattended run gets
 them (`pydantic_ai_agents.py::_tools_in_scope`). A chat keeps those that every agent
 brings, and a person approves each call, but gets none that an agent configuration adds.
 
-**Agent configurations.** Active global agents are for everyone, and any superuser manages
-them. Having made one gives no right to it. A corpus agent is for
-whoever can read the corpus, and changing it takes CRUD there.
+**Agent configurations.** A global agent is for everyone, and any superuser manages it.
+Having made one gives no right to it. A corpus agent is for whoever can read the corpus, and
+changing it takes CRUD there. While an agent is switched off, only those who may change it
+see it, so that they can switch it on again (`discovery.py::agents_shown`). Nobody can use
+it: code that starts, mentions or picks an agent asks for `is_active` as well.
 
 **Memory.** The memory of a corpus is read with the corpus and changed with CRUD on it.
 Personal memory is for one person. An agent gets it only in a chat nobody else can read,

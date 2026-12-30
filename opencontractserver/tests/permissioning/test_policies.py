@@ -891,6 +891,7 @@ class GlobalAgentTests(PolicyCase):
         agent.is_active = False
         agent.save()
         self.assertFalse(can(self.stranger, agent, P.READ))
+        self.assertTrue(can(self.superuser, agent, P.READ))  # To switch it on again.
 
 
 class DocumentLinkFlagTests(PolicyCase):
@@ -1094,12 +1095,20 @@ class ExplainAccessTests(PolicyCase):
         agent = self.rows["agents.agentconfiguration"]
         self.assertIn(anyway, self.reasons(self.colleague, agent))
         self.assertNotIn(anyway, self.reasons(self.owner, agent))
-        type(agent).objects.filter(pk=agent.pk).update(is_active=False)
+        # Whoever made it cannot manage the corpus, so they lose it while it is off.
+        inactive = AgentConfiguration.objects.create(
+            name="Off",
+            system_instructions="x",
+            scope="CORPUS",
+            corpus=self.corpus,
+            creator=self.colleague,
+            is_active=False,
+        )
         report = self.rows["research.researchreport"]
         for user, row in (
             (AnonymousUser(), public_chat),
             (self.owner, deleted_chat),
-            (self.owner, agent),
+            (self.colleague, inactive),
             (self.colleague, report),
         ):
             with self.subTest(row=row):

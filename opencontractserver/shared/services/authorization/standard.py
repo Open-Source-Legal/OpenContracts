@@ -21,7 +21,7 @@ from opencontractserver.shared.user_can_mixin import (
 from opencontractserver.types.enums import PermissionTypes as P
 
 from . import ethical_walls
-from .actions import VERBS, allows, from_codenames
+from .actions import VERBS, allows, components, from_codenames
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import AnonymousUser
@@ -135,8 +135,12 @@ def readable_but_for_walls(model, user):
 
 
 def authorized_rows(model, user, action):
-    """Rows of ``model`` that allow ``action``, in no order. Usually a subquery."""
-    return without_tree_walk(model.objects.filter(authorized(model, user, action)))
+    """Rows of ``model`` that allow ``action``, in no order. Usually a subquery.
+
+    A bundle such as CRUD takes all that is in it, as in ``can_access``.
+    """
+    needed = [authorized(model, user, each) for each in components(action)]
+    return without_tree_walk(model.objects.filter(*needed))
 
 
 def readable_rows(model, user):
