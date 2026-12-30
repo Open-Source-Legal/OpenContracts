@@ -6,8 +6,9 @@ already attached -- directly into a corpus. Unlike the other upload methods,
 worker uploads bypass OpenContracts' built-in parsing pipeline entirely because
 the documents have already been processed externally.
 
-Staged uploads and authority-section batches recheck the token, linked worker user,
-and corpus binding at drain time (`worker_uploads/tasks.py::_require_staged_worker_token`).
+Staged uploads, ZIP archives and authority-section batches recheck the token, linked worker
+user, corpus binding and ethical walls when they are processed
+(`worker_uploads/auth.py::require_live_token`).
 Revocation stops work that has not started; it does not cancel an operation already running.
 
 ## When to Use Worker Uploads
@@ -146,8 +147,11 @@ Uploads stuck in PROCESSING for longer than `WORKER_UPLOAD_STALE_MINUTES`
   web UI
 - **Ownership**: Documents are owned by the corpus creator, not the worker
   account
-- **Revocation**: Revoking a token immediately prevents authentication; existing
-  queued uploads continue processing
+- **Ethical walls and legal holds**: Those around the worker account and the corpus count,
+  not those around the corpus creator. See
+  [Uploads by a worker](../permissioning/ethical_walls.md#uploads-by-a-worker)
+- **Revocation**: Revoking a token immediately prevents authentication, and uploads
+  that still wait in the queue fail
 
 ## Rate Limiting
 

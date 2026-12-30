@@ -42,6 +42,7 @@ from opencontractserver.llms.tools.core_tools._helpers import label_for_new_anno
 from opencontractserver.llms.tools.moderation_tools import aadd_thread_message
 from opencontractserver.llms.tools.pydantic_ai_tools import _check_target_permissions
 from opencontractserver.llms.tools.tool_factory import CoreTool
+from opencontractserver.shared.audit_actor import acting_with
 from opencontractserver.tasks.doc_tasks import _wire_pending_relationships
 from opencontractserver.tasks.import_tasks import (
     import_document_to_corpus,
@@ -65,6 +66,7 @@ from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import (
     set_permissions_for_obj_to_user as grant,
 )
+from opencontractserver.worker_uploads.models import CorpusAccessToken, WorkerAccount
 from opencontractserver.worker_uploads.tasks import _prepare_labels
 
 
@@ -483,12 +485,20 @@ class DefaultLabelSetTests(_SidecarImportTestMixin, TestCase):
 
     @override_settings(WALLS_ENFORCE_WALLS=True)
     def test_a_wall_around_the_corpus_covers_the_set(self):
-        """Uploads go on. They run as the creator, who may be the one kept out."""
+        """Uploads go on. They run as the creator, who may be the one kept out, but it is
+        the worker that comes in."""
+        account = WorkerAccount.create_with_user(name="Scanner", creator=self.owner)
+        token, _ = CorpusAccessToken.create_token(
+            worker_account=account, corpus=self.corpus
+        )
         barriers.screen(
             "Conflict", objects=[self.corpus], parties=[self.editor, self.owner]
         )
         for text in ("Beta waiver", "Acme notice"):
-            self.upload(self.owner, text)
+            with self.subTest(text), self.assertRaises(ValueError):
+                self.upload(self.owner, text)
+            with acting_with(token):
+                self.upload(self.owner, text)
         self.assertEqual(self.names(), ["Acme notice", "Beta waiver", "Clause"])
         own = self.own_set()
         for user in (self.editor, self.owner):
@@ -498,9 +508,8 @@ class DefaultLabelSetTests(_SidecarImportTestMixin, TestCase):
             self.assertNotIn(own, LabelSet.objects.visible_to_user(user))
         self.assertEqual(self.rights(self.annotator), {P.READ})
 
-        # A set that another corpus uses as well is not the upload's to change.
-        Corpus.objects.create(title="Third", creator=self.owner, label_set=own)
-        with self.assertRaises(ValueError):
+        barriers.screen("Vendor", objects=[self.corpus], parties=[account.user])
+        with acting_with(token), self.assertRaises(ValueError):
             self.upload(self.owner, "Shared")
 
     def test_a_change_of_the_corpus_during_an_upload_keeps_the_set(self):

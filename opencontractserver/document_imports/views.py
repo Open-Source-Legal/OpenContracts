@@ -33,7 +33,7 @@ POST /api/imports/corpus/
 from __future__ import annotations
 
 import logging
-from typing import Callable, cast
+from typing import Any
 
 from django.conf import settings
 from django.core.files.uploadedfile import UploadedFile
@@ -42,6 +42,7 @@ from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
+from rest_framework.serializers import Serializer
 from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 
@@ -128,105 +129,85 @@ class DocumentImportThrottle(UserRateThrottle):
     scope = "document_imports"
 
 
-def _enforce_size_cap(uploaded: UploadedFile) -> Response | None:
+def _enforce_size_cap(uploaded: UploadedFile) -> None:
+    """Refuse a file that is too large before anything reads it.
+
+    ``DATA_UPLOAD_MAX_MEMORY_SIZE`` does not count the files of a multipart request.
+    ``MAX_DOCUMENT_IMPORT_SIZE_BYTES`` is the cap for them, and 0 means none.
     """
-    Reject oversized uploads with an explicit 413 before invoking the
-    service layer.
+    limit = settings.MAX_DOCUMENT_IMPORT_SIZE_BYTES
+    if 0 < limit < (uploaded.size or 0):
+        raise ChunkedUploadError(
+            "File too large.", status.HTTP_413_REQUEST_ENTITY_TOO_LARGE
+        )
 
-    Django's ``DATA_UPLOAD_MAX_MEMORY_SIZE`` excludes file-upload data
-    from its accounting, so it does not bound the size of a multipart
-    file. ``MAX_DOCUMENT_IMPORT_SIZE_BYTES`` is the per-endpoint cap;
-    set it to 0 to disable the check.
+
+def _result_response(
+    result: ImportResult | ZipImportResult | CorpusImportResult,
+) -> Response:
+    """The answer to an import, whether the file came in one request or in parts."""
+    accepted = status.HTTP_202_ACCEPTED
+    if not result.error:
+        if isinstance(result, ImportResult) and result.document is not None:
+            body = {"document_id": result.document.id, "status": result.status}
+            return Response({"ok": True, **body}, status=status.HTTP_201_CREATED)
+        if isinstance(result, ZipImportResult) and result.job_id is not None:
+            message = f"Import started. Job ID: {result.job_id}"
+            body = {"job_id": result.job_id, "message": message}
+            return Response({"ok": True, **body}, status=accepted)
+        if isinstance(result, CorpusImportResult) and result.corpus is not None:
+            body = {"corpus_id": result.corpus.id, "message": "Import started."}
+            return Response({"ok": True, **body}, status=accepted)
+    return Response(
+        {"ok": False, "error": result.error or "Import failed"},
+        status=status.HTTP_400_BAD_REQUEST,
+    )
+
+
+class ImportView(APIView):
+    """What the import endpoints have in common.
+
+    The ways to sign in are listed, because the global ones include Session and Token.
+    Nobody needs those here, and they would add CSRF to what can go wrong. The frontend
+    sends a bearer JWT, and programs an automation credential or a ``WorkerKey``.
     """
-    limit = getattr(settings, "MAX_DOCUMENT_IMPORT_SIZE_BYTES", 0)
-    if limit > 0 and uploaded.size is not None and uploaded.size > limit:
-        return Response(
-            {
-                "ok": False,
-                "error": "File too large.",
-                "max_bytes": limit,
-            },
-            status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-        )
-    return None
 
-
-# --- Result -> Response builders --------------------------------------------
-#
-# Shared by the direct (single-request) import views *and* the chunked
-# ``complete`` view, so each import kind has exactly one response contract no
-# matter how the bytes arrived. ``status`` on the document path is the
-# ``'created'``/``'updated'`` flag from ``import_content``.
-
-
-def _document_result_response(result: ImportResult) -> Response:
-    if result.error or result.document is None:
-        return Response(
-            {"ok": False, "error": result.error or "Import failed"},
-            status=status.HTTP_400_BAD_REQUEST,
-        )
-    return Response(
-        {"ok": True, "document_id": result.document.id, "status": result.status},
-        status=status.HTTP_201_CREATED,
-    )
-
-
-def _zip_result_response(result: ZipImportResult) -> Response:
-    if result.error or result.job_id is None:
-        return Response(
-            {"ok": False, "error": result.error or "Import failed"},
-            status=status.HTTP_400_BAD_REQUEST,
-        )
-    return Response(
-        {
-            "ok": True,
-            "job_id": result.job_id,
-            "message": f"Import started. Job ID: {result.job_id}",
-        },
-        status=status.HTTP_202_ACCEPTED,
-    )
-
-
-def _corpus_result_response(result: CorpusImportResult) -> Response:
-    if result.error or result.corpus is None:
-        return Response(
-            {"ok": False, "error": result.error or "Import failed"},
-            status=status.HTTP_400_BAD_REQUEST,
-        )
-    return Response(
-        {"ok": True, "corpus_id": result.corpus.id, "message": "Import started."},
-        status=status.HTTP_202_ACCEPTED,
-    )
-
-
-class DocumentImportView(APIView):
-    """Single-document multipart import endpoint."""
-
-    # Pinned explicitly: automation, bearer JWT or WorkerKey only. Inheriting the global
-    # tuple would also expose Session and Token auth on these endpoints, which
-    # widens the threat model (CSRF surface, credential types) without any
-    # caller needing it. The frontend ``importHttp.ts`` sends a bearer JWT;
-    # programmatic callers (the bulk-import CLI) send a scoped CorpusAccessToken
-    # via ``Authorization: WorkerKey <token>`` (corpus taken from the token
-    # binding — see ``import_document_for_user``).
-    authentication_classes = [
+    authentication_classes: list[Any] = [
         AutomationAuthentication,
         GraphQLJWTAuthentication,
         WorkerTokenAuthentication,
     ]
     permission_classes = [IsAuthenticated]
-    throttle_classes = [DocumentImportThrottle]
-    parser_classes = [MultiPartParser, FormParser]
+    throttle_classes: list[Any] = [DocumentImportThrottle]
+    parser_classes: list[Any] = [MultiPartParser, FormParser]
+
+    def validated(self, serializer_class: type[Serializer]) -> Any:
+        serializer = serializer_class(data=self.request.data)
+        serializer.is_valid(raise_exception=True)
+        return serializer.validated_data
+
+    def handle_exception(self, exc: Exception) -> Response:
+        if isinstance(exc, DocumentImportPermissionError):
+            logger.info("%s denied", type(self).__name__, extra={"code": exc.code})
+            return Response(
+                {"ok": False, "error": _public_permission_message(exc.code)},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        if isinstance(exc, ChunkedUploadError):
+            body: dict[str, Any] = {"ok": False, "error": exc.message}
+            if exc.http_status == status.HTTP_413_REQUEST_ENTITY_TOO_LARGE:
+                body["max_bytes"] = settings.MAX_DOCUMENT_IMPORT_SIZE_BYTES
+            return Response(body, status=exc.http_status)
+        return super().handle_exception(exc)
+
+
+class DocumentImportView(ImportView):
+    """Single-document multipart import endpoint."""
 
     def post(self, request: Request) -> Response:
-        serializer = DocumentImportSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        data = serializer.validated_data
-
-        uploaded: UploadedFile = cast(UploadedFile, data["file"])
-        oversize = _enforce_size_cap(uploaded)
-        if oversize is not None:
-            return oversize
+        data = self.validated(DocumentImportSerializer)
+        uploaded: UploadedFile = data["file"]
+        _enforce_size_cap(uploaded)
 
         # ``UploadedFile.name`` is typed Optional but the serializer guarantees a
         # file was provided, so we fall back to a sentinel only to satisfy the
@@ -236,127 +217,72 @@ class DocumentImportView(APIView):
         )
         file_bytes = uploaded.read()
 
-        try:
-            result = import_document_for_user(
-                user=request.user,
-                file_bytes=file_bytes,
-                filename=filename,
-                title=data["title"],
-                description=normalise_optional(data.get("description")) or "",
-                custom_meta=data.get("custom_meta") or {},
-                make_public=bool(data.get("make_public", False)),
-                add_to_corpus_id=normalise_optional(data.get("add_to_corpus_id")),
-                add_to_folder_id=normalise_optional(data.get("add_to_folder_id")),
-                add_to_folder_path=normalise_optional(data.get("add_to_folder_path")),
-                slug=normalise_optional(data.get("slug")),
-                access_token=_request_access_token(request),
-            )
-        except DocumentImportPermissionError as e:
-            logger.info("Document import denied", extra={"code": e.code})
-            return Response(
-                {"ok": False, "error": _public_permission_message(e.code)},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        return _document_result_response(result)
+        result = import_document_for_user(
+            user=request.user,
+            file_bytes=file_bytes,
+            filename=filename,
+            title=data["title"],
+            description=normalise_optional(data.get("description")) or "",
+            custom_meta=data.get("custom_meta") or {},
+            make_public=bool(data.get("make_public", False)),
+            add_to_corpus_id=normalise_optional(data.get("add_to_corpus_id")),
+            add_to_folder_id=normalise_optional(data.get("add_to_folder_id")),
+            add_to_folder_path=normalise_optional(data.get("add_to_folder_path")),
+            slug=normalise_optional(data.get("slug")),
+            access_token=_request_access_token(request),
+        )
+        return _result_response(result)
 
 
-class DocumentsZipImportView(APIView):
+class DocumentsZipImportView(ImportView):
     """Bulk zip-archive multipart import endpoint."""
 
-    # Pinned explicitly: scoped automation or bearer JWT. Inheriting the global tuple
-    # would also expose Session and Token auth on these endpoints, which
-    # widens the threat model (CSRF surface, credential types) without
-    # any caller actually needing it. The frontend ``importHttp.ts``
-    # always sends ``Authorization: Bearer <jwt>``.
     authentication_classes = [AutomationAuthentication, GraphQLJWTAuthentication]
-    permission_classes = [IsAuthenticated]
-    throttle_classes = [DocumentImportThrottle]
-    parser_classes = [MultiPartParser, FormParser]
 
     def post(self, request: Request) -> Response:
-        serializer = DocumentsZipImportSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        data = serializer.validated_data
+        data = self.validated(DocumentsZipImportSerializer)
+        uploaded: UploadedFile = data["file"]
+        _enforce_size_cap(uploaded)
 
-        uploaded: UploadedFile = cast(UploadedFile, data["file"])
-        oversize = _enforce_size_cap(uploaded)
-        if oversize is not None:
-            return oversize
-
-        try:
-            result = import_documents_zip_for_user(
-                user=request.user,
-                zip_source=uploaded,
-                zip_filename=uploaded.name,
-                title_prefix=normalise_optional(data.get("title_prefix")),
-                description=normalise_optional(data.get("description")),
-                custom_meta=data.get("custom_meta") or None,
-                make_public=bool(data.get("make_public", False)),
-                add_to_corpus_id=normalise_optional(data.get("add_to_corpus_id")),
-            )
-        except DocumentImportPermissionError as e:
-            logger.info("Bulk-zip import denied", extra={"code": e.code})
-            return Response(
-                {"ok": False, "error": _public_permission_message(e.code)},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        return _zip_result_response(result)
+        result = import_documents_zip_for_user(
+            user=request.user,
+            zip_source=uploaded,
+            zip_filename=uploaded.name,
+            title_prefix=normalise_optional(data.get("title_prefix")),
+            description=normalise_optional(data.get("description")),
+            custom_meta=data.get("custom_meta") or None,
+            make_public=bool(data.get("make_public", False)),
+            add_to_corpus_id=normalise_optional(data.get("add_to_corpus_id")),
+        )
+        return _result_response(result)
 
 
-class ZipToCorpusImportView(APIView):
+class ZipToCorpusImportView(ImportView):
     """
     Bulk-zip import that **preserves folder structure** into a specific
     corpus. Replaces the legacy ``ImportZipToCorpus`` GraphQL mutation.
-
-    Auth and throttling intentionally match the other ``/api/imports/*``
-    views — bearer JWT or scoped ``WorkerKey`` (CorpusAccessToken), with the
-    ``DocumentImportThrottle`` scope.
     """
 
-    authentication_classes = [
-        AutomationAuthentication,
-        GraphQLJWTAuthentication,
-        WorkerTokenAuthentication,
-    ]
-    permission_classes = [IsAuthenticated]
-    throttle_classes = [DocumentImportThrottle]
-    parser_classes = [MultiPartParser, FormParser]
-
     def post(self, request: Request) -> Response:
-        serializer = ZipToCorpusImportSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        data = serializer.validated_data
+        data = self.validated(ZipToCorpusImportSerializer)
+        uploaded: UploadedFile = data["file"]
+        _enforce_size_cap(uploaded)
 
-        uploaded: UploadedFile = cast(UploadedFile, data["file"])
-        oversize = _enforce_size_cap(uploaded)
-        if oversize is not None:
-            return oversize
-
-        try:
-            result = import_zip_to_corpus_for_user(
-                user=request.user,
-                zip_source=uploaded,
-                corpus_id=data["corpus_id"],
-                target_folder_id=normalise_optional(data.get("target_folder_id")),
-                title_prefix=normalise_optional(data.get("title_prefix")),
-                description=normalise_optional(data.get("description")),
-                custom_meta=data.get("custom_meta") or None,
-                make_public=bool(data.get("make_public", False)),
-                access_token=_request_access_token(request),
-            )
-        except DocumentImportPermissionError as e:
-            logger.info("Zip-to-corpus import denied", extra={"code": e.code})
-            return Response(
-                {"ok": False, "error": _public_permission_message(e.code)},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        return _zip_result_response(result)
+        result = import_zip_to_corpus_for_user(
+            user=request.user,
+            zip_source=uploaded,
+            corpus_id=data["corpus_id"],
+            target_folder_id=normalise_optional(data.get("target_folder_id")),
+            title_prefix=normalise_optional(data.get("title_prefix")),
+            description=normalise_optional(data.get("description")),
+            custom_meta=data.get("custom_meta") or None,
+            make_public=bool(data.get("make_public", False)),
+            access_token=_request_access_token(request),
+        )
+        return _result_response(result)
 
 
-class CorpusExportImportView(APIView):
+class CorpusExportImportView(ImportView):
     """
     OpenContracts corpus-export zip import. Replaces the legacy
     ``UploadCorpusImportZip`` GraphQL mutation.
@@ -367,35 +293,19 @@ class CorpusExportImportView(APIView):
     """
 
     authentication_classes = [AutomationAuthentication, GraphQLJWTAuthentication]
-    permission_classes = [IsAuthenticated]
-    throttle_classes = [DocumentImportThrottle]
-    parser_classes = [MultiPartParser, FormParser]
 
     def post(self, request: Request) -> Response:
-        serializer = CorpusExportImportSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        data = serializer.validated_data
+        data = self.validated(CorpusExportImportSerializer)
+        uploaded: UploadedFile = data["file"]
+        _enforce_size_cap(uploaded)
 
-        uploaded: UploadedFile = cast(UploadedFile, data["file"])
-        oversize = _enforce_size_cap(uploaded)
-        if oversize is not None:
-            return oversize
-
-        try:
-            result = import_corpus_export_for_user(
-                user=request.user,
-                zip_source=uploaded,
-                corpus_id=normalise_optional(data.get("corpus_id")),
-                reingest_and_remap=data["reingest_and_remap"],
-            )
-        except DocumentImportPermissionError as e:
-            logger.info("Corpus-export import denied", extra={"code": e.code})
-            return Response(
-                {"ok": False, "error": _public_permission_message(e.code)},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        return _corpus_result_response(result)
+        result = import_corpus_export_for_user(
+            user=request.user,
+            zip_source=uploaded,
+            corpus_id=normalise_optional(data.get("corpus_id")),
+            reingest_and_remap=data["reingest_and_remap"],
+        )
+        return _result_response(result)
 
 
 # ---------------------------------------------------------------------------
@@ -421,62 +331,23 @@ class ChunkedUploadPartThrottle(UserRateThrottle):
     scope = "document_import_chunks"
 
 
-# Per-kind result -> response builders for the ``complete`` step. Keyed by the
-# ``ChunkedUploadSession.kind`` value the service returns. Typed with
-# ``Callable[..., Response]`` so the heterogeneous dispatch (each builder takes
-# a different result dataclass) type-checks against the returned result union.
-_CHUNKED_RESPONSE_BUILDERS: dict[str, Callable[..., Response]] = {
-    "document": _document_result_response,
-    "documents_zip": _zip_result_response,
-    "zip_to_corpus": _zip_result_response,
-    "corpus_export": _corpus_result_response,
-}
-
-
-def _chunked_error_response(exc: ChunkedUploadError) -> Response:
-    """Build the response body for a service-raised chunked-upload error."""
-    body: dict = {"ok": False, "error": exc.message}
-    if exc.http_status == status.HTTP_413_REQUEST_ENTITY_TOO_LARGE:
-        body["max_bytes"] = getattr(settings, "MAX_DOCUMENT_IMPORT_SIZE_BYTES", 0)
-    return Response(body, status=exc.http_status)
-
-
-class ChunkedUploadStartView(APIView):
+class ChunkedUploadStartView(ImportView):
     """POST /api/imports/chunked/start/ — open a chunked-upload session."""
 
-    authentication_classes = [
-        AutomationAuthentication,
-        GraphQLJWTAuthentication,
-        WorkerTokenAuthentication,
-    ]
-    permission_classes = [IsAuthenticated]
-    throttle_classes = [DocumentImportThrottle]
     parser_classes = [JSONParser]
 
     def post(self, request: Request) -> Response:
-        serializer = ChunkedUploadStartSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        data = serializer.validated_data
-
-        try:
-            session = start_chunked_upload(
-                user=request.user,
-                kind=data["kind"],
-                filename=data["filename"],
-                total_size=data["total_size"],
-                chunk_size=data["chunk_size"],
-                total_chunks=data["total_chunks"],
-                metadata=data.get("metadata") or {},
-                access_token=_request_access_token(request),
-            )
-        except DocumentImportPermissionError as e:
-            logger.info("Chunked upload start denied", extra={"code": e.code})
-            return Response(
-                {"ok": False, "error": _public_permission_message(e.code)},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-        except ChunkedUploadError as e:
-            return _chunked_error_response(e)
+        data = self.validated(ChunkedUploadStartSerializer)
+        session = start_chunked_upload(
+            user=request.user,
+            kind=data["kind"],
+            filename=data["filename"],
+            total_size=data["total_size"],
+            chunk_size=data["chunk_size"],
+            total_chunks=data["total_chunks"],
+            metadata=data.get("metadata") or {},
+            access_token=_request_access_token(request),
+        )
 
         return Response(
             {
@@ -489,7 +360,7 @@ class ChunkedUploadStartView(APIView):
         )
 
 
-class ChunkedUploadPartView(APIView):
+class ChunkedUploadPartView(ImportView):
     """
     PUT/POST /api/imports/chunked/<upload_id>/parts/<index>/ — upload one part.
 
@@ -497,30 +368,16 @@ class ChunkedUploadPartView(APIView):
     some proxies/clients are friendlier to POST for multipart bodies.
     """
 
-    authentication_classes = [
-        AutomationAuthentication,
-        GraphQLJWTAuthentication,
-        WorkerTokenAuthentication,
-    ]
-    permission_classes = [IsAuthenticated]
     throttle_classes = [ChunkedUploadPartThrottle]
-    parser_classes = [MultiPartParser, FormParser]
 
     def put(self, request: Request, upload_id: str, index: int) -> Response:
-        serializer = ChunkedUploadPartSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        chunk_file: UploadedFile = serializer.validated_data["file"]
-
-        try:
-            info = store_chunk(
-                user=request.user,
-                upload_id=upload_id,
-                index=index,
-                chunk_file=chunk_file,
-                access_token=_request_access_token(request),
-            )
-        except ChunkedUploadError as e:
-            return _chunked_error_response(e)
+        info = store_chunk(
+            user=request.user,
+            upload_id=upload_id,
+            index=index,
+            chunk_file=self.validated(ChunkedUploadPartSerializer)["file"],
+            access_token=_request_access_token(request),
+        )
 
         return Response(
             {
@@ -536,60 +393,34 @@ class ChunkedUploadPartView(APIView):
         return self.put(request, upload_id, index)
 
 
-class ChunkedUploadCompleteView(APIView):
+class ChunkedUploadCompleteView(ImportView):
     """POST /api/imports/chunked/<upload_id>/complete/ — reassemble + import."""
 
-    authentication_classes = [
-        AutomationAuthentication,
-        GraphQLJWTAuthentication,
-        WorkerTokenAuthentication,
-    ]
-    permission_classes = [IsAuthenticated]
-    throttle_classes = [DocumentImportThrottle]
     # ``complete`` carries no request body — the upload id comes from the URL —
     # so a single JSON parser is sufficient. Declaring the multipart parsers
     # would make DRF attempt multipart parsing on an empty body for nothing.
     parser_classes = [JSONParser]
 
     def post(self, request: Request, upload_id: str) -> Response:
-        try:
-            kind, result = complete_chunked_upload(
-                user=request.user,
-                upload_id=upload_id,
-                access_token=_request_access_token(request),
-            )
-        except DocumentImportPermissionError as e:
-            logger.info("Chunked upload complete denied", extra={"code": e.code})
-            return Response(
-                {"ok": False, "error": _public_permission_message(e.code)},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-        except ChunkedUploadError as e:
-            return _chunked_error_response(e)
-
-        return _CHUNKED_RESPONSE_BUILDERS[kind](result)
+        _, result = complete_chunked_upload(
+            user=request.user,
+            upload_id=upload_id,
+            access_token=_request_access_token(request),
+        )
+        return _result_response(result)
 
 
-class ChunkedUploadStatusView(APIView):
+class ChunkedUploadStatusView(ImportView):
     """GET /api/imports/chunked/<upload_id>/ — progress (for resuming)."""
 
-    authentication_classes = [
-        AutomationAuthentication,
-        GraphQLJWTAuthentication,
-        WorkerTokenAuthentication,
-    ]
-    permission_classes = [IsAuthenticated]
     throttle_classes = [ChunkedUploadPartThrottle]
 
     def get(self, request: Request, upload_id: str) -> Response:
-        try:
-            info = get_chunked_session_status(
-                user=request.user,
-                upload_id=upload_id,
-                access_token=_request_access_token(request),
-            )
-        except ChunkedUploadError as e:
-            return _chunked_error_response(e)
+        info = get_chunked_session_status(
+            user=request.user,
+            upload_id=upload_id,
+            access_token=_request_access_token(request),
+        )
 
         return Response(
             {

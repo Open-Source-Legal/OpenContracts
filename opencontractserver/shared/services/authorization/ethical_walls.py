@@ -37,6 +37,7 @@ from opencontractserver.constants.permissioning import MAX_WALLED_IDS
 from opencontractserver.conversations.models import Conversation
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.shared.audit_actor import upload_token
 from opencontractserver.shared.db_utils import in_event_loop, without_tree_walk
 from opencontractserver.shared.request_memo import current_scope, request_memo
 from opencontractserver.types.enums import PermissionTypes as P
@@ -51,6 +52,18 @@ def _codenames(model: type[Model], action: P) -> frozenset[str]:
     return frozenset(f"{VERBS[needed]}_{name}" for needed in actions if needed in VERBS)
 
 
+def _whose(user: Any) -> Any:
+    """The person whose walls count when a rule asks about ``user``.
+
+    What a worker uploads belongs to the owner of the corpus, and the rules on the way ask
+    about the owner. A wall keeps people out, and it is the worker that comes in.
+    """
+    token = upload_token()
+    if token is None or user is None or not barriers.enforced_for(None):
+        return user
+    return token.worker_account.user if user.pk == token.corpus.creator_id else user
+
+
 def _taken_away(user: Any) -> frozenset[str | None] | None:
     """Codenames of the permissions that some wall takes from ``user`` somewhere.
 
@@ -61,6 +74,7 @@ def _taken_away(user: Any) -> frozenset[str | None] | None:
     decision (``request_memo``). Without either, or inside an event loop, where a query
     fails, nobody asks. The result is then ``None``: any wall may count.
     """
+    user = _whose(user)
     if not barriers.enforced_for(user):
         return frozenset()
     memo = request_memo("ethical walls of a user")
@@ -126,6 +140,7 @@ def _walled(user: Any, model: type[Model], pks: list[Any], permission: P) -> lis
     Permissions that no wall names share one answer: what the walls say that take
     everything.
     """
+    user = _whose(user)
     taken = _taken_away(user)
     if taken == frozenset():
         return [False] * len(pks)
@@ -152,6 +167,7 @@ def _closed(user: Any, model: type[Model], action: P) -> tuple[int, ...] | Query
     subquery. More than ``MAX_WALLED_IDS`` stay a subquery, and so do those of a query
     that is built where nothing is remembered or no query can run.
     """
+    user = _whose(user)
     names = _codenames(model, action)
     memo = request_memo("closed rows")
     # Permissions that no wall names share one answer, as in ``_walled``.

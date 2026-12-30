@@ -186,6 +186,9 @@ condition. The expected behaviour of each surface is in
   (`tasks/doc_tasks.py::_processing_refusal`). The run
   of an analyzer acts for whoever started it, so a wall ends it or leaves out the document
   (`AnalysisLifecycleService.still_allowed` and `documents_to_run`).
+- **Relationships between the annotations of a ZIP that a worker uploads.** They are made
+  after parsing, when nobody knows about the worker any more. If a wall keeps the owner from
+  the label set, they are left out, and the report of the import says so.
 - **Votes.** They say nothing about its content.
 - **Feedback on a structural annotation.** Only superusers can leave it, and the
   annotation can be shared by copies of a file in several matters.
@@ -205,6 +208,26 @@ condition. The expected behaviour of each surface is in
 
 Treat the first deployment with enforcement on as a rollout: put up a wall
 around a test corpus and check each surface your users rely on.
+
+## Uploads by a worker
+
+What a worker uploads belongs to the owner of the corpus, but it is the worker that comes in.
+So the walls around the account of the **worker** count, on every way in, and those around
+the owner do not (`ethical_walls.py::_whose`):
+
+| | Uploads |
+| --- | --- |
+| The owner is screened | go in. The owner sees nothing of them. |
+| The worker account is screened | are refused, and so are its status requests |
+| The corpus is on hold | are refused. The worker can still ask for the status. |
+| The corpus is restricted | go in if the worker account is one of the parties |
+
+`WorkerTokenAuthentication` asks at the door, and `require_live_token` once more when a
+staged upload is processed. What an upload sets off, such as an action of the corpus, acts for
+whoever made that action, and their own walls count.
+
+**When you screen somebody, revoke the tokens that they made or know.** A key works for
+whoever has it. The audit trail names who made each one.
 
 ## Cost
 

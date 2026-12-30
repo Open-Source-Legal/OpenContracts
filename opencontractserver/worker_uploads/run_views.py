@@ -3,9 +3,8 @@
 from django.shortcuts import get_object_or_404
 from rest_framework import serializers, status
 from rest_framework.response import Response
-from rest_framework.views import APIView
 
-from opencontractserver.worker_uploads.auth import WorkerTokenAuthentication
+from opencontractserver.worker_uploads.auth import WorkerView
 from opencontractserver.worker_uploads.run_models import IngestionOperation
 from opencontractserver.worker_uploads.run_policy import RunPolicyError
 from opencontractserver.worker_uploads.run_services import (
@@ -14,7 +13,6 @@ from opencontractserver.worker_uploads.run_services import (
     run_report,
     runs_for_token,
 )
-from opencontractserver.worker_uploads.views import IsValidWorkerToken
 
 
 class RunCreateSerializer(serializers.Serializer):
@@ -39,9 +37,7 @@ class RunReportSerializer(serializers.Serializer):
     offset = serializers.IntegerField(min_value=0, default=0)
 
 
-class IngestionRunCreateView(APIView):
-    authentication_classes = [WorkerTokenAuthentication]
-    permission_classes = [IsValidWorkerToken]
+class IngestionRunCreateView(WorkerView):
 
     def post(self, request):
         serializer = RunCreateSerializer(data=request.data)
@@ -59,9 +55,7 @@ class IngestionRunCreateView(APIView):
         return Response(run_report(run), status=status.HTTP_201_CREATED)
 
 
-class IngestionRunView(APIView):
-    authentication_classes = [WorkerTokenAuthentication]
-    permission_classes = [IsValidWorkerToken]
+class IngestionRunView(WorkerView):
 
     def get(self, request, run_id):
         run = get_object_or_404(runs_for_token(request.auth), pk=run_id)

@@ -37,7 +37,7 @@ class DocumentImportSerializer(serializers.Serializer):
     # service layer (``import_document_for_user``) so every entrypoint — this
     # endpoint, the chunked path, and GraphQL — enforces it, not just here.
     # Sanitisation: ``import_document_for_user`` splits on ``/`` (dropping empty
-    # segments) and ``FolderCRUDService.create_folder_structure_from_paths``
+    # segments) and ``FolderCRUDService.folder_at``
     # materialises the segments as corpus-scoped CorpusFolder rows under the
     # corpus EDIT gate. These are DB records, not filesystem paths, so there is
     # no path-traversal surface (a ``..`` segment is just an oddly-named folder).

@@ -1,7 +1,7 @@
 import hashlib
 import secrets
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Optional
 
 from django.contrib.auth import get_user_model
@@ -262,6 +262,13 @@ class CorpusAccessToken(models.Model):
             detail["issued_by_id"] = self.issued_by.pk
             detail["issued_by"] = str(self.issued_by)
         return detail
+
+    def has_spent(self, receipts: models.QuerySet[Any]) -> bool:
+        """Whether this token has made as many ``receipts`` in a minute as it may."""
+        recent = receipts.filter(
+            corpus_access_token=self, created__gte=timezone.now() - timedelta(minutes=1)
+        )
+        return 0 < self.rate_limit_per_minute <= recent.count()
 
     @property
     def is_valid(self) -> bool:

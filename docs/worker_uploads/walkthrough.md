@@ -372,7 +372,7 @@ Rate limits are configured per token via the `rate_limit_per_minute` field.
 | 202 | **Accepted** -- upload queued for processing. |
 | 400 | **Bad Request** -- invalid metadata format or missing required fields. |
 | 401 | **Unauthorized** -- missing or invalid `WorkerKey` token. |
-| 403 | **Forbidden** -- token revoked or worker account deactivated. |
+| 403 | **Forbidden** -- token revoked, worker account deactivated, or an ethical wall or legal hold is in the way. |
 | 413 | **Payload Too Large** -- file exceeds `MAX_WORKER_UPLOAD_SIZE_BYTES` (default: 256 MB) or metadata exceeds `MAX_WORKER_METADATA_SIZE_BYTES` (default: 500 MB). |
 | 429 | **Too Many Requests** -- rate limit exceeded. Retry after 60 seconds. |
 
@@ -383,6 +383,7 @@ If document processing fails after the upload is accepted, the upload record tra
 Common processing failure causes:
 
 - The corpus creator's account has been deactivated.
+- The token was revoked, or an ethical wall or legal hold went up, between upload and processing.
 - The corpus has been deleted between upload and processing.
 - Invalid PAWLs data that cannot be parsed into document structure.
 - Embedding vectors with unsupported dimensions.
@@ -409,7 +410,7 @@ Documents uploaded via workers are owned by the **corpus creator**, not the work
 
 ### Deactivation
 
-- **Revoking a token** (`is_active=False`) immediately prevents that token from authenticating. Existing uploads already in the queue continue processing.
+- **Revoking a token** (`is_active=False`) immediately prevents that token from authenticating. Uploads that still wait in the queue fail.
 - **Deactivating a worker account** (`is_active=False`) implicitly invalidates all of its tokens. Any authentication attempt with any of the account's tokens will be rejected.
 
 ---
