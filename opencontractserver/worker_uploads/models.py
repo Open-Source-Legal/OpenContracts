@@ -179,6 +179,14 @@ class CorpusAccessToken(models.Model):
         db_index=True,
         help_text="Revoked tokens have is_active=False.",
     )
+    issued_by = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+        help_text="Who made this token. Empty for tokens from before this was kept.",
+    )
     rate_limit_per_minute = models.PositiveIntegerField(
         default=0,
         help_text="Max uploads per minute. 0 means unlimited.",
@@ -224,6 +232,7 @@ class CorpusAccessToken(models.Model):
         rate_limit_per_minute: int = 0,
         is_active: bool = True,
         can_push_authority_sections: bool = False,
+        issued_by: Any = None,
     ) -> tuple["CorpusAccessToken", str]:
         """
         Create a new token, storing only the SHA-256 hash.
@@ -242,8 +251,17 @@ class CorpusAccessToken(models.Model):
             rate_limit_per_minute=rate_limit_per_minute,
             is_active=is_active,
             can_push_authority_sections=can_push_authority_sections,
+            issued_by=issued_by,
         )
         return token, plaintext
+
+    def audit_detail(self) -> dict[str, Any]:
+        """What an entry in the audit trail says about it. Names stay when rows go."""
+        detail: dict[str, Any] = {"token_id": self.pk, "token": self.key_prefix}
+        if self.issued_by is not None:
+            detail["issued_by_id"] = self.issued_by.pk
+            detail["issued_by"] = str(self.issued_by)
+        return detail
 
     @property
     def is_valid(self) -> bool:

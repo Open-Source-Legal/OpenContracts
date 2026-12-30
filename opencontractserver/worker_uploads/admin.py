@@ -24,6 +24,7 @@ class CorpusAccessTokenAdmin(admin.ModelAdmin):
         "key_prefix",
         "worker_account",
         "corpus",
+        "issued_by",
         "is_active",
         "expires_at",
         "rate_limit_per_minute",
@@ -31,7 +32,7 @@ class CorpusAccessTokenAdmin(admin.ModelAdmin):
     )
     list_filter = ("is_active",)
     search_fields = ("worker_account__name", "key_prefix")
-    readonly_fields = ("key", "key_prefix", "created", "modified")
+    readonly_fields = ("key", "key_prefix", "issued_by", "created", "modified")
     raw_id_fields = ("worker_account", "corpus")
 
 

@@ -69,6 +69,15 @@ def way_in() -> str:
     return _way_in.get()
 
 
+def upload_token() -> Any:
+    """The ``CorpusAccessToken`` that a worker came with, if one did.
+
+    Many people share the account of a worker, and each of them has a token of their own.
+    """
+    token = getattr(_source.get(), "auth", None)
+    return token if hasattr(token, "audit_detail") else None
+
+
 @contextmanager
 def naming_the_actor() -> Iterator[None]:
     """Around every write of a grant. ``walls.audit.actor`` in a script comes first."""

@@ -8,6 +8,8 @@ import asyncio
 import json
 from datetime import timedelta
 from io import StringIO
+from threading import Thread
+from time import monotonic, sleep
 from typing import Any, ClassVar
 from unittest import skipUnless
 from unittest.mock import patch
@@ -324,6 +326,41 @@ class RefusedReadTests(AuditCase):
         ):
             self.assertEqual(self.asked(ask), [])
 
+    def test_a_message_of_their_own_in_a_thread_that_they_lost(self):
+        """They save the message, and did not ask for the thread or its corpus."""
+        lost = Conversation.objects.create(
+            title="Theirs",
+            creator=self.owner,
+            chat_with_corpus=self.private,
+            conversation_type="thread",
+        )
+        kept = Conversation.objects.create(
+            title="Mine", creator=self.reader, chat_with_corpus=self.private
+        )
+        for thread in (lost, kept):
+            with self.subTest(thread.title):
+                message = ChatMessage.objects.create(
+                    conversation=thread,
+                    creator=self.reader,
+                    msg_type="HUMAN",
+                    content="x",
+                )
+                answer = {}
+
+                def save():
+                    answer.update(
+                        execute_as(
+                            self.reader,
+                            """mutation ($id: ID!) {
+                                saveMessageToWorkspace(messageId: $id) { ok message }
+                            }""",
+                            id=to_global_id("MessageType", message.pk),
+                        )
+                    )
+
+                self.assertEqual(self.asked(save), [])
+                self.assertTrue(answer["saveMessageToWorkspace"]["ok"], answer)
+
     def test_a_refused_write_says_that_it_was_not_readable_either(self):
         def ask():
             BaseService.get_or_none(Corpus, self.private.pk, self.reader)
@@ -439,6 +476,25 @@ class RefusedReadTests(AuditCase):
         exact = self.asked(lambda: look(self.owner.slug))
         self.assertEqual(exact, self.refused(self.private))
         self.assertEqual(AuditEvent.objects.get().detail, {})
+
+    def test_a_slug_that_more_owners_use_than_one_request_can_record(self):
+        for number in range(3):
+            Corpus.objects.create(
+                title="Private",
+                slug=self.private.slug,
+                creator=User.objects.create(username=f"o{number}"),
+            )
+        with (
+            patch("opencontractserver.shared.refusals.MAX_REFUSALS_AT_ONCE", 2),
+            self.assertLogs("opencontractserver.shared.refusals", "WARNING") as log,
+        ):
+            self.asked(
+                lambda: CorpusService.get_by_slug(self.reader, str(self.private.slug))
+            )
+        self.assertEqual(
+            [event.detail for event in AuditEvent.objects.all()], [{"one_of": 4}] * 2
+        )
+        self.assertIn("2 more refusals", log.output[0])
 
     @enforced
     def test_a_document_in_a_corpus_that_is_open(self):
@@ -1324,6 +1380,48 @@ class SocketTests(TransactionTestCase):
 
         with patch("config.websocket.auth_handshake._AUTH_RECHECK_INTERVAL_SEC", 0.3):
             self.assertEqual(self.after_losing_it(wait), [])
+
+
+@skipUnless(connection.vendor == "postgresql", "SQLite locks the whole database.")
+class SimultaneousChangeTests(TransactionTestCase):
+    def test_two_who_revoke_a_token_at_once(self):
+        owner = User.objects.create_user("audit-owner")
+        token, _ = CorpusAccessToken.create_token(
+            worker_account=WorkerAccount.create_with_user(name="scanner"),
+            corpus=Corpus.objects.create(title="Private", creator=owner),
+        )
+        AuditEvent.objects.all().delete()
+        answers = []
+
+        def revoke():
+            try:
+                answers.append(CorpusAccessTokenService.revoke_token(owner, token.pk))
+            finally:
+                connection.close()
+
+        def is_waiting() -> bool:
+            """For the lock that this transaction holds."""
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """SELECT count(*) FROM pg_locks
+                    WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))"""
+                )
+                return bool(cursor.fetchone()[0])
+
+        second = Thread(target=revoke)
+        try:
+            with transaction.atomic():
+                answers.append(CorpusAccessTokenService.revoke_token(owner, token.pk))
+                second.start()
+                deadline = monotonic() + 20
+                while not (waits := is_waiting()) and monotonic() < deadline:
+                    sleep(0.05)
+        finally:
+            second.join(20)
+        self.assertTrue(waits)
+        self.assertEqual([answer.ok for answer in answers], [True, True])
+        event = AuditEvent.objects.get(action=CREDENTIAL_CHANGED)
+        self.assertEqual(event.detail["event"], "deactivated")
 
 
 class AccessChangeTests(AuditCase):
