@@ -10,12 +10,18 @@ from django_celery_beat.models import IntervalSchedule, PeriodicTask
 from rest_framework.test import APIClient
 from walls import barriers
 
+from opencontractserver.agents.models import AgentConfiguration
 from opencontractserver.annotations.models import (
     TOKEN_LABEL,
     Annotation,
     AnnotationLabel,
     AuthorityFrontier,
     Relationship,
+)
+from opencontractserver.conversations.models import (
+    ChatMessage,
+    Conversation,
+    ConversationTypeChoices,
 )
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import (
@@ -28,6 +34,7 @@ from opencontractserver.enrichment.services.crawl_authorities_service import (
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.shared.services.authorization.policies import allowed
 from opencontractserver.shared.services.base import BaseService
+from opencontractserver.tasks.agent_tasks import generate_agent_response
 from opencontractserver.tasks.corpus_tasks import discover_selected_authorities
 from opencontractserver.tasks.doc_tasks import (
     IMPORT_REFUSED,
@@ -191,6 +198,32 @@ class DiscoveryJobTests(TestCase):
             root.delete()
             self.assertEqual(run()["processed"], 0)
             self.assertEqual(discover.call_count, 1)
+
+
+class AgentAnswerTests(NamesTestCase):
+    def test_an_agent_that_was_switched_off_does_not_answer(self):
+        """Also not to its manager, who still sees it."""
+        thread = Conversation.objects.create(
+            title="Rent",
+            chat_with_corpus=self.corpus,
+            conversation_type=ConversationTypeChoices.THREAD,
+            creator=self.owner,
+        )
+        message = ChatMessage.objects.create(
+            conversation=thread, msg_type="HUMAN", content="@agent?", creator=self.owner
+        )
+        agent = AgentConfiguration.objects.create(
+            name="Clerk",
+            scope="CORPUS",
+            corpus=self.corpus,
+            system_instructions="x",
+            is_active=False,
+            creator=self.owner,
+        )
+        self.assertTrue(agent.user_can(self.owner, P.READ))
+        answer = generate_agent_response(message.pk, agent.pk, self.owner.pk)
+        self.assertEqual(answer["status"], "error")
+        self.assertEqual(thread.chat_messages.count(), 1)
 
 
 class UploadTokenTests(NamesTestCase):
