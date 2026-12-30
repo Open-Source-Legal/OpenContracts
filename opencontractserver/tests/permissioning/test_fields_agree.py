@@ -192,10 +192,12 @@ class FieldsAgreeTests(NamesTestCase):
             shown = status()
             self.assertTrue(shown.can_setup)
             self.assertFalse(shown.reference_action_installed)
+            self.assertFalse(shown.reference_action_missing)
             self.assertEqual(shown.installed_template_names, [])
             self.assertTrue(shown.is_fully_set_up)
             CorpusAction.objects.filter(analyzer=analyzer).delete()
             self.assertFalse(status().is_fully_set_up)
+            self.assertTrue(status().reference_action_missing)
 
     def test_a_citation_of_something_that_is_not_shown(self):
         """The graph has a node for it, and says no more than the list of citations."""

@@ -3531,6 +3531,11 @@ type CorpusIntelligenceSetupStatusType {
   """The reference-enrichment analyzer is registered on this deployment."""
   referenceAvailable: Boolean!
   referenceActionInstalled: Boolean!
+
+  """
+  The reference action can be installed and is not there yet. Ask this before installing it.
+  """
+  referenceActionMissing: Boolean!
   installedTemplateNames: [String!]!
   missingTemplateNames: [String!]!
 

@@ -14,10 +14,12 @@ from django.core.files.base import ContentFile
 from django.db import transaction
 from django.test import override_settings
 from walls import barriers
+from walls.models import AuditEvent
 
 from opencontractserver.agents.memory import get_memory_for_injection, read_memory
 from opencontractserver.agents.services import CorpusMemoryService
 from opencontractserver.badges.models import Badge, UserBadge
+from opencontractserver.constants.permissioning import WRITE_REFUSED
 from opencontractserver.conversations.models import (
     ChatMessage,
     Conversation,
@@ -406,6 +408,68 @@ class CorpusRecordTests(NamesTestCase):
         barriers.screen("Nor this", [self.owner], [columns[0]])
         found = shown()
         self.assertEqual((found["columns"], found["count"]), (["Term"], 1))
+        # As a field of the corpus it is as good as missing.
+        fields = execute_as(
+            self.owner,
+            """query ($corpus: ID!) {
+                corpusMetadataColumns(corpusId: $corpus) { name }
+            }""",
+            corpus=ids["corpus"],
+        )["corpusMetadataColumns"]
+        self.assertEqual([field["name"] for field in fields], ["Term"])
+        gone = Column.objects.create(
+            name="Gone", fieldset=schema, output_type="str", creator=self.owner
+        )
+        missing = self.gid(gone)
+        gone.delete()
+        place = f'documentId: "{ids["document"]}", corpusId: "{ids["corpus"]}"'
+        for call in (
+            'setMetadataValue(%s, columnId: "%s", value: "New")',
+            'deleteMetadataValue(%s, columnId: "%s")',
+        ):
+            name = call.partition("(")[0]
+            hidden, absent = (
+                execute_as(
+                    self.owner,
+                    f"mutation {{ {call % (place, column)} {{ ok message }} }}",
+                )[name]
+                for column in (self.gid(columns[0]), missing)
+            )
+            self.assertEqual(hidden, absent)
+            self.assertFalse(hidden["ok"])
+        self.assertTrue(Datacell.objects.filter(data={"value": "Rent"}).exists())
+
+    def test_an_entry_names_what_was_in_the_way(self):
+        """The value, or the document."""
+        schema = Fieldset.objects.create(
+            name="Fields", corpus=self.corpus, creator=self.owner
+        )
+        column = Column.objects.create(
+            fieldset=schema, name="Rent", output_type="str", creator=self.owner
+        )
+        cell = Datacell.objects.create(
+            document=self.document,
+            column=column,
+            data={"value": "x"},
+            data_definition="str",
+            creator=self.owner,
+        )
+        for row, permission in (
+            (cell, "extracts.update_datacell"),
+            (self.document, "documents.update_document"),
+        ):
+            with self.subTest(permission):
+                wall = barriers.hold(permission, [row], [permission])
+                allowed, _ = MetadataService.check_metadata_mutation_permission(
+                    self.owner, self.document.pk, self.corpus.pk, "UPDATE", column.pk
+                )
+                self.assertFalse(allowed)
+                entry = AuditEvent.objects.filter(action=WRITE_REFUSED).latest("pk")
+                self.assertEqual(
+                    (entry.object_pk, entry.permission),
+                    (str(row.pk), permission.partition(".")[2]),
+                )
+                wall.delete()
 
     def test_a_metadata_value(self):
         """The hold can be around the document, and name the values."""

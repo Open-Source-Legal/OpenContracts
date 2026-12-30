@@ -39,7 +39,12 @@ from config.graphql import enums
 from config.graphql._util import coerce_enum, coerce_str, strip_unset
 from config.graphql.core import permissions as core_permissions
 from config.graphql.core.filtering import filterset_factory, setup_filterset
-from config.graphql.core.pages import answer_for_page, as_page
+from config.graphql.core.pages import (
+    answer_for_page,
+    as_page,
+    is_listed,
+    listed_with,
+)
 from config.graphql.core.relay import (
     Node,
     apply_type_get_queryset,
@@ -720,6 +725,13 @@ class ExtractType(Node):
     @strawberry.field(name="fieldset")
     def fieldset(self, info: strawberry.Info) -> FieldsetType | None:
         if hasattr(self, "_fieldset_visible"):
+            if self._fieldset_visible and not is_listed(self.fieldset):
+                # They were loaded with the extracts, so they are a page as well.
+                as_page(
+                    row.fieldset
+                    for row in listed_with(self)
+                    if getattr(row, "_fieldset_visible", False)
+                )
             return self.fieldset if self._fieldset_visible else None
         return resolve_visible_fk(self, info, "fieldset_id", "FieldsetType")
 
@@ -1259,7 +1271,23 @@ def _resolve_FieldsetType_full_column_list(root, info):
 
     Port of FieldsetType.resolve_full_column_list
     """
-    return unwalled(info.context.user, root.columns.all())
+    return _shown_columns(root, info)
+
+
+def _shown_columns(root, info):
+    """The columns of a fieldset, without those behind a wall. Looked up once a page."""
+
+    def load(fieldsets):
+        # Extracts of one schema have a copy of it each.
+        fieldsets = list({each.pk: each for each in fieldsets}.values())
+        prefetch_related_objects(fieldsets, "columns")
+        rows = [column for each in fieldsets for column in each.columns.all()]
+        shown = defaultdict(list)
+        for column in unwalled(info.context.user, rows):
+            shown[column.fieldset_id].append(column)
+        return shown
+
+    return answer_for_page(root, info, "columns", load) or []
 
 
 def _resolve_FieldsetType_column_count(root, info):
@@ -1270,11 +1298,9 @@ def _resolve_FieldsetType_column_count(root, info):
     # Reads the ``fieldset__columns`` prefetch populated by
     # ``ExtractService`` to avoid N+1 COUNTs on the list view.
     # Columns are read with their fieldset, as in ``resolve_full_column_list``.
-    user = info.context.user
-    cache = getattr(root, "_prefetched_objects_cache", {})
-    if "columns" in cache:
-        return len(unwalled(user, cache["columns"]))
-    return root.columns.filter(fence(Column, user)).count()
+    if "columns" in getattr(root, "_prefetched_objects_cache", {}):
+        return len(_shown_columns(root, info))
+    return root.columns.filter(fence(Column, info.context.user)).count()
 
 
 @strawberry.type(name="FieldsetType")

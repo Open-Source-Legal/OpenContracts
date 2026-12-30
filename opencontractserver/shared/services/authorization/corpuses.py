@@ -247,12 +247,14 @@ def document_record_error(user, corpus_id, document_id, action, records=None):
         found = False
     if not found:
         return "Document not found or not accessible"
-    kept = ethical_walls.walled_rows(Document, user, action).filter(pk=document_id)
-    if records is not None and not kept.exists():
+    kept = (
+        ethical_walls.walled_rows(Document, user, action).filter(pk=document_id).first()
+    )
+    if kept is None and records is not None:
         walled = ethical_walls.walled_rows(records.model, user, action)
-        kept = records.filter(pk__in=walled.values("pk"))
-    if kept.exists():
-        refused(user, Document, action, pk=document_id)
+        kept = records.filter(pk__in=walled.values("pk")).first()
+    if kept is not None:
+        refused(user, kept, action)
         return f"You don't have {action.value} permission on this document"
     corpus = Corpus.objects.get(pk=corpus_id)
     if not may(user, corpus, action):

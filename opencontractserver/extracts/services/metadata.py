@@ -9,6 +9,7 @@ from django.utils import timezone
 
 from opencontractserver.extracts.models import Column, Datacell
 from opencontractserver.shared.services import BaseService
+from opencontractserver.shared.services.authorization import went_without
 from opencontractserver.shared.services.authorization.annotation_rights import (
     view_rights,
 )
@@ -16,7 +17,13 @@ from opencontractserver.shared.services.authorization.corpuses import (
     document_record_error,
     documents_open_in,
 )
-from opencontractserver.shared.services.authorization.ethical_walls import fence
+from opencontractserver.shared.services.authorization.ethical_walls import (
+    fence,
+    walled_rows,
+)
+
+# One answer for a field that is missing, elsewhere or hidden.
+NO_SUCH_FIELD = "Column not found, or it does not belong to corpus metadata schema"
 
 
 class MetadataService(BaseService):
@@ -92,7 +99,7 @@ class MetadataService(BaseService):
         schema = getattr(corpus, "metadata_schema", None)
         if schema is None:
             return Column.objects.none()
-        columns = schema.columns.order_by("display_order")
+        columns = schema.columns.filter(fence(Column, user)).order_by("display_order")
         return columns.filter(is_manual_entry=True) if manual_only else columns
 
     @classmethod
@@ -305,13 +312,18 @@ class MetadataService(BaseService):
         """
         from opencontractserver.types.enums import PermissionTypes
 
+        hidden = walled_rows(Column, user).filter(pk=column_id).exists()
+        records = cls.values(document_id=document_id, column_id=column_id)
         error = document_record_error(
             user,
             corpus_id,
             document_id,
             PermissionTypes(permission_type),
-            cls.values(document_id=document_id, column_id=column_id),
+            None if hidden else records,
         )
+        if hidden and not error:
+            went_without(user, Column, [column_id])
+            error = NO_SUCH_FIELD
         return not error, error
 
     @classmethod
@@ -338,11 +350,7 @@ class MetadataService(BaseService):
         # One answer for both, so that nobody can probe for columns elsewhere.
         column = Column.objects.filter(pk=column_id, fieldset__corpus=corpus_id).first()
         if column is None:
-            return (
-                False,
-                "Column not found, or it does not belong to corpus metadata schema",
-                None,
-            )
+            return False, NO_SUCH_FIELD, None
 
         # Check it's a manual entry column
         if not column.is_manual_entry:

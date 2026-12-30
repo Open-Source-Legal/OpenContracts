@@ -224,10 +224,10 @@ export const GovernanceGraphLive: React.FC<GovernanceGraphLiveProps> = ({
       const { data: setupStatusData } = await fetchSetupStatus({
         variables: { corpusId },
       });
-      const actionAlreadyInstalled =
-        !!setupStatusData?.corpusIntelligenceSetupStatus
-          ?.referenceActionInstalled;
-      if (!actionAlreadyInstalled) {
+      const actionMissing =
+        setupStatusData?.corpusIntelligenceSetupStatus
+          ?.referenceActionMissing ?? true;
+      if (actionMissing) {
         try {
           await createCorpusAction({
             variables: {

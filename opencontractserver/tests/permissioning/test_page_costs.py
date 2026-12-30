@@ -8,8 +8,9 @@ from asgiref.sync import async_to_sync
 from django.conf import settings
 from django.contrib.auth.models import Group
 from django.db import connection
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
+from walls import barriers
 from walls.shortcuts import assign_perm
 
 from opencontractserver.analyzer.models import Analysis, Analyzer
@@ -186,6 +187,50 @@ class AnnotationPageTests(PageCase):
             for edge in data["annotations"]["edges"]
         }
         self.assertEqual(shown, {str(mine.pk): {"id": gid(mine)}, str(other.pk): None})
+
+
+class SchemaPageTests(PageCase):
+    """Each extract has a schema of its own."""
+
+    QUERY = """query { extracts { edges { node { fieldset {
+        columnCount fullColumnList { name }
+    } } } } }"""
+
+    def add(self, count):
+        for _ in range(count):
+            schema = Fieldset.objects.create(name="Terms", creator=self.owner)
+            for name in ("Rent", "Term"):
+                Column.objects.create(
+                    name=name, fieldset=schema, output_type="str", creator=self.owner
+                )
+            Extract.objects.create(
+                name="Terms", corpus=self.corpus, fieldset=schema, creator=self.owner
+            )
+
+    def test_two_extracts_of_one_schema(self):
+        self.add(1)
+        extract = Extract.objects.get()
+        extract.pk = None
+        extract.save()
+        data, _ = self.ask(self.QUERY)
+        shown = [edge["node"]["fieldset"] for edge in data["extracts"]["edges"]]
+        self.assertEqual([each["columnCount"] for each in shown], [2, 2])
+        self.assertEqual([len(each["fullColumnList"]) for each in shown], [2, 2])
+
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_the_columns_of_many_schemas(self):
+        self.add(1)
+        hidden = Column.objects.get(name="Rent")
+        barriers.screen("Not theirs", [self.owner], [hidden])
+        extracts = self.assert_flat(
+            self.add,
+            lambda data: [edge["node"] for edge in data["extracts"]["edges"]],
+            self.QUERY,
+        )
+        shown = [extract["fieldset"] for extract in extracts]
+        for fieldset in shown:
+            self.assertEqual(fieldset["columnCount"], len(fieldset["fullColumnList"]))
+        self.assertEqual(sorted({each["columnCount"] for each in shown}), [1, 2])
 
 
 class CellPageTests(PageCase):
