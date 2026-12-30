@@ -63,7 +63,7 @@
     "react-json-view": "^1.21.3",
     "react-leaflet": "^4.2.1",
     "react-markdown": "^10.1.0",
-    "react-router-dom": "^7.18.5",
+    "react-router-dom": "^7.18.8",
     "react-select": "^5.10.2",
     "react-syntax-highlighter": "^16.1.2",
     "react-toastify": "^11.2.0",
