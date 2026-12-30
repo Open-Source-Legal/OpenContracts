@@ -350,7 +350,10 @@ def moderation_actions(rows, user):
 
 def moderation_history(rows, user):
     """The corpus history covers its threads, for every assigned moderator."""
-    rows = rows.filter(ethical_walls.scope_fence(user, **_MESSAGE_ABOUT))
+    rows = rows.filter(
+        ethical_walls.scope_fence(user, **_MESSAGE_ABOUT),
+        ethical_walls.fence(rows.model, user),
+    )
     if site_admin(user):
         return rows
     return rows.filter(

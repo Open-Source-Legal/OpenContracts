@@ -10,6 +10,7 @@ from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
 
 from .corpuses import covered_by_row_corpus, filed_documents
+from .ethical_walls import fence
 from .standard import authorized_rows, readable_rows
 
 
@@ -76,7 +77,9 @@ def _source_is_readable(corpuses, documents):
 
 def citations_by_source(rows, user):
     """Only the source is checked. The caller must hide targets the user cannot read."""
-    return rows.filter(*_source_is_readable(*_readable_rows(user)))
+    return rows.filter(
+        *_source_is_readable(*_readable_rows(user)), fence(rows.model, user)
+    )
 
 
 def citations(rows, user):
@@ -89,6 +92,7 @@ def citations(rows, user):
     corpuses, documents = _readable_rows(user)
     return rows.filter(
         *_source_is_readable(corpuses, documents),
+        fence(rows.model, user),
         _missing_or_readable("target_document", documents),
         _missing_or_readable("target_corpus", corpuses),
         _missing_or_readable("target_annotation__document", documents),

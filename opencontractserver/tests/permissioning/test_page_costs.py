@@ -245,6 +245,29 @@ class CellPageTests(PageCase):
                 ],
             )
 
+    def test_flags_of_cells_and_of_what_they_quote(self):
+        """What an extract quotes asks about the extract. That is one question."""
+        query = """query ($extract: ID!) { extract(id: $extract) { fullDatacellList {
+            id myPermissions fullSourceList { id myPermissions }
+        } } }"""
+
+        def add(count):
+            self.add(count)
+            Annotation.objects.filter(structural=False).update(
+                created_by_extract=self.extract
+            )
+
+        cells = self.assert_flat(
+            add,
+            lambda data: data["extract"]["fullDatacellList"],
+            query,
+            extract=gid(self.extract),
+        )
+        for cell in cells:
+            self.assertIn("update_datacell", cell["myPermissions"])
+            quoted = {tuple(row["myPermissions"]) for row in cell["fullSourceList"]}
+            self.assertTrue(any("update_annotation" in each for each in quoted))
+
     def test_many_documents(self):
         """Each has parser output of its own, as the documents of most extracts do."""
         column = Column.objects.create(

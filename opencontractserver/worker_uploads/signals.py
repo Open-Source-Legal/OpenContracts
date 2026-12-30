@@ -6,7 +6,8 @@ Whichever way they change: through the services, in the admin or in a script. On
 
 from typing import Any
 
-from django.db.models.signals import post_delete, post_save, pre_save
+from django.conf import settings
+from django.db.models.signals import post_delete, post_save, pre_delete, pre_save
 from django.dispatch import receiver
 
 from opencontractserver.shared.access_events import record_credential
@@ -64,6 +65,15 @@ def record_change(sender: Any, instance: Any, raw: bool, **kwargs: Any) -> None:
         _record(saved, "activated" if changed["is_active"] else "deactivated")
     elif changed:
         _record(saved, "changed", **changed)
+
+
+@receiver(pre_delete, sender=settings.AUTH_USER_MODEL)
+def end_with_issuer(sender: Any, instance: Any, **kwargs: Any) -> None:
+    """A token works for as long as whoever issued it could issue it
+    (``CorpusAccessToken.why_invalid``). It is about to forget who that was."""
+    for token in CorpusAccessToken.objects.filter(issued_by=instance, is_active=True):
+        token.is_active = False
+        token.save(update_fields=["is_active"])
 
 
 @receiver(post_delete, sender=WorkerAccount)

@@ -27,6 +27,7 @@ from django.db.models import QuerySet
 
 from opencontractserver.corpuses.services.paths import CorpusPathService
 from opencontractserver.shared.services.authorization import corpuses as access
+from opencontractserver.shared.services.authorization.ethical_walls import fence
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 
@@ -95,9 +96,9 @@ class FolderCRUDService(BaseService):
         # Build optimized query
         # Note: Don't use order_by("tree_path") as tree_path is a CTE annotation
         # that requires special handling. Frontend reconstructs tree from parentId.
-        qs = CorpusFolder.objects.filter(corpus_id=corpus_id).select_related(
-            "corpus", "creator", "parent"
-        )
+        qs = CorpusFolder.objects.filter(
+            fence(CorpusFolder, user), corpus_id=corpus_id
+        ).select_related("corpus", "creator", "parent")
 
         # Filter to specific parent if requested
         if parent_id is not None:
@@ -171,6 +172,9 @@ class FolderCRUDService(BaseService):
 
         # Adjacency map (parent_id -> children) for the in-memory roll-up.
         folder_by_id: dict[int, CorpusFolder] = {f.id: f for f in folders}
+        for folder in folders:
+            if folder.parent_id is not None and folder.parent_id not in folder_by_id:
+                folder.parent = None  # Behind a wall, so this one shows at the top.
         children_by_parent_id: dict[int | None, list[CorpusFolder]] = {}
         for folder in folders:
             children_by_parent_id.setdefault(folder.parent_id, []).append(folder)
@@ -260,18 +264,10 @@ class FolderCRUDService(BaseService):
         """
         from opencontractserver.corpuses.models import CorpusFolder
 
-        try:
-            folder = CorpusFolder.objects.select_related(
-                "corpus", "creator", "parent"
-            ).get(id=folder_id)
-        except CorpusFolder.DoesNotExist:
-            return None
-
-        # Check corpus permission (folders inherit from corpus)
-        if not access.can_read_contents(user, folder.corpus):
-            return None
-
-        return folder
+        rows = cls.filter_visible(CorpusFolder, user).without_tree_fields()
+        return cls.find(
+            rows.select_related("corpus", "creator", "parent"), folder_id, user
+        )
 
     @classmethod
     def create_folder(

@@ -9,6 +9,7 @@ from django.urls import reverse
 from django_celery_beat.models import IntervalSchedule, PeriodicTask
 from rest_framework.test import APIClient
 from walls import barriers
+from walls.models import AuditEvent
 
 from opencontractserver.agents.models import AgentConfiguration
 from opencontractserver.annotations.models import (
@@ -18,6 +19,7 @@ from opencontractserver.annotations.models import (
     AuthorityFrontier,
     Relationship,
 )
+from opencontractserver.constants.permissioning import CREDENTIAL_CHANGED
 from opencontractserver.conversations.models import (
     ChatMessage,
     Conversation,
@@ -271,6 +273,19 @@ class UploadTokenTests(NamesTestCase):
         self.assertTrue(self.works(*token))
         barriers.screen("Conflict", [self.owner], [self.corpus])
         self.assertFalse(self.works(*token))
+
+    def test_an_issuer_whose_account_is_deleted(self):
+        """The token says no more who that was, so it is revoked, and not taken for one
+        from before."""
+        token = self.issue(self.root)
+        others = self.issue(self.owner)
+        self.root.delete()
+        self.assertFalse(self.works(*token))
+        self.assertTrue(self.works(*others))
+        entries = AuditEvent.objects.filter(
+            action=CREDENTIAL_CHANGED, object_pk=str(token[0].pk)
+        )
+        self.assertEqual(entries.latest("pk").detail["event"], "deactivated")
 
     def test_a_token_from_before_the_issuer_was_kept(self):
         token = self.issue(self.owner)

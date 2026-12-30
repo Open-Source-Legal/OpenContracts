@@ -10,10 +10,12 @@ from django.test.utils import CaptureQueriesContext
 from walls import barriers
 
 from opencontractserver.analyzer.models import Analysis
-from opencontractserver.annotations.models import Annotation, Relationship
+from opencontractserver.annotations.models import Annotation, Note, Relationship
 from opencontractserver.annotations.services import AnnotationService
-from opencontractserver.corpuses.models import Corpus
+from opencontractserver.corpuses.models import Corpus, CorpusFolder
+from opencontractserver.corpuses.services import FolderCRUDService
 from opencontractserver.documents.models import Document
+from opencontractserver.enrichment.services import CorpusReferenceService
 from opencontractserver.shared.request_memo import answering
 from opencontractserver.shared.services.authorization.actions import VERBS
 from opencontractserver.shared.services.authorization.annotation_rights import (
@@ -22,6 +24,7 @@ from opencontractserver.shared.services.authorization.annotation_rights import (
     row_rights,
 )
 from opencontractserver.shared.services.authorization.annotations import (
+    attached_corpus_annotations,
     corpus_rows,
     document_rows,
 )
@@ -33,6 +36,7 @@ from opencontractserver.shared.services.authorization.policies import (
     rights,
     visible,
 )
+from opencontractserver.shared.services.authorization.retrieval import retrievable
 from opencontractserver.tests.permissioning.test_policies import PolicyCase
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.utils.permissioning import (
@@ -96,6 +100,88 @@ class RowWallTests(PolicyCase):
                 self.assertEqual(self.answers(self.owner, row, P.READ), {False})
                 self.assertEqual(self.answers(self.owner, row, P.UPDATE), {False})
                 wall.delete()
+
+    def views(self) -> dict[str, tuple[Any, Any]]:
+        """Where a row shows with its corpus or its document: the row, and what is there."""
+        note, link, clause, tie, folder = (
+            self.rows[label]
+            for label in (
+                "annotations.note",
+                "annotations.corpusreference",
+                "annotations.annotation",
+                "annotations.relationship",
+                "corpuses.corpusfolder",
+            )
+        )
+        me = self.owner
+        views: dict[str, tuple[Any, Any]] = {
+            "folders": (
+                folder,
+                lambda: FolderCRUDService.get_visible_folders(me, folder.corpus_id),
+            ),
+            "one folder": (
+                folder,
+                lambda: filter(
+                    None, [FolderCRUDService.get_folder_by_id(me, folder.pk)]
+                ),
+            ),
+            "references": (
+                link,
+                lambda: CorpusReferenceService.for_corpus(me, link.corpus_id),
+            ),
+            "notes": (note, lambda: Note.objects.visible_to_user(me)),
+            "badges of a corpus": (
+                clause,
+                lambda: attached_corpus_annotations(me, clause.corpus_id),
+            ),
+        }
+        for row in (clause, tie):
+            model, name = type(row), type(row).__name__
+            views |= {
+                f"{name}, document": (
+                    row,
+                    lambda m=model, r=row: document_rows(
+                        m, r.document, r.corpus_id, me
+                    ),
+                ),
+                f"{name}, corpus": (
+                    row,
+                    lambda m=model, r=row: corpus_rows(m, me, r.corpus_id),
+                ),
+                f"{name}, search in a corpus": (
+                    row,
+                    lambda m=model, r=row: retrievable(m, me, corpus_id=r.corpus_id),
+                ),
+                f"{name}, search": (row, lambda m=model: retrievable(m, me)),
+            }
+        return views
+
+    @enforced
+    def test_it_hides_there_too(self):
+        for name, (row, shown) in self.views().items():
+            with self.subTest(name):
+                self.assertIn(row.pk, {each.pk for each in shown()})
+                wall = barriers.screen(name, parties=[self.owner], objects=[row])
+                self.assertNotIn(row.pk, {each.pk for each in shown()})
+                wall.delete()
+
+    @enforced
+    def test_a_folder_in_one_that_is_hidden_shows_at_the_top(self):
+        """Without the name of the other."""
+        hidden = self.rows["corpuses.corpusfolder"]
+        inner = CorpusFolder.objects.create(
+            name="Inner", corpus=hidden.corpus, parent=hidden, creator=self.owner
+        )
+        barriers.screen("Folder", parties=[self.owner], objects=[hidden])
+        listed = {
+            folder.pk: folder
+            for folder in FolderCRUDService.get_visible_folders_with_aggregates(
+                self.owner, hidden.corpus_id
+            )
+        }
+        self.assertNotIn(hidden.pk, listed)
+        self.assertIsNone(listed[inner.pk].parent)
+        self.assertEqual(listed[inner.pk]._path, "Inner")
 
     @enforced
     def test_the_flags_of_an_annotation_follow(self):

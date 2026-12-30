@@ -116,7 +116,9 @@ def document_rows(
         scope &= Q(structural=True)
     else:
         scope = shown_in(corpus_id)
-    rows = model.objects.filter(_about(document), scope, source_visible(user))
+    rows = model.objects.filter(
+        _about(document), scope, source_visible(user), ethical_walls.fence(model, user)
+    )
     if structural is not None:
         rows = rows.filter(structural=structural)
     if not analysis_id:
@@ -137,7 +139,10 @@ def on_documents(documents) -> Q:
 def rows_in_corpus(model, user, corpus_id, documents):
     """What is on ``documents`` in this corpus. The caller has checked the documents."""
     return model.objects.filter(
-        on_documents(documents), shown_in(corpus_id), source_visible(user)
+        on_documents(documents),
+        shown_in(corpus_id),
+        source_visible(user),
+        ethical_walls.fence(model, user),
     )
 
 
@@ -160,6 +165,7 @@ def attached_corpus_annotations(user, corpus_id):
             document__in=readable_rows(Document, user),
         ),
         source_visible(user),
+        ethical_walls.fence(Annotation, user),
         is_live("document__path_records__"),
         document__path_records__corpus_id=corpus_id,
     )

@@ -19,7 +19,7 @@ from . import ethical_walls, not_found
 from .actions import INHERITED, allows, components
 from .corpuses import active_paths, covered_paths
 from .roles import site_admin
-from .sources import source_visible
+from .sources import source_allows, source_visible
 from .standard import authorized_rows, readable_rows
 
 # Lookups from an annotation, relationship or note to what it belongs to.
@@ -325,7 +325,7 @@ def can_change_row(user, row, action):
     # As in ``source_visible``, an author has a say in the results of an analysis only.
     analysis = None if row.creator_id == user.pk else row.created_by_analysis
     for source in (analysis, row.created_by_extract):
-        if source is not None and not all(source.user_can(user, x) for x in wanted):
+        if source and not all(source_allows(user, source, x) for x in wanted):
             return False
     # Membership in the corpus supplies READ only, so nobody needs to look it up.
     document = document_for_request(row.document_id)

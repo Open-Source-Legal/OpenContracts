@@ -65,9 +65,9 @@ filed in it, including documents filed later, the trash and earlier versions
 Annotations, relationships, notes and discussion threads follow, because their
 visibility is derived from corpus and document READ.
 
-Protect corpuses and documents, not what hangs off them. An annotation is
-reached through its corpus and document, so a wall around the annotation
-itself does not hide it. A wall around a thread does.
+Protect corpuses and documents, not what hangs off them. A wall around a single
+annotation, folder or thread hides that row wherever it is listed or searched, and says
+nothing about the text of the document or about the rows next to it.
 
 **When the corpus is deleted**, its documents stay. Every wall around the corpus is put
 around them first, trash and earlier versions included, and around the extracts, analyses,

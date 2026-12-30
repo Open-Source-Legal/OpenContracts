@@ -194,7 +194,6 @@ CHECKED_BY_THE_SERVICE = {
     ],
     f"{_CORPUSES}/corpus_actions.py::batch_run_on_corpus": ["CorpusAction by id"],
     f"{_CORPUSES}/corpus_actions.py::with_readable_setup": ["CorpusAction by id"],
-    f"{_CORPUSES}/folders.py::get_folder_by_id": ["CorpusFolder by id"],
     "opencontractserver/users/services/automation_credentials.py::mint": [
         "Corpus by id"
     ],
