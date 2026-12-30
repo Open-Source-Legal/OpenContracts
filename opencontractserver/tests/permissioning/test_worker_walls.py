@@ -358,10 +358,9 @@ class WorkerWallTests(TestCase):
             name="Inbox", corpus=self.corpus, creator=self.owner
         )
         self.assertEqual(self.file(add_to_folder_path="Inbox")[0], 201)
-        _, problem = self.parsed(target_folder_path="Inbox")
-        self.assertFalse(problem)
+        self.assertEqual(self.parsed(target_folder_path="Inbox"), (202, ""))
         filed = DocumentPath.objects.live().filter(corpus=self.corpus)
-        self.assertEqual({path.folder for path in filed}, {self.folder})
+        self.assertEqual([path.folder for path in filed], [self.folder] * 2)
         self.assertEqual(self.corpus.folders.count(), 2)
 
     def test_a_restricted_corpus_names_its_workers(self) -> None:
