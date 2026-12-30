@@ -19,8 +19,14 @@ from walls.models import AuditEvent
 
 from opencontractserver.annotations.models import LabelSet
 from opencontractserver.constants.permissioning import WRITE_REFUSED
-from opencontractserver.corpuses.models import Corpus, CorpusFolder
+from opencontractserver.corpuses.models import (
+    Corpus,
+    CorpusAction,
+    CorpusActionExecution,
+    CorpusFolder,
+)
 from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.extracts.models import Fieldset
 from opencontractserver.notifications.models import Notification
 from opencontractserver.shared.audit_actor import acting_with, upload_token
 from opencontractserver.tests.permissioning.test_ethical_walls import enforced
@@ -351,9 +357,33 @@ class WorkerWallTests(TestCase):
         self.assertEqual(event.detail["token_id"], self.token.pk)
 
     def test_what_an_upload_sets_off_is_not_the_workers(self) -> None:
-        """An action of the corpus acts for whoever made it. Were the walls of the worker
-        to count for it, an agent could read the matter for an owner who is kept out."""
+        """An action of the corpus acts for the owner. Were the walls of the worker to
+        count for it, it could read the matter for an owner who is kept out."""
+        action = CorpusAction.objects.create(
+            name="Summarize",
+            corpus=self.corpus,
+            creator=self.owner,
+            trigger="add_document",
+            fieldset=Fieldset.objects.create(name="Terms", creator=self.owner),
+        )
+
+        def runs() -> int:
+            # An upload commits while its token is at work. The tasks that wait for that
+            # run right there if they are eager, as they can be in the lite profile.
+            commits = self.captureOnCommitCallbacks(execute=True)
+            with acting_with(self.token), commits:
+                self.assertFalse(self.parsed()[1])
+            return CorpusActionExecution.objects.filter(corpus_action=action).count()
+
+        self.assertEqual(runs(), 1)
         barriers.screen("Conflict", parties=[self.owner], objects=[self.corpus])
+        told = Notification.objects.filter(recipient=self.owner).count()
+        self.assertEqual(runs(), 1)
+        self.assertEqual(
+            Notification.objects.filter(recipient=self.owner).count(), told
+        )
+        self.assertEqual(self.filed(), 2)
+
         with acting_with(self.token):
             self.assertTrue(self.corpus.user_can(self.owner, P.READ))
             self.assertIsNone(_whose_token.apply().get())
