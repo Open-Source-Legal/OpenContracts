@@ -352,6 +352,18 @@ class WorkerWallTests(TestCase):
         self.assertFalse(problem)
         self.assertEqual(self.corpus.folders.get(name="2026").parent.name, "Closed")
 
+    def test_a_folder_path_can_name_two_folders(self) -> None:
+        """The database lets the root have two of a name. The first one gets the file."""
+        CorpusFolder.objects.create(
+            name="Inbox", corpus=self.corpus, creator=self.owner
+        )
+        self.assertEqual(self.file(add_to_folder_path="Inbox")[0], 201)
+        _, problem = self.parsed(target_folder_path="Inbox")
+        self.assertFalse(problem)
+        filed = DocumentPath.objects.live().filter(corpus=self.corpus)
+        self.assertEqual({path.folder for path in filed}, {self.folder})
+        self.assertEqual(self.corpus.folders.count(), 2)
+
     def test_a_restricted_corpus_names_its_workers(self) -> None:
         """And whoever issued the token."""
         wall = barriers.restrict(

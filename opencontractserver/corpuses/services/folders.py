@@ -830,9 +830,13 @@ class FolderCRUDService(BaseService):
         folder = None
         with transaction.atomic():
             for name in filter(None, path.split("/")):
-                folder, _ = CorpusFolder.objects.get_or_create(
-                    corpus=corpus, parent=folder, name=name, defaults={"creator": user}
-                )
+                place = {"corpus": corpus, "parent": folder, "name": name}
+                # The root can have two of a name: the constraint takes no NULL parent.
+                folder = CorpusFolder.objects.filter(**place).order_by("pk").first()
+                if folder is None:
+                    folder, _ = CorpusFolder.objects.get_or_create(
+                        **place, defaults={"creator": user}
+                    )
         return folder, ""
 
     @classmethod
