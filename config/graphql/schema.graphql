@@ -2969,8 +2969,10 @@ type CorpusMemories {
   """Whether agents on this corpus use and add to these memories."""
   enabled: Boolean!
 
-  """The memory every agent on the corpus uses."""
-  shared: CorpusMemory!
+  """
+  The memory every agent on the corpus uses. Null if the user asking cannot read it.
+  """
+  shared: CorpusMemory
 
   """
   The private memory of the user asking. Null for visitors without an account.

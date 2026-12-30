@@ -27,7 +27,10 @@ from django.db.models import QuerySet
 
 from opencontractserver.corpuses.services.paths import CorpusPathService
 from opencontractserver.shared.services.authorization import corpuses as access
-from opencontractserver.shared.services.authorization.ethical_walls import fence
+from opencontractserver.shared.services.authorization.ethical_walls import (
+    fence,
+    walled_rows,
+)
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 
@@ -156,6 +159,7 @@ class FolderCRUDService(BaseService):
         """
         from django.db.models import Count
 
+        from opencontractserver.corpuses.models import CorpusFolder
         from opencontractserver.documents.models import DocumentPath
 
         folders = list(cls.get_visible_folders(user, corpus_id))
@@ -171,13 +175,18 @@ class FolderCRUDService(BaseService):
         }
 
         # Adjacency map (parent_id -> children) for the in-memory roll-up.
+        # The counts are those of the corpus, so folders behind a wall take part.
         folder_by_id: dict[int, CorpusFolder] = {f.id: f for f in folders}
+        hidden = walled_rows(CorpusFolder, user).filter(corpus_id=corpus_id)
+        children_by_parent_id: dict[int | None, list[int]] = {}
+        for pk, parent_id in (
+            *((folder.id, folder.parent_id) for folder in folders),
+            *hidden.values_list("pk", "parent_id"),
+        ):
+            children_by_parent_id.setdefault(parent_id, []).append(pk)
         for folder in folders:
             if folder.parent_id is not None and folder.parent_id not in folder_by_id:
                 folder.parent = None  # Behind a wall, so this one shows at the top.
-        children_by_parent_id: dict[int | None, list[CorpusFolder]] = {}
-        for folder in folders:
-            children_by_parent_id.setdefault(folder.parent_id, []).append(folder)
 
         # Path resolution by walking parent_id chains iteratively; if a
         # parent isn't in the visible set we stop walking (fallback to the
@@ -227,12 +236,12 @@ class FolderCRUDService(BaseService):
                 if not post:
                     stack.append((folder_id, True))
                     for child in children_by_parent_id.get(folder_id, []):
-                        if child.id not in descendant_count_cache:
-                            stack.append((child.id, False))
+                        if child not in descendant_count_cache:
+                            stack.append((child, False))
                 else:
                     total = direct_counts_by_folder_id.get(folder_id, 0)
                     for child in children_by_parent_id.get(folder_id, []):
-                        total += descendant_count_cache.get(child.id, 0)
+                        total += descendant_count_cache.get(child, 0)
                     descendant_count_cache[folder_id] = total
             return descendant_count_cache[root_folder_id]
 

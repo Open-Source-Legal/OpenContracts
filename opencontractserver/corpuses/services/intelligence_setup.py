@@ -127,38 +127,35 @@ class CorpusIntelligenceSetupService(BaseService):
         if corpus is None:
             return ServiceResult.failure(cls._NOT_FOUND_MESSAGE)
 
-        # Whoever cannot see the actions of the corpus is told of none.
-        actions = cls.filter_visible(CorpusAction, user)
+        # Whoever cannot see the actions of the corpus is told of none. Whoever can install
+        # the bundle is not asked to install again what a wall hides from them.
         can_setup = cls.user_has(corpus, user, PermissionTypes.CRUD)
+        visible = cls.filter_visible(CorpusAction, user).values("pk")
         reference_available = cls._reference_analyzer() is not None
-        reference_installed = (
-            cls._reference_action_qs(corpus)
-            .filter(pk__in=actions.values("pk"))
-            .exists()
-        )
+        reference = cls._reference_action_qs(corpus)
+        if not can_setup:
+            reference = reference.filter(pk__in=visible)
         available = set(
             CorpusActionTemplate.objects.filter(
                 name__in=INTELLIGENCE_SETUP_TEMPLATE_NAMES, is_active=True
             ).values_list("name", flat=True)
         )
-        installed = list(
-            actions.filter(
-                corpus=corpus,
-                source_template__name__in=INTELLIGENCE_SETUP_TEMPLATE_NAMES,
-            ).values_list("source_template__name", flat=True)
-        )
+        there = CorpusAction.objects.filter(
+            corpus=corpus, source_template__name__in=INTELLIGENCE_SETUP_TEMPLATE_NAMES
+        ).values_list("source_template__name", flat=True)
+        installed = list(there.filter(pk__in=visible))
         # Only deployment-available templates count as missing — an inactive
         # or unseeded template can never install (see is_fully_set_up). What is
         # missing concerns whoever can install it.
         missing = [
             name
             for name in INTELLIGENCE_SETUP_TEMPLATE_NAMES
-            if can_setup and name in available and name not in installed
+            if can_setup and name in available and name not in set(there)
         ]
         return ServiceResult.success(
             IntelligenceSetupStatus(
                 reference_available=reference_available,
-                reference_action_installed=reference_installed,
+                reference_action_installed=reference.exists(),
                 installed_template_names=installed,
                 missing_template_names=missing,
                 # Mirrors setup()'s gate so the CTA never renders for viewers

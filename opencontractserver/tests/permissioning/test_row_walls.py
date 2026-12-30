@@ -15,7 +15,7 @@ from opencontractserver.annotations.models import Annotation, Note, Relationship
 from opencontractserver.annotations.services import AnnotationService
 from opencontractserver.corpuses.models import Corpus, CorpusFolder
 from opencontractserver.corpuses.services import FolderCRUDService
-from opencontractserver.documents.models import Document
+from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.enrichment.services import CorpusReferenceService
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.shared.request_memo import answering
@@ -178,6 +178,27 @@ class RowWallTests(PolicyCase):
         self.assertNotIn(hidden.pk, listed)
         self.assertIsNone(listed[inner.pk].parent)
         self.assertEqual(listed[inner.pk]._path, "Inner")
+
+    @enforced
+    def test_what_is_in_a_hidden_folder_still_counts(self):
+        """The counts are those of the corpus, for everyone the same."""
+        hidden = self.rows["corpuses.corpusfolder"]
+        outer = CorpusFolder.objects.create(
+            name="Outer", corpus=hidden.corpus, creator=self.owner
+        )
+        CorpusFolder.objects.filter(pk=hidden.pk).update(parent=outer)
+        filed = DocumentPath.objects.live(corpus_id=hidden.corpus_id)
+        filed.filter(pk=filed.first().pk).update(folder=hidden)
+
+        def count():
+            folders = FolderCRUDService.get_visible_folders_with_aggregates(
+                self.owner, hidden.corpus_id
+            )
+            return {row.pk: row._descendant_doc_count for row in folders}[outer.pk]
+
+        self.assertEqual(count(), 1)
+        barriers.screen("Folder", parties=[self.owner], objects=[hidden])
+        self.assertEqual(count(), 1)
 
     @enforced
     def test_the_flags_of_an_annotation_follow(self):

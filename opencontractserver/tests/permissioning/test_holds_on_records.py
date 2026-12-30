@@ -216,11 +216,15 @@ class CorpusRecordTests(NamesTestCase):
                 )
             self.assertEqual(given, text)
         # Personal memory is about nobody else.
-        self.assertIsNotNone(
-            CorpusMemoryService.get_memory(
-                self.colleague, self.corpus.pk, personal=True
-            )
+        data = execute_as(
+            self.colleague,
+            """query ($id: ID!) { corpusMemory(corpusId: $id) {
+                enabled shared { content } personal { canEdit }
+            } }""",
+            id=self.gid(self.corpus),
         )
+        self.assertIsNone(data["corpusMemory"]["shared"])
+        self.assertTrue(data["corpusMemory"]["personal"]["canEdit"])
         wall.delete()
         self.assertTrue(edit(self.colleague))
         self.corpus.refresh_from_db()

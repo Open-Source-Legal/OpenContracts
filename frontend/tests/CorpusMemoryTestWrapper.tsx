@@ -14,6 +14,8 @@ type Kind = "personal" | "shared";
 export interface CorpusMemoryTestWrapperProps {
   /** Owner may edit both memories, a reader only their own, a visitor none. */
   viewer?: "owner" | "reader" | "visitor" | "stranger";
+  /** The shared memory is closed to the viewer. */
+  sharedClosed?: boolean;
   enabled?: boolean;
   personal?: string;
   shared?: string;
@@ -29,6 +31,7 @@ export interface CorpusMemoryTestWrapperProps {
  */
 const createMemoryServer = ({
   viewer = "owner",
+  sharedClosed = false,
   enabled = true,
   personal = "",
   shared = "",
@@ -85,7 +88,7 @@ const createMemoryServer = ({
               : {
                   __typename: "CorpusMemories",
                   enabled,
-                  shared: memory("shared"),
+                  shared: sharedClosed ? null : memory("shared"),
                   personal: viewer === "visitor" ? null : memory("personal"),
                 },
         };

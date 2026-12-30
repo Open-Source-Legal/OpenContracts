@@ -4,3 +4,4 @@
 - **What an extract quotes is read with the extract**, also by the person whose upload set it off (`sources.py::source_visible`).
 - **Periodic tasks, worker accounts and upload tokens are managed by superusers in the admin site**, like groups and API tokens.
 - **Some GraphQL fields and filters go by the rows that the viewer can read**: `ModerationActionType.corpusId`, `corpusIntelligenceSetupStatus`, `iterationAxis`, `discoveryState` of the governance graph, `annotationLabels(usedInAnalysisIds:)` and `assignments(documentId:)`. `createdByUsername` in the authority registry is the public handle.
+- **Someone who cannot read the shared memory of a corpus keeps their private notes.** `CorpusMemories.shared` in the GraphQL API is null for them (`config/graphql/corpus_memory_api.py`).

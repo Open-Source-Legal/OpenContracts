@@ -1,5 +1,8 @@
 """A field, count or filter says no more about a row than the row itself would."""
 
+from django.test import override_settings
+from walls import barriers
+
 from opencontractserver.analyzer.models import Analysis, Analyzer
 from opencontractserver.annotations.models import (
     Annotation,
@@ -116,6 +119,34 @@ class FieldsAgreeTests(NamesTestCase):
         self.assertEqual(
             status(self.colleague).installed_template_names, [template.name]
         )
+
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_a_part_behind_a_wall_is_not_installed_again(self):
+        """It is not listed, and not missing either: setting up keeps the one there is."""
+        name = INTELLIGENCE_SETUP_TEMPLATE_NAMES[0]
+        template, _ = CorpusActionTemplate.objects.update_or_create(
+            name=name,
+            defaults={
+                "is_active": True,
+                "task_instructions": "Look",
+                "trigger": CorpusActionTrigger.ADD_DOCUMENT,
+                "creator": self.owner,
+            },
+        )
+        action = CorpusAction.objects.create(
+            name="Describe",
+            corpus=self.corpus,
+            source_template=template,
+            task_instructions="Look",
+            trigger=CorpusActionTrigger.ADD_DOCUMENT,
+            creator=self.owner,
+        )
+        barriers.screen("Not theirs", [self.owner], [action])
+        status = CorpusIntelligenceSetupService.status(self.owner, self.corpus.pk).value
+        assert status is not None
+        self.assertTrue(status.can_setup)
+        self.assertNotIn(name, status.installed_template_names)
+        self.assertNotIn(name, status.missing_template_names)
 
     def test_a_citation_of_something_that_is_not_shown(self):
         """The graph has a node for it, and says no more than the list of citations."""

@@ -1,6 +1,7 @@
 """Work for many people or rows takes a fixed number of queries, with the same result."""
 
 from typing import Any, ClassVar
+from unittest.mock import patch
 
 from django.contrib.auth.models import Group
 from django.db import connection, connections
@@ -20,7 +21,9 @@ from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.mcp.tools import search_corpus
+from opencontractserver.pipeline.utils import get_default_embedder_path
 from opencontractserver.tasks.extract_orchestrator_tasks import run_extract
+from opencontractserver.tests.embedding_fixtures import fingerprint
 from opencontractserver.tests.permissioning.test_private_names import NamesTestCase
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import User
@@ -201,25 +204,31 @@ class ManyDocumentsTests(NamesTestCase):
 
     def test_search_over_mcp_orders_by_the_index(self):
         """It starts where every search does, and has each row once."""
+        embedder, vector = get_default_embedder_path(), [0.5] * 384
         for text in ("The tenant pays the rent.", "The landlord repairs."):
             Annotation.objects.create(
                 document=self.document,
                 corpus=self.corpus,
                 raw_text=text,
                 creator=self.owner,
-            )
-        with CaptureQueriesContext(connection) as captured:
+            ).add_embedding(embedder, vector, configuration=fingerprint(embedder))
+        with (
+            patch.object(Corpus, "embed_text", return_value=(embedder, vector)),
+            CaptureQueriesContext(connection) as captured,
+        ):
             found = search_corpus(
-                str(self.corpus.slug), "tenant", granularity="passage", user=self.owner
+                str(self.corpus.slug), "roof", granularity="passage", user=self.owner
             )
-        self.assertEqual(len(found["results"]), 1)
-        lookups = [
+        # Neither has the word, so these did not come from the search in the text.
+        self.assertEqual(len(found["results"]), 2)
+        for passage in found["results"]:
+            self.assertAlmostEqual(passage["similarity_score"], 1.0, places=3)
+        (nearest,) = (
             query["sql"]
             for query in captured
-            if query["sql"].startswith("SELECT") and "raw_text" in query["sql"]
-        ]
-        self.assertTrue(lookups)
-        self.assertFalse([sql for sql in lookups if "DISTINCT" in sql])
+            if "raw_text" in query["sql"] and "<=>" in query["sql"]
+        )
+        self.assertNotIn("DISTINCT", nearest)
 
 
 class ConnectionTests(TransactionTestCase):

@@ -16,7 +16,7 @@ from walls import barriers
 from config.graphql.schema import schema
 from opencontractserver.documents.models import Document
 from opencontractserver.shared.services.authorization.policies import can
-from opencontractserver.tests.helpers import execute_as
+from opencontractserver.tests.helpers import answer_as
 from opencontractserver.tests.permissioning.test_policies import PolicyCase
 from opencontractserver.tests.permissioning.test_row_walls import permission, stored
 from opencontractserver.types.enums import PermissionTypes as P
@@ -252,14 +252,11 @@ _CHANGES_SOMETHING = re.compile(
 @override_settings(WALLS_ENFORCE_WALLS=True)
 class MutationsFollowChecksTests(PolicyCase):
     def run_mutation(self, call: str) -> bool:
-        """Whether it went through. An error is a refusal too."""
+        """Whether it went through. An error is a refusal too. What was written before it
+        stays, so that the caller sees it."""
         name = call.partition("(")[0]
-        try:
-            with transaction.atomic():
-                data = execute_as(self.owner, f"mutation {{ {call} {{ ok message }} }}")
-        except AssertionError:
-            return False
-        return bool(data[name]["ok"])
+        answer = answer_as(self.owner, f"mutation {{ {call} {{ ok message }} }}")
+        return not answer.get("errors") and bool(answer["data"][name]["ok"])
 
     @staticmethod
     def values(row) -> Any:
