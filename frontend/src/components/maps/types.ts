@@ -57,7 +57,7 @@ export interface AnnotationMapProps {
   center?: [number, number];
   /** Initial map zoom. */
   zoom?: number;
-  /** CSS height for the map container (Leaflet needs an explicit height). */
+  /** CSS height of the map. "auto" only where a flex row stretches it. */
   height?: string;
   /** Optional extra class name on the outer wrapper. */
   className?: string;

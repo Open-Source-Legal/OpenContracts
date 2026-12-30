@@ -37,9 +37,14 @@ import {
   MetadataItem,
 } from "./CorpusHome/styles";
 
+// Percentage heights come to nothing in the app, where no ancestor has a definite
+// height. So the page grows and the map stretches, rather than ask for 100%.
+const MapPage = styled(DetailsPage)`
+  flex: 1;
+`;
+
 // Area that holds the map (or the loading/empty/error placeholder). Fills the
-// page below the header; the map needs an explicit height, so height="100%"
-// resolves against this flex child.
+// page below the header.
 const MapBody = styled.div`
   flex: 1;
   min-height: 0;
@@ -220,7 +225,7 @@ export const CorpusMapView: React.FC<CorpusMapViewProps> = ({
           focusPinName={focusPinName}
           onPinClick={handlePinClick}
           onSelectDocument={handleSelectDocument}
-          height="100%"
+          height="auto"
         />
       );
     }
@@ -278,7 +283,7 @@ export const CorpusMapView: React.FC<CorpusMapViewProps> = ({
 
   return (
     <DetailsContainer data-testid={testId}>
-      <DetailsPage>
+      <MapPage>
         <DetailsHeader>
           <BackButton
             onClick={onBack}
@@ -299,7 +304,7 @@ export const CorpusMapView: React.FC<CorpusMapViewProps> = ({
           </DetailsTitleRow>
         </DetailsHeader>
         <MapBody>{renderBody()}</MapBody>
-      </DetailsPage>
+      </MapPage>
     </DetailsContainer>
   );
 };

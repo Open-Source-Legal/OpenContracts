@@ -44,7 +44,9 @@ cannot be undone, so make a backup first.
 
 The app sends no usage statistics unless `TELEMETRY_ENABLED` is `true`. The dialog
 of the first start then lists what is sent to PostHog
-(`frontend/src/components/cookies/CookieConsent.tsx`).
+(`frontend/src/components/cookies/CookieConsent.tsx`). An open map fetches its
+background from OpenStreetMap, which reveals the area it shows; set
+`LITE_MAP_TILES` to `false` to prevent that.
 
 | Variable | Purpose |
 |---|---|

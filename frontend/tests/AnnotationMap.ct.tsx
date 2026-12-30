@@ -128,3 +128,46 @@ test("AnnotationMap groups nearby pins into a cluster", async ({
   // Styled by MarkerCluster.Default.css: an unstyled cluster has no fill.
   await expect(cluster).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
 });
+
+for (const tiles of [true, false]) {
+  test(`AnnotationMap ${
+    tiles ? "asks" : "does not ask"
+  } OpenStreetMap for tiles when they are ${tiles ? "on" : "off"}`, async ({
+    mount,
+    page,
+  }) => {
+    const requested: string[] = [];
+    await page.route(/openstreetmap/, (route) => {
+      requested.push(route.request().url());
+      return route.abort();
+    });
+    // As the lite server's /env-config.js does before the app loads.
+    await page.evaluate((REACT_APP_MAP_TILES) => {
+      Object.assign(window, { _env_: { REACT_APP_MAP_TILES } });
+    }, tiles);
+    await mount(
+      <AnnotationMapTestWrapper
+        pins={[COUNTRY_PIN, CITY_PIN]}
+        center={[46.6, 2.2]}
+        zoom={3}
+        height={MAP_TEST_HEIGHT}
+      />
+    );
+
+    // Either way the places are there.
+    const markers = page.locator(".leaflet-marker-icon");
+    await expect(markers).toHaveCount(1, { timeout: 20000 });
+    await expect(markers.first()).toHaveAttribute("alt", /France/);
+
+    // Zooming fetches new tiles.
+    await page.getByRole("button", { name: "Zoom in" }).click();
+    await expect(page.locator(".leaflet-tile-pane")).toBeAttached();
+    if (tiles) {
+      await expect.poll(() => requested.length).toBeGreaterThan(0);
+    } else {
+      await page.waitForTimeout(1000);
+      expect(requested).toEqual([]);
+      await expect(page.getByText("OpenStreetMap")).toHaveCount(0);
+    }
+  });
+}

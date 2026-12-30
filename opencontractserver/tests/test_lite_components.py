@@ -213,6 +213,13 @@ class LiteFrontendViewTests(TestCase):
                 self.assertIn('"REACT_APP_LOCAL_INSTALL": true', body)
                 self.assertIn(f'"REACT_APP_USAGE_STATISTICS": {sent}', body)
 
+    def test_env_config_tells_the_frontend_whether_to_fetch_map_tiles(self):
+        for enabled, fetched in ((True, "true"), (False, "false")):
+            with self.subTest(LITE_MAP_TILES=enabled):
+                with override_settings(LITE_MAP_TILES=enabled):
+                    body = self._get("/env-config.js").content.decode()
+                self.assertIn(f'"REACT_APP_MAP_TILES": {fetched}', body)
+
     def test_root_and_client_side_routes_get_the_spa_shell(self):
         for path in ("/", "/corpuses", "/c/some-user/some-corpus"):
             response = self._get(path)
