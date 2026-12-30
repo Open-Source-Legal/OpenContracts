@@ -60,6 +60,7 @@ from opencontractserver.documents.models import Document
 from opencontractserver.pipeline.registry import get_allowed_mime_types
 from opencontractserver.pipeline.utils import resolve_convertible_upload
 from opencontractserver.shared.services.authorization import refused, went_without
+from opencontractserver.shared.services.authorization.corpuses import folders_in
 from opencontractserver.shared.services.authorization.imports import (
     personal_destination,
 )
@@ -559,7 +560,7 @@ def import_document_for_user(
     elif add_to_folder_id is not None:
         folder_pk = _resolve_pk(add_to_folder_id)
         try:
-            folder = CorpusFolder.objects.get(pk=folder_pk, corpus=corpus)
+            folder = folders_in(effective_user, corpus.pk).get(pk=folder_pk)
         except (CorpusFolder.DoesNotExist, ValueError, TypeError):
             went_without(effective_user, CorpusFolder, [folder_pk])
             return ImportResult(
@@ -783,7 +784,7 @@ def import_zip_to_corpus_for_user(
     if target_folder_id is not None:
         folder_pk = _resolve_pk(target_folder_id)
         try:
-            folder = CorpusFolder.objects.get(pk=folder_pk, corpus=corpus)
+            folder = folders_in(effective_user, corpus.pk).get(pk=folder_pk)
         except (CorpusFolder.DoesNotExist, ValueError, TypeError):
             went_without(effective_user, CorpusFolder, [folder_pk])
             return ZipImportResult(

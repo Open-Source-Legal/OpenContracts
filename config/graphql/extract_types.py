@@ -56,6 +56,10 @@ from opencontractserver.constants.extracts import MAX_FULL_DATACELL_LIST_LIMIT
 from opencontractserver.corpuses.models import CorpusActionExecution
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.notifications.models import Notification
+from opencontractserver.shared.services.authorization.ethical_walls import (
+    fence,
+    unwalled,
+)
 from opencontractserver.shared.services.authorization.labels import (
     unscreened_labels,
     without_walled_labels,
@@ -1255,7 +1259,7 @@ def _resolve_FieldsetType_full_column_list(root, info):
 
     Port of FieldsetType.resolve_full_column_list
     """
-    return root.columns.all()
+    return unwalled(info.context.user, root.columns.all())
 
 
 def _resolve_FieldsetType_column_count(root, info):
@@ -1265,12 +1269,12 @@ def _resolve_FieldsetType_column_count(root, info):
     """
     # Reads the ``fieldset__columns`` prefetch populated by
     # ``ExtractService`` to avoid N+1 COUNTs on the list view.
-    # No per-column permission filter — columns inherit fieldset
-    # visibility, matching ``resolve_full_column_list``.
+    # Columns are read with their fieldset, as in ``resolve_full_column_list``.
+    user = info.context.user
     cache = getattr(root, "_prefetched_objects_cache", {})
     if "columns" in cache:
-        return len(cache["columns"])
-    return root.columns.count()
+        return len(unwalled(user, cache["columns"]))
+    return root.columns.filter(fence(Column, user)).count()
 
 
 @strawberry.type(name="FieldsetType")

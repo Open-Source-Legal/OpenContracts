@@ -371,6 +371,11 @@ class DocumentLifecycleService(BaseService):
                 "Permission denied: You do not have delete access to this corpus",
             )
 
+        if access.folder_that_has_to_stay(
+            user, CorpusFolder.objects.filter(corpus=corpus), PermissionTypes.DELETE
+        ):
+            return 0, "Cannot empty the corpus: a folder in it has to be kept."
+
         with transaction.atomic():
             # Every document with an active, non-deleted path in the corpus
             # (root or any folder, including CAML articles) is in scope.

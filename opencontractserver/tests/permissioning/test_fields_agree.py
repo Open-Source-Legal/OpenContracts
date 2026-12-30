@@ -87,6 +87,25 @@ class FieldsAgreeTests(NamesTestCase):
         self.assertIsNone(named(self.colleague))
         grant(self.colleague, self.corpus, [P.READ])
         self.assertEqual(named(self.colleague), self.gid(self.corpus))
+        root = User.objects.create_superuser("root", password="x")
+        ModerationAction.objects.filter(pk=action.pk).update(conversation=None)
+        self.assertIsNone(named(root))
+
+    def test_with_whom_an_assignment_is_shared(self):
+        """It has a rule and no grants, so with nobody."""
+        assignment = Assignment.objects.create(
+            document=self.document,
+            corpus=self.corpus,
+            assignor=self.owner,
+            assignee=self.colleague,
+        )
+        for user in (self.owner, self.colleague):
+            data = execute_as(
+                user,
+                "query ($id: ID!) { assignment(id: $id) { objectSharedWith } }",
+                id=self.gid(assignment),
+            )
+            self.assertEqual(data["assignment"]["objectSharedWith"], [])
 
     def test_which_parts_of_the_bundle_a_corpus_has(self):
         """They are corpus actions, and seen by whoever sees those."""

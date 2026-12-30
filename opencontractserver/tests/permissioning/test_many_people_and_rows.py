@@ -180,6 +180,24 @@ class ManyDocumentsTests(NamesTestCase):
             )
         self.assertLessEqual(counts[1] - counts[0], 1)
 
+    def test_all_of_them_are_removed_or_none(self):
+        """Something goes wrong halfway."""
+        corpus, pks = self.filled(3)
+        create = DocumentPath.objects.bulk_create
+
+        def fail(*args, **kwargs):
+            create(*args, **kwargs)
+            raise RuntimeError("Lost the connection")
+
+        with patch.object(type(DocumentPath.objects), "bulk_create", side_effect=fail):
+            removed, error = CorpusDocumentService.remove_documents_from_corpus(
+                self.owner, pks, corpus
+            )
+        self.assertEqual(removed, 0)
+        self.assertIn("Lost the connection", error)
+        live = DocumentPath.objects.live(corpus_id=corpus.pk)
+        self.assertEqual(set(live.values_list("document_id", flat=True)), set(pks))
+
     def test_the_cells_of_an_extract_need_no_grants(self):
         """Whoever ran it made them, and so has every right to them."""
         fieldset = Fieldset.objects.create(name="Terms", creator=self.owner)

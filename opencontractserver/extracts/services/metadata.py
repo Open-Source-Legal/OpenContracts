@@ -16,6 +16,7 @@ from opencontractserver.shared.services.authorization.corpuses import (
     document_record_error,
     documents_open_in,
 )
+from opencontractserver.shared.services.authorization.ethical_walls import fence
 
 
 class MetadataService(BaseService):
@@ -129,7 +130,7 @@ class MetadataService(BaseService):
             qs = cls.values(
                 document_id=document_id,
                 column__fieldset=corpus.metadata_schema,
-            )
+            ).filter(fence(Datacell, user))
 
             if manual_only:
                 qs = qs.filter(column__is_manual_entry=True)
@@ -197,7 +198,7 @@ class MetadataService(BaseService):
         qs = cls.values(
             document_id__in=readable_doc_ids,
             column__fieldset=schema,
-        )
+        ).filter(fence(Datacell, user))
 
         if manual_only:
             qs = qs.filter(column__is_manual_entry=True)

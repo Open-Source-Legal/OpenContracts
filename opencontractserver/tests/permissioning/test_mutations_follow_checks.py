@@ -15,6 +15,7 @@ from walls import barriers
 
 from config.graphql.schema import schema
 from opencontractserver.documents.models import Document
+from opencontractserver.extracts.models import Column, Fieldset
 from opencontractserver.shared.services.authorization.policies import can
 from opencontractserver.tests.helpers import answer_as
 from opencontractserver.tests.permissioning.test_policies import PolicyCase
@@ -132,6 +133,12 @@ CHANGES = (
     Change("documents.ingestionsource", P.DELETE, 'deleteIngestionSource(id: "{id}")'),
     Change("extracts.column", P.UPDATE, 'updateColumn(id: "{id}", name: "New")'),
     Change("extracts.column", P.DELETE, 'deleteColumn(id: "{id}")'),
+    Change(
+        "metadata field",
+        P.UPDATE,
+        'updateMetadataColumn(columnId: "{id}", name: "New")',
+    ),
+    Change("metadata field", P.DELETE, 'deleteMetadataColumn(columnId: "{id}")'),
     Change("extracts.datacell", P.UPDATE, 'approveDatacell(datacellId: "{id}")'),
     Change("extracts.datacell", P.UPDATE, 'rejectDatacell(datacellId: "{id}")'),
     Change(
@@ -229,8 +236,6 @@ NOT_IN_THE_TABLE = {
             "removeDocumentsFromCorpus",
             "removeDocsFromExtract",
             "toggleCorpusMemory",
-            "updateMetadataColumn",
-            "deleteMetadataColumn",
         ),
         _ALIKE,
     ),
@@ -265,7 +270,18 @@ class MutationsFollowChecksTests(PolicyCase):
     def test_each_mutation(self):
         # One that is filed leaves through the trash of its corpus.
         loose = Document.objects.create(title="Standalone", creator=self.owner)
-        rows = {**self.rows, "standalone": loose}
+        schema, _ = Fieldset.objects.get_or_create(
+            corpus=self.corpus, defaults={"name": "Fields", "creator": self.owner}
+        )
+        field = Column.objects.create(
+            name="Term",
+            fieldset=schema,
+            output_type="string",
+            data_type="STRING",
+            is_manual_entry=True,
+            creator=self.owner,
+        )
+        rows = {**self.rows, "standalone": loose, "metadata field": field}
         for change in CHANGES:
             row = rows[change.label]
             named = rows[change.names or change.label]

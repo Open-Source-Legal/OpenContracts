@@ -121,7 +121,8 @@ def may(user, row, action, attempt=True):
     to show or hide a button. Services say ``BaseService.require_permission`` and
     ``BaseService.user_has`` for the two.
     """
-    allowed = row.user_can(user, action)
+    # Every model with a rule has this on its manager, and some not on the row.
+    allowed = type(row)._default_manager.user_can(user, row, action)
     if attempt and not allowed:
         refused(user, row, action)
     return allowed

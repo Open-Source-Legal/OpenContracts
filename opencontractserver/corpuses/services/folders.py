@@ -27,10 +27,7 @@ from django.db.models import QuerySet
 
 from opencontractserver.corpuses.services.paths import CorpusPathService
 from opencontractserver.shared.services.authorization import corpuses as access
-from opencontractserver.shared.services.authorization.ethical_walls import (
-    fence,
-    walled_rows,
-)
+from opencontractserver.shared.services.authorization.ethical_walls import walled_rows
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 
@@ -99,9 +96,9 @@ class FolderCRUDService(BaseService):
         # Build optimized query
         # Note: Don't use order_by("tree_path") as tree_path is a CTE annotation
         # that requires special handling. Frontend reconstructs tree from parentId.
-        qs = CorpusFolder.objects.filter(
-            fence(CorpusFolder, user), corpus_id=corpus_id
-        ).select_related("corpus", "creator", "parent")
+        qs = access.folders_in(user, corpus_id).select_related(
+            "corpus", "creator", "parent"
+        )
 
         # Filter to specific parent if requested
         if parent_id is not None:
@@ -668,6 +665,13 @@ class FolderCRUDService(BaseService):
                 False,
                 "Permission denied: You do not have delete access to this corpus",
             )
+        below, wanted = (
+            (folder.children.all(), PermissionTypes.UPDATE)
+            if move_children_to_parent
+            else (folder.descendants(), PermissionTypes.DELETE)
+        )
+        if access.folder_that_has_to_stay(user, below, wanted):
+            return False, "Cannot delete folder: a folder in it has to be kept."
 
         try:
             with transaction.atomic():

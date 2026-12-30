@@ -3,7 +3,7 @@
 from django.core.exceptions import ValidationError
 from django.db.models import Exists, OuterRef, Q
 
-from opencontractserver.corpuses.models import Corpus
+from opencontractserver.corpuses.models import Corpus, CorpusFolder
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.QuerySets import is_live
 from opencontractserver.types.enums import PermissionTypes
@@ -199,6 +199,26 @@ def can_access_folder(user, folder, action):
         refused(user, folder, action)
         return False
     return True
+
+
+def folder_that_has_to_stay(user, folders, action):
+    """One of ``folders`` that a wall or a legal hold keeps from going or moving along with
+    others, or ``None``. For whoever may do ``action`` to the corpus."""
+    if not ethical_walls.applies(user, CorpusFolder, action):
+        return None
+    pks = list(folders.values_list("pk", flat=True))
+    held = ethical_walls.walled_rows(CorpusFolder, user, action).filter(pk__in=pks)
+    folder = held.first()
+    if folder is not None:
+        refused(user, folder, action)
+    return folder
+
+
+def folders_in(user, corpus_id):
+    """The folders of a corpus that ``user`` can read."""
+    return CorpusFolder.objects.filter(
+        ethical_walls.fence(CorpusFolder, user), corpus_id=corpus_id
+    )
 
 
 def document_record_error(user, corpus_id, document_id, action, records=None):

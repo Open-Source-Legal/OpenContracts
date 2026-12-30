@@ -42,6 +42,7 @@ from opencontractserver.shared.services.authorization.policies import (
 from opencontractserver.shared.services.authorization.retrieval import retrievable
 from opencontractserver.tests.permissioning.test_policies import PolicyCase
 from opencontractserver.types.enums import PermissionTypes as P
+from opencontractserver.users.models import User
 from opencontractserver.utils.permissioning import (
     set_permissions_for_obj_to_user as grant,
 )
@@ -398,6 +399,68 @@ class ManyRowsTests(PolicyCase):
                 }
                 made.append(model.objects.create(**values))
         return made
+
+    @enforced
+    def test_cells_have_one_answer_too(self):
+        """Of an extract, of the metadata of a corpus, and of a schema without either."""
+        document, other = self.documents
+        reviewer = User.objects.create_user("reviewer")
+        grant(reviewer, self.corpus, [P.CRUD])
+        grant(reviewer, document, [P.READ])
+        extract = self.rows["extracts.extract"]
+        grant(self.colleague, extract, [P.READ, P.UPDATE])
+        metadata, _ = Fieldset.objects.get_or_create(
+            corpus=self.corpus, defaults={"name": "Fields", "creator": self.owner}
+        )
+        loose = Fieldset.objects.create(
+            name="Loose", is_public=True, creator=self.owner
+        )
+        cells = []
+        for schema, run in ((loose, extract), (metadata, None), (loose, None)):
+            for name, writer in (("A", self.owner), ("B", self.colleague)):
+                column = Column.objects.create(
+                    name=name, fieldset=schema, output_type="str", creator=self.owner
+                )
+                for each in (document, other):
+                    cell = Datacell.objects.create(
+                        extract=run,
+                        column=column,
+                        document=each,
+                        data_definition="str",
+                        creator=writer,
+                    )
+                    cells.append(cell)
+        people = (self.owner, self.colleague, reviewer, self.superuser)
+        actions = (P.UPDATE, P.DELETE, P.CRUD)
+
+        def answers() -> dict[tuple[Any, ...], bool]:
+            found = {}
+            for user in people:
+                held = rights([stored(cell) for cell in cells], user)
+                for action in actions:
+                    pks = {cell.pk for cell in cells}
+                    rows = allowed(Datacell.objects.filter(pk__in=pks), user, action)
+                    listed = set(rows.values_list("pk", flat=True))
+                    for number, cell in enumerate(cells):
+                        with self.subTest(user=user, action=action, cell=number):
+                            said = can(user, stored(cell), action)
+                            self.assertEqual(cell.pk in listed, said)
+                            if action != P.CRUD:
+                                self.assertEqual(action in held[cell.pk], said)
+                        found[user.username, number, action] = said
+            return found
+
+        before = answers()
+        # A metadata value goes by the corpus, whoever wrote it, and takes the document.
+        value, value_elsewhere = 6, 5
+        self.assertTrue(before["reviewer", value, P.UPDATE])
+        self.assertFalse(before["reviewer", value_elsewhere, P.UPDATE])
+        self.assertFalse(before[self.colleague.username, value, P.UPDATE])
+        self.assertIn(True, {said for key, said in before.items() if key[1] >= 8})
+        barriers.hold("Kept", [document], ["documents.update_document"])
+        after = answers()
+        self.assertFalse(after["reviewer", value, P.UPDATE])
+        self.assertTrue(after["reviewer", value, P.DELETE])
 
     def test_the_query_for_changes_agrees_with_the_check(self):
         made = self.variants()

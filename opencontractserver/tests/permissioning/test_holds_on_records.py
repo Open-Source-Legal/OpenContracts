@@ -5,7 +5,7 @@ others: what a service writes besides, or for a reason of its own.
 """
 
 from io import BytesIO
-from typing import ClassVar
+from typing import Any, ClassVar
 from unittest.mock import patch
 from zipfile import ZipFile
 
@@ -229,6 +229,183 @@ class CorpusRecordTests(NamesTestCase):
         self.assertTrue(edit(self.colleague))
         self.corpus.refresh_from_db()
         self.assertIn("Forget the annex.", read_memory(self.corpus))
+
+    def folder_tree(self) -> dict[str, CorpusFolder]:
+        """outer / kept / inner"""
+        folders, parent = {}, None
+        for name in ("outer", "kept", "inner"):
+            parent = folders[name] = CorpusFolder.objects.create(
+                name=name, corpus=self.corpus, parent=parent, creator=self.owner
+            )
+        return folders
+
+    def change(self, call) -> bool:
+        data = execute_as(self.owner, f"mutation {{ {call} {{ ok message }} }}")
+        return data[call.partition("(")[0]]["ok"]
+
+    def test_a_folder_does_not_go_along_with_others(self):
+        folders = self.folder_tree()
+        outer = self.gid(folders["outer"])
+        delete = 'deleteCorpusFolder(folderId: "%s", deleteContents: %s)'
+        for action, calls in (
+            (
+                "remove_corpusfolder",
+                (
+                    delete % (outer, "true"),
+                    f'emptyCorpus(corpusId: "{self.gid(self.corpus)}")',
+                ),
+            ),
+            # Without its contents, the folders in it move up.
+            ("update_corpusfolder", (delete % (outer, "false"),)),
+        ):
+            for call in calls:
+                with self.subTest(call=call):
+                    wall = barriers.hold(
+                        "Kept", [folders["kept"]], [f"corpuses.{action}"]
+                    )
+                    before = list(
+                        CorpusFolder.objects.without_tree_fields()
+                        .order_by("pk")
+                        .values_list("pk", "parent_id")
+                    )
+                    self.assertFalse(self.change(call))
+                    self.assertEqual(
+                        list(
+                            CorpusFolder.objects.without_tree_fields()
+                            .order_by("pk")
+                            .values_list("pk", "parent_id")
+                        ),
+                        before,
+                    )
+                    wall.delete()
+                    with transaction.atomic():
+                        self.assertTrue(self.change(call))
+                        transaction.set_rollback(True)
+
+    def test_a_folder_that_is_hidden_is_as_good_as_missing(self):
+        """Also as a place to put something."""
+        folders = self.folder_tree()
+        hidden = folders["kept"]
+        gone = CorpusFolder.objects.create(
+            name="Gone", corpus=self.corpus, creator=self.owner
+        )
+        missing = self.gid(gone)
+        gone.delete()
+        corpus, document = self.gid(self.corpus), self.gid(self.document)
+        calls = (
+            'updateCorpusFolder(folderId: "%s", name: "New")',
+            f'createCorpusFolder(corpusId: "{corpus}", name: "New", parentId: "%s")',
+            f'moveDocumentToFolder(documentId: "{document}", corpusId: "{corpus}", '
+            'folderId: "%s")',
+        )
+        barriers.screen("Not theirs", [self.owner], [hidden])
+        for call in calls:
+            name = call.partition("(")[0]
+            with self.subTest(name):
+                answers = [
+                    execute_as(
+                        self.owner, f"mutation {{ {call % folder} {{ ok message }} }}"
+                    )[name]
+                    for folder in (self.gid(hidden), missing)
+                ]
+                self.assertFalse(answers[0]["ok"])
+                self.assertEqual(answers[0], answers[1])
+        uploaded = import_document_for_user(
+            user=self.owner,
+            file_bytes=b"Some text.",
+            filename="note.txt",
+            title="Note",
+            description="",
+            add_to_corpus_id=corpus,
+            add_to_folder_id=self.gid(hidden),
+        )
+        self.assertIsNone(uploaded.document)
+
+    def test_a_row_that_is_hidden_does_not_show_in_a_field_of_another(self):
+        """A metadata value, a column of a schema and the badge of an award."""
+        schema = Fieldset.objects.create(
+            name="Fields", corpus=self.corpus, creator=self.owner
+        )
+        columns = [
+            Column.objects.create(
+                fieldset=schema,
+                name=name,
+                data_type="STRING",
+                output_type="str",
+                is_manual_entry=True,
+                creator=self.owner,
+            )
+            for name in ("Rent", "Term")
+        ]
+        cells = [
+            Datacell.objects.create(
+                document=self.document,
+                column=column,
+                data={"value": column.name},
+                data_definition="str",
+                creator=self.owner,
+            )
+            for column in columns
+        ]
+        badges = [
+            Badge.objects.create(
+                name=name, description="x", icon="Star", creator=self.owner
+            )
+            for name in ("Reader", "Writer")
+        ]
+        for badge in badges:
+            UserBadge.objects.create(user=self.owner, badge=badge)
+        ids = {
+            "document": self.gid(self.document),
+            "corpus": self.gid(self.corpus),
+            "schema": self.gid(schema),
+        }
+
+        def shown() -> dict[str, Any]:
+            data = execute_as(
+                self.owner,
+                """query ($document: ID!, $corpus: ID!, $schema: ID!) {
+                    documentMetadataDatacells(
+                        documentId: $document, corpusId: $corpus
+                    ) { data }
+                    documentsMetadataDatacellsBatch(
+                        documentIds: [$document], corpusId: $corpus
+                    ) { datacells { data } }
+                    fieldset(id: $schema) { fullColumnList { name } columnCount }
+                    userBadges { edges { node { badge { name } } } }
+                }""",
+                **ids,
+            )
+            (batch,) = data["documentsMetadataDatacellsBatch"]
+            return {
+                "values": [
+                    each["data"]["value"] for each in data["documentMetadataDatacells"]
+                ],
+                "values at once": [
+                    each["data"]["value"] for each in batch["datacells"]
+                ],
+                "columns": [
+                    each["name"] for each in data["fieldset"]["fullColumnList"]
+                ],
+                "count": data["fieldset"]["columnCount"],
+                "awards": sorted(
+                    edge["node"]["badge"]["name"]
+                    for edge in data["userBadges"]["edges"]
+                ),
+            }
+
+        self.assertEqual(
+            {name: len(found) for name, found in shown().items() if name != "count"},
+            {"values": 2, "values at once": 2, "columns": 2, "awards": 2},
+        )
+        barriers.screen("Not theirs", [self.owner], [cells[0], badges[0]])
+        found = shown()
+        self.assertEqual(found["values"], ["Term"])
+        self.assertEqual(found["values at once"], ["Term"])
+        self.assertEqual(found["awards"], ["Writer"])
+        barriers.screen("Nor this", [self.owner], [columns[0]])
+        found = shown()
+        self.assertEqual((found["columns"], found["count"]), (["Term"], 1))
 
     def test_a_metadata_value(self):
         """The hold can be around the document, and name the values."""

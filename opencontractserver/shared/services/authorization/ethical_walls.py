@@ -114,6 +114,13 @@ def walled(user: Any, instance: Model, permission: P) -> bool:
     return _walled(user, type(instance), [instance.pk], permission)[0]
 
 
+def unwalled(user: Any, rows: Iterable[Any]) -> list[Any]:
+    """Those of loaded ``rows``, of one model, that no wall keeps ``user`` from reading."""
+    rows = list(rows)
+    look_up_walls(user, rows, (P.READ,))
+    return [row for row in rows if not walled(user, row, P.READ)]
+
+
 def walled_people(row: Model) -> Q:
     """``Q`` on accounts matching those whom a wall keeps from reading ``row``."""
     codename = f"{VERBS[P.READ]}_{row._meta.model_name}"
