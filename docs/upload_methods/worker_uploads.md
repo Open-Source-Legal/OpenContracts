@@ -140,6 +140,8 @@ Uploads stuck in PROCESSING for longer than `WORKER_UPLOAD_STALE_MINUTES`
 - **Token storage**: Only a SHA-256 hash is stored; the plaintext is shown
   exactly once at creation
 - **Scope**: Each token is scoped to exactly one corpus
+- **Issuer**: A token keeps who made it (`issued_by`). Refusals in the audit trail name
+  both, because many people can share one worker account
 - **Worker accounts**: Django users with unusable passwords -- cannot log in via
   web UI
 - **Ownership**: Documents are owned by the corpus creator, not the worker

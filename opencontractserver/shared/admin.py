@@ -62,7 +62,7 @@ class AuditEventAdmin(WallsAuditEventAdmin):
     """The audit trail, with what this application adds to it (``AUDIT_ACTIONS``)."""
 
     def get_list_display(self, request):
-        return [*super().get_list_display(request), "via", "reason"]
+        return [*super().get_list_display(request), "via", "token", "reason"]
 
     def get_list_filter(self, request):
         return [_AuditActionFilter, "content_type"]
@@ -70,6 +70,13 @@ class AuditEventAdmin(WallsAuditEventAdmin):
     @admin.display(description="way in")
     def via(self, event):
         return event.detail.get("via", "")
+
+    @admin.display(description="worker token")
+    def token(self, event):
+        if "token_id" not in event.detail:
+            return ""
+        prefix, issuer = event.detail["token"], event.detail.get("issued_by")
+        return f"{prefix}… from {issuer}" if issuer else f"{prefix}…"
 
     @admin.display(description="reason")
     def reason(self, event):

@@ -131,6 +131,7 @@ class CorpusAccessTokenService(BaseService):
                 expires_at=expires_at,
                 rate_limit_per_minute=rate_limit_per_minute,
                 can_push_authority_sections=can_push_authority_sections,
+                issued_by=user,
             )
         cls.log_action("Created", token, user, corpus=corpus.id)
         return ServiceResult.success((token, plaintext_key))

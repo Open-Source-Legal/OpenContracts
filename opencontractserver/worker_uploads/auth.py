@@ -57,7 +57,7 @@ class WorkerTokenAuthentication(authentication.BaseAuthentication):
         key_prefix = plaintext_key[:8]
         try:
             token = CorpusAccessToken.objects.select_related(
-                "worker_account", "worker_account__user"
+                "worker_account", "worker_account__user", "issued_by"
             ).get(key=key_hash)
         except CorpusAccessToken.DoesNotExist:
             logger.warning(
