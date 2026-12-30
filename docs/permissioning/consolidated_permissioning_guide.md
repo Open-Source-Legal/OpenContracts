@@ -161,7 +161,8 @@ stops at a wall, and at a legal hold on UPDATE, whatever right it takes itself
 because the hold does not stop the uploads that the token lets in. A token works for as long
 as whoever issued it could issue it (`CorpusAccessToken.why_invalid`): not after they were
 deactivated, lost the corpus or the role, or were walled off. Tokens from before the issuer
-was kept have none, and work until they are revoked. An upload that names no corpus
+was kept have none, so only the other limits end them (expiry, revocation, the worker account).
+To bring one under this rule, revoke it and issue another. An upload that names no corpus
 goes to the personal corpus of the user by the same rule as any other
 (`imports.py::personal_destination`). The short description and the icon of a corpus are not
 reserved: `updateCorpus` changes them for anyone with UPDATE. The article editor on the
