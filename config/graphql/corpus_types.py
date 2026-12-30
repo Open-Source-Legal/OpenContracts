@@ -333,16 +333,15 @@ def _resolve_CorpusType_annotation_count(root, info):
     """
     Return annotation count from annotation or fallback to database query.
 
-    For list queries, resolve_corpuses annotates _annotation_count.
-    For single corpus queries, falls back to counting via DocumentPath.
+    For list queries, resolve_corpuses annotates _annotation_count when it is requested.
     """
     if hasattr(root, "_annotation_count") and root._annotation_count is not None:
         return root._annotation_count
     from opencontractserver.shared.services.authorization.annotations import (
-        attached_corpus_annotations,
+        count_attached,
     )
 
-    return attached_corpus_annotations(info.context.user, root.pk).distinct().count()
+    return count_attached(info.context.user, root.pk)
 
 
 @strawberry.type(name="CorpusType")

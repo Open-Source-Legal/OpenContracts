@@ -81,7 +81,7 @@ def _selection_set_iter(
                 yield from _selection_set_iter(fragment, fragments)
 
 
-def _document_connection_fields(info):
+def _connection_node_fields(info):
     """Yield selections under edges.node, including aliases and fragments."""
     fragments = getattr(info, "fragments", {}) or {}
     for field in getattr(info, "field_nodes", None) or ():
@@ -90,6 +90,12 @@ def _document_connection_fields(info):
                 for node in _selection_set_iter(edges, fragments):
                     if node.name.value == "node":
                         yield from _selection_set_iter(node, fragments)
+
+
+def requested_node_fields(info) -> set[str]:
+    """Names of the fields that a query asks of each item of a connection."""
+    raw = getattr(info, "_raw_info", info)
+    return {field.name.value for field in _connection_node_fields(raw)}
 
 
 def document_scope_corpus_id(global_id: str | None) -> int | None:
@@ -114,7 +120,7 @@ def project_document_capabilities(rows, info):
     raw = getattr(info, "_raw_info", info)
     variables = getattr(raw, "variable_values", {}) or {}
     projections = {}
-    for child in _document_connection_fields(raw):
+    for child in _connection_node_fields(raw):
         if child.name.value == "hasVersionHistory":
             from opencontractserver.documents.models import Document
             from opencontractserver.shared.services.base import BaseService
@@ -149,7 +155,7 @@ def requests_doc_type_labels(info) -> bool:
     from opencontractserver.annotations.models import DOC_TYPE_LABEL
 
     variables = getattr(info, "variable_values", {}) or {}
-    for child in _document_connection_fields(info):
+    for child in _connection_node_fields(info):
         if child.name.value == "docTypeLabels":
             return True
         if child.name.value == "docAnnotations":

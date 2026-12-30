@@ -12,7 +12,8 @@ the document itself.** Results of a private analysis or extract also need that
 ``annotation_rights.py`` answers for a row in hand, and ``notes.py`` for notes.
 """
 
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Count, Exists, OuterRef, Q, Subquery, Sum, Value
+from django.db.models.functions import Coalesce
 
 from opencontractserver.annotations.models import Annotation
 from opencontractserver.corpuses.models import Corpus
@@ -152,8 +153,8 @@ def corpus_rows(model, user, corpus_id):
     return rows_in_corpus(model, user, corpus_id, documents)
 
 
-def attached_corpus_annotations(user, corpus_id):
-    """For the badges and counts of a corpus that ``user`` can read.
+def _attached(user, corpus_id):
+    """What ``user`` sees in a corpus of the annotations on one of its documents.
 
     A row that a person made outside of any corpus takes READ on the document itself.
     """
@@ -166,9 +167,43 @@ def attached_corpus_annotations(user, corpus_id):
         ),
         source_visible(user),
         ethical_walls.fence(Annotation, user),
+    )
+
+
+def attached_corpus_annotations(user, corpus_id):
+    """For the badges of a corpus that ``user`` can read. See ``attached_count`` to count."""
+    return _attached(user, corpus_id).filter(
         is_live("document__path_records__"),
         document__path_records__corpus_id=corpus_id,
     )
+
+
+def attached_count(user):
+    """How many ``attached_corpus_annotations`` each corpus of a queryset has.
+
+    Counted for one document at a time. When the tables were joined, PostgreSQL walked
+    the annotations of all corpuses for each corpus, even for one that has none.
+    """
+    on_document = _count(
+        _attached(user, OuterRef(OuterRef("pk"))).filter(document=OuterRef("pk")),
+        Count("pk"),
+    )
+    paths = DocumentPath.objects.live(corpus_id=OuterRef(OuterRef("pk")))
+    documents = Document.objects.filter(pk__in=paths.values("document_id"))
+    return _count(documents, Sum(on_document))
+
+
+def _count(rows, total):
+    """``total`` of all ``rows`` as a subquery, and 0 when there are none."""
+    # Without a group of its own, Django groups by the primary key.
+    grouped = rows.order_by().annotate(_all=Value(1)).values("_all")
+    return Coalesce(Subquery(grouped.annotate(_total=total).values("_total")), 0)
+
+
+def count_attached(user, corpus_pk) -> int:
+    """``attached_count`` of one corpus."""
+    corpus = Corpus.objects.without_tree_fields().filter(pk=corpus_pk)
+    return corpus.annotate(_n=attached_count(user)).values_list("_n", flat=True).get()
 
 
 def shared_structure(user):
