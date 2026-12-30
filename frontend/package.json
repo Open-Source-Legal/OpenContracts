@@ -142,7 +142,7 @@
     "@types/json-schema": "^7.0.15",
     "@types/leaflet": "^1.9.23",
     "@vitest/coverage-istanbul": "^5.1.2",
-    "dotenv": "^18.0.9",
+    "dotenv": "^18.0.10",
     "fake-indexeddb": "^6.2.9",
     "husky": "^9.1.7",
     "jsdom": "^31.3.0",
