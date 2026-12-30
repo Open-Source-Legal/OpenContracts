@@ -11,7 +11,7 @@ on disk is then recorded as applied and the seed data is written by
 An existing database is upgraded with a normal ``migrate``, which applies only
 the migrations added since it was created. If it has no administrator yet and
 ``DJANGO_SUPERUSER_*`` are now set, the seeds run again: they create the account
-and the rows that belong to it.
+and the rows that belong to it. Accounts and corpuses without a slug get one.
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ from django.db.migrations.recorder import MigrationRecorder
 from django.utils.module_loading import module_has_submodule
 
 from opencontractserver.lite.seeds import (
+    assign_missing_slugs,
     run_seeds,
     superuser_configured,
     superuser_exists,
@@ -66,6 +67,8 @@ def bootstrap_database(using: str = DEFAULT_DB_ALIAS) -> bool:
         if superuser_configured() and not superuser_exists(using):
             with transaction.atomic(using=using):
                 run_seeds(using)
+        # Databases created up to v4.0.0 have a "My Documents" without a slug.
+        assign_missing_slugs(using)
     _install_one_corpus_per_document_triggers(connection)
     return created
 

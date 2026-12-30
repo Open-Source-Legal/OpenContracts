@@ -34,7 +34,11 @@ from opencontractserver import lite
 from opencontractserver.agents.models import AgentConfiguration
 from opencontractserver.annotations.models import LabelSet
 from opencontractserver.badges.models import Badge
-from opencontractserver.corpuses.models import CorpusActionTemplate, CorpusCategory
+from opencontractserver.corpuses.models import (
+    Corpus,
+    CorpusActionTemplate,
+    CorpusCategory,
+)
 from opencontractserver.lite import bootstrap, pdf_rendering, seeds
 from opencontractserver.lite.apps import LiteConfig
 from opencontractserver.lite.db.schema import DatabaseSchemaEditor, _is_postgres_only
@@ -273,6 +277,48 @@ class LiteSeedTests(TestCase):
         users.filter(username="system").update(slug=None)
         seeds.run_seeds()
         self.assertTrue(users.get(username="system").slug)
+
+    def test_the_personal_corpus_of_a_seeded_account_can_be_opened(self):
+        """Its page is found by slug, and corpuses.0038 creates it without one."""
+        credentials = {
+            "DJANGO_SUPERUSER_USERNAME": "lite-seed-admin",
+            "DJANGO_SUPERUSER_PASSWORD": "lite-seed-pass",
+        }
+        with mock.patch.dict(os.environ, credentials):
+            seeds.run_seeds()
+        corpus = Corpus.objects.get(creator__username="lite-seed-admin")
+        self.assertTrue(corpus.is_personal)
+        self.assertEqual(corpus.slug, "My-Documents")
+
+    def test_missing_slugs_are_unique_and_others_are_kept(self):
+        owner = get_user_model().objects.create_user("slug-owner", password="x")
+        personal = Corpus.objects.get(creator=owner, is_personal=True)
+        leases = Corpus.objects.create(title="Leases", creator=owner)
+        second = Corpus.objects.create(title="Second", creator=owner)
+        Corpus.objects.filter(pk=second.pk).update(title="Leases", slug="")
+        Corpus.objects.filter(pk=personal.pk).update(slug=None)
+
+        seeds.assign_missing_slugs()
+
+        slugs = dict(Corpus.objects.filter(creator=owner).values_list("pk", "slug"))
+        self.assertEqual(
+            slugs,
+            {personal.pk: "My-Documents", leases.pk: "Leases", second.pk: "Leases-2"},
+        )
+
+    def test_a_corpus_that_cannot_be_saved_does_not_stop_the_start(self):
+        owner = get_user_model().objects.create_user("slug-owner", password="x")
+        personal = Corpus.objects.get(creator=owner, is_personal=True)
+        broken = Corpus.objects.create(title="Broken", creator=owner)
+        Corpus.objects.filter(pk=broken.pk).update(preferred_llm="gone:model")
+        Corpus.objects.filter(creator=owner).update(slug=None)
+
+        with self.assertLogs(seeds.logger, "ERROR") as logs:
+            seeds.assign_missing_slugs()
+
+        self.assertIn(f"corpuses.Corpus {broken.pk}", logs.output[0])
+        slugs = dict(Corpus.objects.filter(creator=owner).values_list("pk", "slug"))
+        self.assertEqual(slugs, {personal.pk: "My-Documents", broken.pk: None})
 
     @staticmethod
     def _snapshot() -> dict:

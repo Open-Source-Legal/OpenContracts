@@ -29,11 +29,13 @@ embedding model).
           DJANGO_SUPERUSER_PASSWORD=lite-smoke-pass
    python manage.py run_lite
    ```
-2. Open <http://127.0.0.1:8000/login> and sign in as `admin`.
+2. Open <http://127.0.0.1:8000/login> and sign in as `admin`. Before uploading
+   anything, open **Corpuses** and click **My Documents**.
 3. Create a corpus and upload
    `opencontractserver/tests/fixtures/EtonPharmaceuticalsInc_20191114_10-Q_EX-10.1_11893941_EX-10.1_Development_Agreement_ZrZJLLv.pdf`
    into it.
-4. Wait for the "document processed" notification, then open the document.
+4. Wait for the "document processed" notification, then open the document from
+   the corpus.
 5. Search the corpus for `who owns the intellectual property`.
 6. Stop the server (Ctrl-C), start it again with the same command, and reload
    the corpus page.
@@ -49,6 +51,7 @@ embedding model).
   `celery@... ready.` line and `OpenContracts (lite) listening on ...` within
   about 20 seconds. `$OC_LITE_DATA_DIR` contains `opencontracts.sqlite3`,
   `secret_key` and (after step 3) `media/` and `models/`.
+- Step 2: the corpus page opens at `/c/<user>/My-Documents`.
 - Step 3-4: the notification arrives without a page reload, about 10 seconds
   after the upload (longer on the first upload, which downloads the model). The
   document shows 23 pages with section headers and paragraphs annotated.

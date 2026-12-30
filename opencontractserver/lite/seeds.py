@@ -21,6 +21,7 @@ from typing import Any
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from django.db import DEFAULT_DB_ALIAS, connections
 from django.db.migrations.loader import MigrationLoader
 from django.db.migrations.operations import RunPython
@@ -32,7 +33,8 @@ logger = logging.getLogger(__name__)
 # database. Several only do so once a superuser exists, which is why
 # ``users.0003_create_initial_superuser`` (driven by ``DJANGO_SUPERUSER_*``) is
 # part of the list. Backfills that touch the seeded rows are included so the
-# rows end up as they do after a full ``migrate``.
+# rows end up as they do after a full ``migrate``; ``assign_missing_slugs`` does
+# what ``corpuses.0043_backfill_corpus_slugs`` would.
 SEED_MIGRATIONS = frozenset(
     {
         "sites.0005_update_site_domain",
@@ -132,9 +134,25 @@ def run_seeds(using: str = DEFAULT_DB_ALIAS) -> None:
                 logger.info("Seeding from %s.%s", migration.app_label, migration.name)
                 operation.code(historical_apps, schema_editor)
 
-    # Historical models skip ``User.save()``, which is what assigns a user's
-    # slug and handle. Saving an existing row has no other effect.
-    for user in (
-        get_user_model().objects.using(using).filter(Q(slug__isnull=True) | Q(slug=""))
-    ):
-        user.save()
+    assign_missing_slugs(using)
+
+
+def assign_missing_slugs(using: str = DEFAULT_DB_ALIAS) -> None:
+    """Give every account and corpus without a slug one.
+
+    A corpus's page is found by its creator's slug and its own, so without them
+    it cannot be opened. ``save()`` assigns them (and an account's handle);
+    rows made by a migration's historical models, such as the administrator and
+    the "My Documents" corpus, never went through it.
+
+    This runs on every start, so a row that ``save()`` refuses (its LLM provider
+    may be gone, say) is left as it is rather than keep the server from starting.
+    """
+    from opencontractserver.corpuses.models import Corpus
+
+    for model in (get_user_model(), Corpus):
+        for row in model.objects.using(using).filter(Q(slug__isnull=True) | Q(slug="")):
+            try:
+                row.save()
+            except ValidationError:
+                logger.exception("No slug for %s %s", model._meta.label, row.pk)

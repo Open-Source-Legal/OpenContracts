@@ -207,6 +207,17 @@ class LiteBootstrapTests(SimpleTestCase):
         )
         self.assertEqual(self.scalar("SELECT COUNT(*) FROM annotations_labelset"), 1)
 
+    def test_the_personal_corpus_has_an_address(self):
+        """Also in a database from v4.0.0, which was created without a slug."""
+        slug = "SELECT slug FROM corpuses_corpus WHERE is_personal"
+        self.assertEqual(self.scalar(slug), "My-Documents")
+
+        self.db.execute("UPDATE corpuses_corpus SET slug = NULL WHERE is_personal")
+        self.db.commit()
+        restarted = run_manage(self.data_dir, "lite_bootstrap")
+        self.assertEqual(restarted.returncode, 0, restarted.stderr[-2000:])
+        self.assertEqual(self.scalar(slug), "My-Documents")
+
     def test_sqlite_is_configured_for_concurrent_use(self):
         self.assertEqual(self.scalar("PRAGMA journal_mode"), "wal")
 

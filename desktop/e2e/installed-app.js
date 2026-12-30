@@ -28,6 +28,9 @@ const POLL_MS = 1_000;
 // Programs the app must not depend on, because most computers lack them.
 const DECOYS = ["pdftoppm", "pdfinfo", "tesseract", "python", "python3", "node"];
 
+// One word, so that it is also the corpus's part of an address.
+const CORPUS = "Leases";
+
 // The sample defines marriage and never says "matrimony": only the embedding
 // model can connect the two.
 const SEARCH = "matrimony";
@@ -163,9 +166,16 @@ async function firstRun({ app, window, problems, origin }) {
   assert.deepEqual(me, { username: "admin", isSuperuser: true });
   await readNotice(window);
 
+  // The corpus every account starts with, before anything was uploaded to it.
+  await window.goto(`${origin}/corpuses`);
+  await window.getByText("My Documents", { exact: true }).first().click();
+  await window.waitForURL(/\/c\/[^/]+\/My-Documents/, { timeout: PAGE_TIMEOUT_MS });
+
   const { createCorpus } = await graphql(
     window,
-    'mutation { createCorpus(title: "Leases", description: "Installed app") { ok objId } }'
+    `mutation ($title: String!) {
+       createCorpus(title: $title, description: "Installed app") { ok objId } }`,
+    { title: CORPUS }
   );
   const { uploadDocument } = await graphql(
     window,
@@ -210,10 +220,17 @@ async function firstRun({ app, window, problems, origin }) {
   await window.goto(`${origin}/documents`);
   await window.getByText("Sample").first().waitFor({ timeout: PAGE_TIMEOUT_MS });
   await screenshot(window, "documents");
-  await window.goto(`${origin}/d/${document.creator.slug}/${document.slug}`);
-  await window.locator("canvas").first().waitFor({ timeout: PAGE_TIMEOUT_MS });
+  const owner = `${origin}/d/${document.creator.slug}`;
+  // In its corpus the PDF comes from the browser's copy, otherwise from the server.
+  for (const address of [`${owner}/${document.slug}`, `${owner}/${CORPUS}/${document.slug}`]) {
+    await window.goto(address);
+    await window.locator("canvas").first().waitFor({ timeout: PAGE_TIMEOUT_MS });
+  }
   await sleep(3 * POLL_MS); // let the page finish drawing for the picture
   await screenshot(window, "document");
+  // The Word viewer is WebAssembly. This is the smallest module there is.
+  const wasm = () => WebAssembly.compile(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0)).then(Boolean);
+  assert.ok(await window.evaluate(wasm), "the page may run WebAssembly");
   assert.deepEqual(problems, []);
   // Before it quits: the files of an AppImage are there only while it runs.
   assert.deepEqual(snapshot(resources), installed, "the app must not change its own files");

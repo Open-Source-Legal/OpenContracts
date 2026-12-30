@@ -93,7 +93,9 @@ annotations), embedded and searchable about 8 seconds after upload.
   (`lite/bootstrap.py`), every migration is recorded as applied, and the rows
   that data migrations create are written by re-running those migrations' own
   `RunPython` steps (`lite/seeds.py::SEED_MIGRATIONS`). A bootstrapped database
-  has the same seed rows as a migrated PostgreSQL one. An existing database is
+  has the same seed rows as a migrated PostgreSQL one. Rows made that way have no
+  slug, which their pages are found by; `lite/seeds.py::assign_missing_slugs`
+  gives them one, also on every later start. An existing database is
   upgraded by a normal `migrate`, so new migrations have to run on SQLite too:
   use `PostgresRunSQL` for SQL that only PostgreSQL needs.
   `tests/lite/test_upgrade.py` upgrades a database from the profile's first
@@ -142,6 +144,22 @@ any other embedder class path, for example the OpenAI one.
 
 LLM features (agents, extracts, corpus branding) call the configured provider
 exactly as in the standard stack and need its API key.
+
+### The page's security policy
+
+Django serves the page here, so its Content-Security-Policy decides what the
+frontend may do; behind the frontend container it does not apply to the page.
+`config/settings/lite.py` adds what the frontend needs to `base.py`'s policy:
+`blob:` for PDFs from the browser's own copy, WebAssembly for the Word viewer,
+and two outside hosts, Google Fonts and OpenStreetMap. Something new in the
+frontend that loads from another host or runs code in a new way needs an entry
+there.
+
+**A map tells OpenStreetMap where its places are.** Tiles are fetched only while
+a map is open, and no text of a document is sent. But a corpus's map opens zoomed
+to the places found in its documents, so the tiles it asks for, together with the
+computer's IP address, reveal that area. If that is confidential, do not open the
+map, or remove the host from the policy: the places are then shown on an empty map.
 
 ## Configuration
 
