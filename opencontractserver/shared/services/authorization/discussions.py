@@ -16,7 +16,7 @@ from opencontractserver.types.enums import PermissionTypes as P
 
 from . import ethical_walls
 from .roles import site_admin
-from .standard import can_access, grant_ids, readable, readable_rows
+from .standard import grant_ids, holds, readable, readable_rows
 
 # Lookups to the matter a conversation is about, from it and from its messages.
 _ABOUT = {"corpus": "chat_with_corpus", "document": "chat_with_document"}
@@ -85,7 +85,7 @@ def can_change(user, conversation, action):
         conversation, user
     ):
         return False
-    return can_access(user, conversation, action)
+    return holds(user, conversation, action)
 
 
 def can_moderate(conversation, user, action: str | None = None) -> bool:

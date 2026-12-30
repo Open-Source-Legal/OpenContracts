@@ -134,7 +134,10 @@ class RelationshipService(BaseService):
             .prefetch_related(*endpoints)
             .annotate(
                 **project_rights(
-                    user, *rights, live=document.is_current or not corpus_id
+                    user,
+                    *rights,
+                    live=document.is_current or not corpus_id,
+                    model=Relationship,
                 )
             )
             .distinct()

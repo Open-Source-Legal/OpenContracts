@@ -36,12 +36,13 @@ def source_details(rows, user, corpus_field, corpus_id=None):
 
 def source_visible(user, action=P.READ):
     """Structural rows and row authors bypass the source gate, never the enclosing scope."""
-    analysis = Q(created_by_analysis__isnull=True) | Q(
-        created_by_analysis__in=visible_analyses_for(user, action)
-    )
-    extract = Q(created_by_extract__isnull=True) | Q(
-        created_by_extract__in=visible_extracts_for(user, action)
-    )
+    analyses = visible_analyses_for(user, action)
+    extracts = visible_extracts_for(user, action)
+    if action != P.READ:  # Nobody changes what they cannot open.
+        analyses = source_details(analyses, user, "analyzed_corpus")
+        extracts = source_details(extracts, user, "corpus")
+    analysis = Q(created_by_analysis__isnull=True) | Q(created_by_analysis__in=analyses)
+    extract = Q(created_by_extract__isnull=True) | Q(created_by_extract__in=extracts)
     allowed = Q(structural=True) | (analysis & extract)
     if getattr(user, "is_authenticated", False):
         allowed |= Q(creator=user)

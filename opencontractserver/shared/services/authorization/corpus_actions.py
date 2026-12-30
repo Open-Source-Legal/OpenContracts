@@ -30,11 +30,17 @@ from opencontractserver.types.enums import PermissionTypes as P
 from . import log_denial
 from .actions import components
 from .corpuses import active_paths
-from .ethical_walls import fence, walled
+from .ethical_walls import fence
 from .retrieval import retrievable
 from .roles import site_admin
 from .sources import source_visible
-from .standard import authorized_rows, can_access, readable, readable_rows
+from .standard import (
+    authorized_rows,
+    can_access,
+    holds,
+    readable,
+    readable_rows,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -76,11 +82,9 @@ def can_change_action(user, action, verb):
     if P.DELETE in wanted:
         if action.run_on_all_corpuses and not site_admin(user):
             return False
-        if walled(user, action, P.DELETE):
-            return False
         if not action.corpus.user_can(user, P.UPDATE):
             return False
-    return all(can_access(user, action, needed) for needed in wanted - {P.DELETE})
+    return all(holds(user, action, needed) for needed in wanted - {P.DELETE})
 
 
 def can_use_resource(user, resource, corpus_id, *, global_action=False):

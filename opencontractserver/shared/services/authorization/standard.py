@@ -152,13 +152,22 @@ def can_access(
     instance: Model,
     permission: P,
 ) -> bool:
-    """Evaluate a loaded object without losing the query-free creator and public paths."""
+    """``authorized`` for a loaded row."""
     user = resolve_user_for_user_can(user_val)
     if user is None or is_deactivated(user):
         return False
     # A wall beats the public flag, authorship and every grant.
     if ethical_walls.walled(user, instance, permission):
         return False
+    return holds(user, instance, permission)
+
+
+def holds(user, instance, permission: P) -> bool:
+    """What the row itself gives to ``user``: authorship, a grant, the public flag.
+
+    ``can_access`` without the walls, for ``policies``, which has asked about them. The
+    creator and the public flag take no query.
+    """
     public = getattr(instance, "is_public", False)
     if permission == P.READ and public:
         return True

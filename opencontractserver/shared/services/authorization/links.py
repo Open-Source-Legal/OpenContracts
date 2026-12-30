@@ -8,7 +8,6 @@ from django.db.models.functions import Coalesce
 
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
-from opencontractserver.types.enums import PermissionTypes as P
 
 from .corpuses import covered_by_row_corpus, filed_documents
 from .standard import authorized_rows, readable_rows
@@ -35,11 +34,8 @@ def document_link_writable(user, action):
     )
 
 
-def can_access_document_link(user, link, action):
+def can_change_document_link(user, link, action):
     """The same for one loaded link. Creating it gives its author no right to it."""
-    if action == P.READ:
-        rows = type(link).objects.filter(pk=link.pk)
-        return document_links(rows, user).exists()
     parents = (link.source_document, link.target_document, link.corpus)
     return all(
         parent.user_can(user, action) for parent in parents if parent is not None
