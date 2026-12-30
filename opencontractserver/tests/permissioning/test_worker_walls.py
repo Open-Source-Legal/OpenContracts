@@ -6,6 +6,7 @@ owner. A wall around the owner is no reason to refuse a delivery to the rest of 
 
 import io
 import json
+import uuid
 import zipfile
 from typing import Any
 from unittest.mock import patch
@@ -180,7 +181,7 @@ class WorkerWallTests(TestCase):
             return self.post(
                 "/api/worker-uploads/documents/",
                 data,
-                HTTP_IDEMPOTENCY_KEY=f"key-{len(metadata)}",
+                HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4()),
             ).status_code
 
     def parsed(self, **metadata: Any) -> tuple[int, Any]:
@@ -252,6 +253,35 @@ class WorkerWallTests(TestCase):
         self.nothing_goes_in()
         answer = self.client.get("/api/worker-uploads/documents/list/")
         self.assertEqual(answer.status_code, 200)
+
+    def test_a_wall_that_only_stops_annotations(self) -> None:
+        """Adding a document takes UPDATE on the corpus, and annotating it CREATE."""
+        barriers.hold(
+            "No notes", objects=[self.corpus], permissions=["corpuses.create_corpus"]
+        )
+        lease = {"label_type": "DOC_TYPE_LABEL", "text": "Lease"}
+        labels = {"doc_labels": ["Lease"], "doc_labels_definitions": {"Lease": lease}}
+        annotated = {
+            "an annotated zip": self.routes.pop("an annotated zip"),
+            "an annotated file": lambda: self.parsed(**labels),
+        }
+        self.everything_goes_in()
+        before = self.filed()
+        for route, send in annotated.items():
+            with self.subTest(route):
+                self.assertTrue(send()[1])
+        self.assertEqual(self.filed(), before)
+
+    def test_a_folder_path_means_the_names_it_has(self) -> None:
+        """Only the upload of a parsed file trims them, as it always did."""
+        spaced = CorpusFolder.objects.create(
+            name="Legal ", corpus=self.corpus, creator=self.owner
+        )
+        self.file(add_to_folder_path="Legal /Inbox")
+        self.assertEqual(self.corpus.folders.get(parent=spaced).name, "Inbox")
+        _, problem = self.parsed(target_folder_path=" Closed / 2026 ")
+        self.assertFalse(problem)
+        self.assertEqual(self.corpus.folders.get(name="2026").parent.name, "Closed")
 
     def test_a_restricted_corpus_names_its_workers(self) -> None:
         wall = barriers.restrict(

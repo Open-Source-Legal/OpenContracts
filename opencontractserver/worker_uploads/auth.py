@@ -145,10 +145,8 @@ def require_live_token(
             f"Corpus {corpus_id} has no creator, or an inactive one; "
             "cannot process this upload."
         )
-    # Staged work can carry annotations, which take CREATE (``import_destinations``).
-    for action in (PermissionTypes.UPDATE, PermissionTypes.CREATE):
-        if not worker_may(token, action):
-            raise ValueError(WORKER_REFUSED)
+    if not worker_may(token, PermissionTypes.UPDATE):
+        raise ValueError(WORKER_REFUSED)
     return token
 
 

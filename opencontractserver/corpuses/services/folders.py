@@ -833,7 +833,7 @@ class FolderCRUDService(BaseService):
             return None, WRITE_DENIED
         folder = None
         with transaction.atomic():
-            for name in filter(None, map(str.strip, path.split("/"))):
+            for name in filter(None, path.split("/")):
                 folder, _ = CorpusFolder.objects.get_or_create(
                     corpus=corpus, parent=folder, name=name, defaults={"creator": user}
                 )

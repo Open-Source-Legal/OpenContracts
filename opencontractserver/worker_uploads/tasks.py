@@ -43,6 +43,7 @@ from opencontractserver.documents.models import Document, DocumentProcessingStat
 from opencontractserver.extracts.services.metadata import MetadataService
 from opencontractserver.shared.audit_actor import acting_for, acting_with
 from opencontractserver.shared.refusals import stored_separately
+from opencontractserver.shared.services.authorization.imports import worker_may
 from opencontractserver.types import dicts
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.compact_pawls import compact_pawls_pages
@@ -53,7 +54,7 @@ from opencontractserver.utils.importing import (
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 from opencontractserver.utils.structural_sets import create_structural_annotation_set
 from opencontractserver.utils.subtree_groups import build_subtree_groups_for_document
-from opencontractserver.worker_uploads.auth import require_live_token
+from opencontractserver.worker_uploads.auth import WORKER_REFUSED, require_live_token
 from opencontractserver.worker_uploads.models import (
     UploadStatus,
     WorkerAuthoritySectionBatch,
@@ -322,6 +323,13 @@ def _import_upload(
     if missing:
         raise ValueError(f"Missing required metadata fields: {', '.join(missing)}")
 
+    # As in ``import_destinations``. ZIP archives are asked about when they are opened.
+    annotated = any(
+        metadata.get(key) for key in ("labelled_text", "doc_labels", "relationships")
+    )
+    if annotated and not worker_may(token, PermissionTypes.CREATE):
+        raise ValueError(WORKER_REFUSED)
+
     # The documents belong to the owner of the corpus and appear in their workspace.
     user = corpus.creator
 
@@ -502,9 +510,8 @@ def _import_upload(
         # 8. Place in target folder if specified
         target_folder_path = metadata.get("target_folder_path")
         if target_folder_path:
-            folder, error = FolderCRUDService.folder_at(
-                user, corpus, target_folder_path
-            )
+            names = map(str.strip, target_folder_path.split("/"))
+            folder, error = FolderCRUDService.folder_at(user, corpus, "/".join(names))
             if error:
                 raise ValueError(error)
             doc_path.folder = folder
