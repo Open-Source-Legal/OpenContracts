@@ -23,12 +23,14 @@ from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.documents.versioning import (
     compute_sha256,
     compute_sha256_for_file,
+    import_document,
+)
+from opencontractserver.tests.document_history import (
     delete_document,
     get_content_history,
     get_current_filesystem,
     get_filesystem_at_time,
     get_path_history,
-    import_document,
     is_content_truly_deleted,
     move_document,
     restore_document,

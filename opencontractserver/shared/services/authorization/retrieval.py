@@ -79,6 +79,7 @@ def retrievable(model, user, *, corpus_id=None, document_id=None, history=False)
         on_documents(documents) | covered,
         Q(corpus__isnull=True) | _in_own_corpus(user, documents, history),
         source_visible(user),
+        ethical_walls.fence(model, user),
     )
     # The cross-corpus listing shows visitors parser output only.
     if not getattr(user, "is_authenticated", False):

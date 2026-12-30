@@ -3492,7 +3492,7 @@ class TestDocumentPathHistory_FullLifecycleIntegration(_DocumentPathHistoryTestB
 
     def test_move_then_soft_delete_then_restore_history(self):
         """Complete lifecycle: create -> move -> delete -> restore."""
-        from opencontractserver.documents.versioning import get_path_history
+        from opencontractserver.tests.document_history import get_path_history
 
         doc = Document.objects.create(
             title="Lifecycle Doc", creator=self.owner, pdf_file="lifecycle.pdf"
@@ -3540,7 +3540,7 @@ class TestDocumentPathHistory_FullLifecycleIntegration(_DocumentPathHistoryTestB
 
     def test_move_history_includes_folder_id(self):
         """get_path_history entries include folder_id for move tracking."""
-        from opencontractserver.documents.versioning import get_path_history
+        from opencontractserver.tests.document_history import get_path_history
 
         doc = Document.objects.create(
             title="Folder Track Doc", creator=self.owner, pdf_file="track.pdf"
@@ -3576,7 +3576,7 @@ class TestDocumentPathHistory_FullLifecycleIntegration(_DocumentPathHistoryTestB
 
     def test_multiple_moves_all_detectable_as_moved(self):
         """Every move shows action=MOVED in history, not UNKNOWN."""
-        from opencontractserver.documents.versioning import get_path_history
+        from opencontractserver.tests.document_history import get_path_history
 
         doc = Document.objects.create(
             title="Multi Move", creator=self.owner, pdf_file="multi.pdf"
@@ -3613,7 +3613,7 @@ class TestDocumentPathHistory_FullLifecycleIntegration(_DocumentPathHistoryTestB
         folder_id changes in determine_action(), not just path string
         differences.
         """
-        from opencontractserver.documents.versioning import get_path_history
+        from opencontractserver.tests.document_history import get_path_history
 
         doc = Document.objects.create(
             title="Same Path Doc", creator=self.owner, pdf_file="same.pdf"
@@ -3655,7 +3655,7 @@ class TestDocumentPathHistory_FullLifecycleIntegration(_DocumentPathHistoryTestB
 
     def test_delete_folder_creates_moved_event_in_history(self):
         """Documents displaced by folder deletion show MOVED in history."""
-        from opencontractserver.documents.versioning import get_path_history
+        from opencontractserver.tests.document_history import get_path_history
 
         folder, _ = FolderCRUDService.create_folder(
             user=self.owner, corpus=self.corpus, name="Temporary"
@@ -3689,7 +3689,7 @@ class TestDocumentPathHistory_FullLifecycleIntegration(_DocumentPathHistoryTestB
 
     def test_folder_only_move_detected_as_moved(self):
         """A move that changes folder_id but keeps the same path is MOVED, not UNKNOWN."""
-        from opencontractserver.documents.versioning import get_path_history
+        from opencontractserver.tests.document_history import get_path_history
 
         doc = Document.objects.create(
             title="Folder-Only Move", creator=self.owner, pdf_file="fo.pdf"

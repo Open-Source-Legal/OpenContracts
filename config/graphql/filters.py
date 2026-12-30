@@ -28,7 +28,6 @@ from opencontractserver.badges.models import Badge, UserBadge
 from opencontractserver.constants.annotations import MANUAL_ANNOTATION_SENTINEL
 from opencontractserver.constants.document_processing import MARKDOWN_MIME_TYPE
 from opencontractserver.conversations.models import (
-    ChatMessage,
     Conversation,
     ModerationAction,
 )
@@ -586,7 +585,10 @@ class LabelFilter(django_filters.FilterSet):
     ) -> QuerySet:
         analysis_pks = [from_global_id(value)[1] for value in value.split(",")]
         analyses = visible_rows(self, Analysis).filter(pk__in=analysis_pks)
-        return queryset.filter(analyzer__in=analyses.values("analyzer_id"))
+        analyzers = visible_rows(self, Analyzer).filter(
+            pk__in=analyses.values("analyzer_id")
+        )
+        return queryset.filter(analyzer__in=analyzers)
 
     def filter_by_labelset_id(
         self, queryset: QuerySet, name: str, value: Any
@@ -670,7 +672,9 @@ class AssignmentFilter(django_filters.FilterSet):
 
     def filter_document_id(self, queryset: QuerySet, name: str, value: Any) -> QuerySet:
         django_pk = from_global_id(value)[1]
-        return queryset.filter(document_id=django_pk)
+        return queryset.filter(
+            document__in=visible_rows(self, Document).filter(pk=django_pk)
+        )
 
     class Meta:
         model = Assignment
@@ -996,21 +1000,6 @@ class ConversationFilter(django_filters.FilterSet):
         fields = {
             "created_at": ["gte", "lte"],
             "conversation_type": ["exact"],
-        }
-
-
-class ChatMessageFilter(django_filters.FilterSet):
-    """Filter set for ChatMessage model."""
-
-    class Meta:
-        model = ChatMessage
-        fields = {
-            "msg_type": ["exact"],
-            "conversation_id": ["exact"],
-            "source_document_id": ["exact"],
-            "created_at": ["gte", "lte"],
-            "creator_id": ["exact"],
-            "is_public": ["exact"],
         }
 
 

@@ -63,7 +63,7 @@ from opencontractserver.documents.services.relationships import (
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.extracts.services.extract_service import ExtractService
 from opencontractserver.shared.refusals import Refusals, stored_afterwards
-from opencontractserver.shared.services.authorization import log_attempt, log_denial
+from opencontractserver.shared.services.authorization import refused
 from opencontractserver.shared.services.authorization.annotations import (
     creation_parents,
 )
@@ -190,7 +190,7 @@ class WhatIsRecordedTests(RefusalCase):
         )
 
     def test_a_person_that_is_named_by_id(self):
-        log_denial(self.reader.pk, self.corpus, P.UPDATE)
+        refused(self.reader.pk, self.corpus, P.UPDATE)
         (event,) = AuditEvent.objects.filter(action=WRITE_REFUSED)
         self.assertEqual(event.actor, self.reader)
 
@@ -282,8 +282,8 @@ class WhenItIsStoredTests(RefusalCase):
     def test_made_up_ids_do_not_crowd_out_a_refusal(self):
         def view(request):
             for number in range(1, 2 * MAX_REFUSALS_AT_ONCE):
-                log_attempt(self.reader, Corpus, self.corpus.pk + number, P.DELETE)
-            log_attempt(self.reader, Corpus, self.corpus.pk, P.DELETE)
+                refused(self.reader, Corpus, P.DELETE, pk=self.corpus.pk + number)
+            refused(self.reader, Corpus, P.DELETE, pk=self.corpus.pk)
             return HttpResponse("done")
 
         self.send(self.answer(view))
@@ -295,8 +295,8 @@ class WhenItIsStoredTests(RefusalCase):
     def test_nobody_can_spoil_the_record_with_an_id(self):
         def view(request):
             for pk in ("0" * 300 + str(self.corpus.pk), "9" * 400, "x", ""):
-                log_attempt(self.reader, Corpus, pk, P.DELETE)
-            log_attempt(self.reader, Analyzer, "a\nforged line", P.DELETE)
+                refused(self.reader, Corpus, P.DELETE, pk=pk)
+            refused(self.reader, Analyzer, P.DELETE, pk="a\nforged line")
             self.refuse()
             return HttpResponse("done")
 
@@ -389,7 +389,7 @@ class WhenItIsStoredTests(RefusalCase):
 
     def test_an_event_loop_leaves_the_line_in_the_log(self):
         async def refuse():
-            log_denial(self.reader, self.corpus, P.UPDATE)
+            refused(self.reader, self.corpus, P.UPDATE)
 
         with self.assertLogs(ACCESS_LOG, "INFO") as logs:
             asyncio.run(refuse())
@@ -633,7 +633,7 @@ class SocketTests(TransactionTestCase):
 
         async def turn():
             await asyncio.sleep(0.01)
-            await sync_to_async(log_denial)(reader, corpus, P.UPDATE)
+            await sync_to_async(refused)(reader, corpus, P.UPDATE)
 
         async def talk():
             async with stored_afterwards():

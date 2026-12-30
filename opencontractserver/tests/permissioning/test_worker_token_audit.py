@@ -17,7 +17,7 @@ from opencontractserver.corpuses.models import Corpus
 from opencontractserver.enrichment import authorities
 from opencontractserver.shared.audit_actor import acting_as, acting_for
 from opencontractserver.shared.refusals import Refusals
-from opencontractserver.shared.services.authorization import log_denial
+from opencontractserver.shared.services.authorization import refused
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import User
@@ -146,7 +146,7 @@ class WorkerTokenAuditTests(TestCase):
             )
 
         def refuse(*args, **kwargs):
-            log_denial(self.account.user, self.private, P.UPDATE)
+            refused(self.account.user, self.private, P.UPDATE)
             raise ValueError("Refused")
 
         uploads = [patch.object(tasks.dicts, "normalize_worker_upload", refuse)]
@@ -176,7 +176,7 @@ class WorkerTokenAuditTests(TestCase):
     def test_an_issuer_who_is_deleted_in_the_meantime(self):
         """The task has loaded the token, and stores the refusal at its end."""
         person, token, _ = self.token_of("ana")
-        issuer = User.objects.create_user(username="dee", password="x")
+        issuer = User.objects.create_superuser(username="dee", password="x")
         CorpusAccessToken.objects.filter(pk=token.pk).update(issued_by=issuer)
         said = self.said(issuer, token)
         WorkerAuthoritySectionBatch.objects.create(
@@ -187,7 +187,7 @@ class WorkerTokenAuditTests(TestCase):
         )
 
         def refuse(*args, **kwargs):
-            log_denial(self.account.user, self.private, P.UPDATE)
+            refused(self.account.user, self.private, P.UPDATE)
             User.objects.get(pk=issuer.pk).delete()
             raise ValueError("Refused")
 
@@ -204,7 +204,7 @@ class WorkerTokenAuditTests(TestCase):
         person = User.objects.create_user(username="cy", password="x")
         for source in (acting_as(person), acting_for(SimpleNamespace(auth="jwt"))):
             with source:
-                log_denial(person, self.private, P.UPDATE)
+                refused(person, self.private, P.UPDATE)
         details = AuditEvent.objects.filter(action=WRITE_REFUSED).values_list(
             "detail", flat=True
         )

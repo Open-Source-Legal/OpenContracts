@@ -50,7 +50,7 @@ from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.extracts.services import ExtractService
-from opencontractserver.shared.services.authorization import log_unseen, one_of
+from opencontractserver.shared.services.authorization import one_of, went_without
 from opencontractserver.shared.services.authorization.corpuses import (
     covered_documents,
 )
@@ -69,34 +69,19 @@ from opencontractserver.utils.permissioning import (
 logger = logging.getLogger(__name__)
 
 
-def _get_metadata_column_with_corpus(
-    column_id: str, user
-) -> tuple[Column | None, Corpus | None]:
-    """READ-gated lookup of a metadata ``Column`` plus its parent ``Corpus``.
+def _metadata_column(column_id: str, user) -> Column | None:
+    """A field of the metadata schema of a corpus that ``user`` can read.
 
-    Metadata columns are corpus-scoped objects (reached via
-    ``Fieldset.corpus``), so mutations that write to them must authorize
-    against the parent corpus, not the child ``Column`` — see
-    ``UpdateMetadataColumn``/``DeleteMetadataColumn``, both of which use this
-    helper so the corpus-scoped gate can't drift back to a column-scoped one
-    in only one of them.
-
-    ``select_related("fieldset__corpus")`` fetches the column, its fieldset,
-    and the corpus in a single query instead of two extra lazy round-trips.
-
-    Returns ``(None, None)`` when the column is not visible to ``user`` or
-    its fieldset has no linked corpus (a fieldset's ``corpus`` FK is
-    nullable). Both cases collapse to the caller's unified "not found or no
-    permission" response — an orphaned fieldset has no corpus to authorize
-    a write against, so it is treated the same as "not found" rather than
-    surfacing a distinct error that would aid enumeration.
+    ``None`` for any other column too, so the caller has one answer for all of them.
     """
-    pk = from_global_id(column_id)[1]
-    columns = BaseService.filter_visible(Column, user)
-    column = BaseService.find(columns.select_related("fieldset__corpus"), pk, user)
-    if column is None or column.fieldset.corpus is None:
-        return None, None
-    return column, column.fieldset.corpus
+    columns = BaseService.filter_visible(Column, user).filter(
+        fieldset__corpus__isnull=False
+    )
+    return BaseService.find(
+        columns.select_related("fieldset__corpus"),
+        from_global_id(column_id)[1],
+        user,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -849,7 +834,7 @@ def _mutate_CreateExtract(
             Fieldset, from_global_id(fieldset_id)[1], info.context.user
         )
         if fieldset is None or (fieldset.corpus_id and fieldset.corpus != corpus):
-            log_unseen(info.context.user, Fieldset, [from_global_id(fieldset_id)[1]])
+            went_without(info.context.user, Fieldset, [from_global_id(fieldset_id)[1]])
             return payload_cls(
                 ok=False, msg="Fieldset not found or access denied.", obj=None
             )
@@ -973,7 +958,7 @@ def _mutate_CreateExtractIteration(
     if source and not BaseService.is_readable(Fieldset, source.fieldset_id, user):
         source = None
     if source is None:
-        log_unseen(user, Extract, [source_pk])
+        went_without(user, Extract, [source_pk])
         return payload_cls(ok=False, message=source_not_found_msg)
 
     # Pick a fieldset based on axis: clone for FIELDSET, share otherwise.
@@ -1300,11 +1285,11 @@ def m_update_extract(
 
 def _log_left_out(user, extract, document_ids, action):
     """An extract takes READ on the document itself, also from readers of its corpus."""
-    log_unseen(user, Document, document_ids)
+    went_without(user, Document, document_ids)
     covered = covered_documents(user, extract.corpus_id)
     if action == PermissionTypes.UPDATE:  # What is not in it cannot be taken out.
         covered = covered.filter(pk__in=extract.documents.values("pk"))
-    log_unseen(user, Document, document_ids, action, among=covered)
+    went_without(user, Document, document_ids, action, among=covered)
 
 
 def _mutate_AddDocumentsToExtract(payload_cls, root, info, extract_id, document_ids):
@@ -1799,16 +1784,13 @@ def _mutate_UpdateMetadataColumn(payload_cls, root, info, column_id, **kwargs):
 
     try:
         user = info.context.user
-        # READ-gate the column lookup through the service layer, then
-        # authorize the write against the parent corpus (not the child
-        # Column) so a creator/direct Column grant can't outlive corpus
-        # permissions. Mirrors DeleteMetadataColumn — metadata schemas
-        # are corpus-scoped objects.
-        column, corpus = _get_metadata_column_with_corpus(column_id, user)
-        if column is None or corpus is None:
+        # A metadata field changes with its corpus, whoever made it
+        # (``sources.py::can_change_column``).
+        column = _metadata_column(column_id, user)
+        if column is None:
             return payload_cls(ok=False, message=not_found_msg)
 
-        if BaseService.require_permission(corpus, user, PermissionTypes.UPDATE):
+        if BaseService.require_permission(column, user, PermissionTypes.UPDATE):
             return payload_cls(ok=False, message=not_found_msg)
 
         # Ensure it's a manual entry column
@@ -1899,15 +1881,13 @@ def _mutate_DeleteMetadataColumn(payload_cls, root, info, column_id):
         # invisible column returns the unified not-found message before
         # any fieldset/corpus traversal (IDOR-safe). Mirrors how
         # CreateMetadataColumn/UpdateMetadataColumn fetch the column.
-        column, corpus = _get_metadata_column_with_corpus(column_id, user)
-        if column is None or corpus is None:
+        column = _metadata_column(column_id, user)
+        if column is None:
             return payload_cls(ok=False, message=not_found_msg)
 
-        # Metadata schemas are corpus-scoped objects. Authorize destructive
-        # schema changes against the parent corpus instead of the child
-        # Column so creator/direct Column grants cannot outlive corpus
-        # permissions and cascade-delete metadata values.
-        if BaseService.require_permission(corpus, user, PermissionTypes.DELETE):
+        # As in UpdateMetadataColumn, the corpus decides, also about the values
+        # that go with the field.
+        if BaseService.require_permission(column, user, PermissionTypes.DELETE):
             return payload_cls(ok=False, message=not_found_msg)
 
         # Mirrors UpdateMetadataColumn: only manual-entry (metadata)
@@ -1965,7 +1945,7 @@ def _mutate_SetMetadataValue(
 
         # Check permissions: Corpus UPDATE + Document READ
         has_perm, error_msg = MetadataService.check_metadata_mutation_permission(
-            user, local_doc_id, local_corpus_id, "UPDATE"
+            user, local_doc_id, local_corpus_id, "UPDATE", local_column_id
         )
         if not has_perm:
             return payload_cls(ok=False, message=error_msg)
@@ -2047,7 +2027,7 @@ def _mutate_DeleteMetadataValue(
 
         # Check document + corpus permissions using optimizer (MIN logic)
         has_perm, error_msg = MetadataService.check_metadata_mutation_permission(
-            user, local_doc_id, local_corpus_id, "DELETE"
+            user, local_doc_id, local_corpus_id, "DELETE", local_column_id
         )
         if not has_perm:
             return payload_cls(ok=False, message=error_msg)

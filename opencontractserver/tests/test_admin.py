@@ -243,7 +243,7 @@ class TestAnalyzerAdmin(TestCase):
                 for patch_target, failure in (
                     ("walls.forms.assign_perm", fail_after_assignment),
                     (
-                        "opencontractserver.shared.grant_cache._GrantRevision.invalidate",
+                        "opencontractserver.shared.grant_cache.grants_changed",
                         RuntimeError("invalidation failed"),
                     ),
                 ):

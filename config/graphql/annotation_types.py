@@ -2528,7 +2528,7 @@ def _resolve_AuthorityNamespaceNode_effective_provider(root, info):
 
 
 def _resolve_AuthorityNamespaceNode_created_by_username(root, info):
-    return root.created_by.username if root.created_by_id else None
+    return root.created_by.public_handle if root.created_by_id else None
 
 
 @strawberry.type(
@@ -2807,7 +2807,7 @@ def _resolve_AuthorityKeyEquivalenceNode_editable(root, info) -> bool:
 
 
 def _resolve_AuthorityKeyEquivalenceNode_created_by_username(root, info):
-    return root.created_by.username if root.created_by_id else None
+    return root.created_by.public_handle if root.created_by_id else None
 
 
 @strawberry.type(

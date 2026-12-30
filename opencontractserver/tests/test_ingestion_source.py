@@ -1580,7 +1580,7 @@ class TestVersioningLineagePreservation(TestCase):
 
     def test_move_preserves_lineage(self):
         """move_document should copy lineage fields to the new path record."""
-        from opencontractserver.documents.versioning import move_document
+        from opencontractserver.tests.document_history import move_document
 
         _, original_path = self._create_doc_with_lineage()
         new_path = move_document(
@@ -1597,7 +1597,7 @@ class TestVersioningLineagePreservation(TestCase):
 
     def test_delete_preserves_lineage(self):
         """delete_document should copy lineage fields to the deleted path record."""
-        from opencontractserver.documents.versioning import delete_document
+        from opencontractserver.tests.document_history import delete_document
 
         self._create_doc_with_lineage()
         deleted_path = delete_document(
@@ -1614,7 +1614,7 @@ class TestVersioningLineagePreservation(TestCase):
 
     def test_restore_preserves_lineage(self):
         """restore_document should copy lineage fields to the restored path record."""
-        from opencontractserver.documents.versioning import (
+        from opencontractserver.tests.document_history import (
             delete_document,
             restore_document,
         )

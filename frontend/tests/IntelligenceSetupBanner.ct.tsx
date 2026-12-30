@@ -29,6 +29,7 @@ const statusMock = (isSet: boolean, canSetup = true) => ({
       corpusIntelligenceSetupStatus: {
         referenceAvailable: true,
         referenceActionInstalled: isSet,
+        referenceActionMissing: !isSet,
         installedTemplateNames: isSet
           ? ["Document Description Updater", "Document Summary Generator"]
           : [],

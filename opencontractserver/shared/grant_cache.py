@@ -4,22 +4,22 @@ They are kept with everything else that access checks remember (``request_memo``
 one entry for a person and a row. So nothing is remembered outside a request or a decision,
 and nothing hangs on the rows. ``load_grants`` looks up many rows at once.
 
-An entry says when it was read (``GrantSnapshot``). Whoever writes grants does it in
-``permission_grant_change``. A change of group membership or of a permission calls
-``invalidate_actor_grants``. Either makes older entries useless wherever they are held, also
-in requests that other threads are answering. An entry that was read from grants that are
-not committed is useless once they are rolled back.
+Whoever writes grants does it in ``permission_grant_change``. A change of group membership
+or of a permission calls ``grants_changed``. Either makes everything useless that this
+process remembers about grants, also in requests that other threads are answering
+(``GrantSnapshot``). An entry that was read from grants that are not committed is useless
+once they are rolled back.
 """
 
 from __future__ import annotations
 
 import threading
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
 from contextlib import contextmanager
 from copy import copy
+from functools import partial
 from typing import Any, NamedTuple
-from weakref import WeakValueDictionary
 
 from django.apps import apps
 from django.db import DEFAULT_DB_ALIAS, transaction
@@ -28,71 +28,33 @@ from django.db.models import Model
 from opencontractserver.shared.audit_actor import naming_the_actor
 from opencontractserver.shared.request_memo import forget_memos, request_memo
 
-
-class _RevisionState(NamedTuple):
-    writes: int = 0
-    commits: int = 0
-    connection: Any = None
+_lock = threading.Lock()
+_changes: Counter[str] = Counter()  # How often the grants of each database changed.
 
 
-class _GrantRevision:
-    """Expire dependent snapshots on writes and foreign reads again on commit."""
-
-    def __init__(self):
-        self.state = _RevisionState()
-
-    def invalidate(self, connection):
-        with _revision_lock:
-            self.state = self.state._replace(writes=self.state.writes + 1)
-
-        def committed():
-            with _revision_lock:
-                self.state = self.state._replace(
-                    commits=self.state.commits + 1, connection=connection
-                )
-
-        if connection.in_atomic_block:
-            transaction.on_commit(committed, using=connection.alias)
-        else:
-            committed()
+def _count_change(alias: str) -> None:
+    with _lock:
+        _changes[alias] += 1
 
 
-_revision_lock = threading.Lock()
-_revisions: WeakValueDictionary[tuple, _GrantRevision] = WeakValueDictionary()
+def grants_changed(using: Any = None) -> None:
+    """What was remembered about grants is out of date.
 
-
-def _revision(key):
-    with _revision_lock:
-        revision = _revisions.get(key)
-        if revision is None:
-            revision = _revisions[key] = _GrantRevision()
-        return revision
-
-
-def grant_revision(instance, user_id):
-    """Share a revision while cached snapshots or a pending write need it."""
-    if getattr(instance, "pk", None) is None:
-        return None
-    return _revision((*_place(instance), user_id))
+    At once for this connection, and for the others when the change is committed.
+    """
+    connection = transaction.get_connection(using)
+    _count_change(connection.alias)
+    if connection.in_atomic_block:
+        transaction.on_commit(
+            partial(_count_change, connection.alias), using=connection.alias
+        )
+    forget_memos()
 
 
 def _place(instance) -> tuple[Any, ...]:
     """Which row of which database ``instance`` is, however often it was loaded."""
     using = getattr(getattr(instance, "_state", None), "db", None) or DEFAULT_DB_ALIAS
     return (using, instance._meta.label_lower, instance.pk)
-
-
-def invalidate_actor_grants(user_ids, *, using):
-    """Expire actor snapshots; ``None`` targets all permission reads for the DB.
-
-    Reverse clears, group model-grant changes and cascade deletes use the
-    conservative DB scope without querying affected actors. Pending writes
-    retain revisions until commit.
-    """
-    connection = transaction.get_connection(using)
-    for user_id in user_ids:
-        _revision((connection.alias, user_id)).invalidate(connection)
-    forget_memos()
 
 
 class _TransactionRead:
@@ -139,41 +101,27 @@ def _read_context(connection):
 
 
 class GrantSnapshot:
-    """Connection, transaction and grant revisions observed before a read.
+    """When grants were read: on which connection, in which transaction, and after how
+    many changes.
 
     It is of use on its own connection only, so grants that are not committed never
     reach another one.
     """
 
-    def __init__(self, connection, revision=None, *, user_id=None):
+    def __init__(self, connection):
         connection.validate_no_broken_transaction()
         self.connection = connection
         self.transaction = _read_context(connection)
-        # Permission deletion also revokes direct grants that exclude groups.
-        revisions = [_revision((connection.alias, None))]
-        if revision is not None:
-            revisions.append(revision)
-        if user_id is not None:
-            revisions.append(_revision((connection.alias, user_id)))
-        self.revisions = [(item, item.state) for item in revisions]
+        self.changes = _changes[connection.alias]
 
     def valid(self, connection):
         connection.validate_no_broken_transaction()
         marker = self.transaction
-        if marker is not None and not marker.valid():
-            return False
-        if self.connection is not connection:
-            return False
-        # A writer's own final reads stay warm after commit. Other connections
-        # may have read the old committed rows while this write was pending.
-        for revision, state in self.revisions:
-            current = revision.state
-            if state.writes != current.writes or (
-                state.commits != current.commits
-                and current.connection is not self.connection
-            ):
-                return False
-        return True
+        return (
+            self.connection is connection
+            and self.changes == _changes[connection.alias]
+            and (marker is None or marker.valid())
+        )
 
 
 class _Held(NamedTuple):
@@ -210,39 +158,46 @@ def load_grants(rows: Iterable[Model], user: Any) -> None:
 def _held(rows: list[Any], user: Any) -> dict[Any, _Held]:
     memo = request_memo("grants")
     held: dict[Any, _Held] = {}
-    unknown = []
+    unknown = set()
+    outdated = False
     connection = transaction.get_connection(rows[0]._state.db) if rows else None
     for row in rows:
         known = memo.get((*_place(row), user.id))
         if known is not None and known.read.valid(connection):
             held[row.pk] = known
-        elif row.pk not in held:
-            unknown.append(row)
+        else:
+            unknown.add(row.pk)
+            outdated |= known is not None
     if unknown:
-        # Taken before the query. A change of rights during it makes them invalid.
-        reads = {
-            row.pk: GrantSnapshot(
-                connection, grant_revision(row, user.id), user_id=user.id
+        using, label, _ = _place(rows[0])
+        if outdated:
+            # Then so is the rest of the page. It is asked about one row at a time, and
+            # this way it takes one more query and not one for each.
+            unknown.update(
+                pk
+                for (*place, pk, holder), known in memo.items()
+                if (*place, holder) == (using, label, user.id)
+                and not known.read.valid(connection)
             )
-            for row in unknown
-        }
-        found = _query(unknown, user)
-        for row in unknown:
-            held[row.pk] = memo[(*_place(row), user.id)] = _Held(
-                reads[row.pk], frozenset(found[_key(row)])
+        # Taken before the query. A change of rights during it makes them invalid.
+        read = GrantSnapshot(connection)
+        found = _query(type(rows[0]), using, unknown, user)
+        for pk in unknown:
+            held[pk] = memo[using, label, pk, user.id] = _Held(
+                read, frozenset(found[_key(type(rows[0]), pk)])
             )
     return held
 
 
-def _key(row: Any) -> Any:
-    """Its ID as the database returns it. An instance can be built with a string."""
-    return row._meta.pk.to_python(row.pk)
+def _key(model: type[Model], pk: Any) -> Any:
+    """An ID as the database returns it. An instance can be built with a string."""
+    return model._meta.pk.to_python(pk)
 
 
-def _query(rows: list[Any], user: Any) -> defaultdict[Any, set[str]]:
+def _query(
+    model: type[Model], using: str, pks: Iterable[Any], user: Any
+) -> defaultdict[Any, set[str]]:
     """The codenames by row, granted to the user or to one of their groups."""
-    model, using = type(rows[0]), rows[0]._state.db
-    pks = [row.pk for row in rows]
 
     def grants(groups: bool, **holder: Any) -> Any:
         table = grant_table(model, groups=groups)._default_manager.using(using)
@@ -268,32 +223,21 @@ def model_permission_grants(user) -> frozenset[str]:
     connection = transaction.get_connection(using)
     known = memo.get(key)
     if known is None or not known[0].valid(connection):
-        read = GrantSnapshot(connection, user_id=user.pk)
+        read = GrantSnapshot(connection)
         # A copy, because Django stores the answer on the user it is asked about.
         known = memo[key] = (read, frozenset(copy(user).get_all_permissions()))
     return known[1]
 
 
-def invalidate_permission_grants(instance, user_id) -> None:
-    """Forget what is remembered about the grants of one person on one row."""
-    revision = grant_revision(instance, user_id)
-    if revision is not None:
-        revision.invalidate(transaction.get_connection(instance._state.db))
-    forget_memos()
-
-
 @contextmanager
-def permission_grant_change(instance, user_id=None, *, groups=False):
-    """Commit a caller-authorized grant change and its invalidation together.
+def permission_grant_change(instance):
+    """Around direct writes of grants on ``instance``: they are committed together, and
+    what was remembered is out of date.
 
-    The audit trail names the person behind the request or task as its author.
-    Group edits expire permission snapshots for this database without
-    enumerating members. Actor/public/creator policy stays with the caller.
+    The audit trail names the person behind the request or task as their author. Whether
+    that person may grant anything is up to the caller.
     """
     using = getattr(getattr(instance, "_state", None), "db", None)
     with transaction.atomic(using), naming_the_actor():
         yield
-        if groups:
-            invalidate_actor_grants((None,), using=using)
-        else:
-            invalidate_permission_grants(instance, user_id)
+        grants_changed(using)

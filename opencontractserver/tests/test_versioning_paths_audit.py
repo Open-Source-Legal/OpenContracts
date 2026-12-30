@@ -41,15 +41,15 @@ from opencontractserver.corpuses.services import (
     FolderDocumentService,
 )
 from opencontractserver.documents.models import Document, DocumentPath
-from opencontractserver.documents.versioning import (
+from opencontractserver.documents.versioning import import_document
+from opencontractserver.shared.request_memo import answering
+from opencontractserver.tests.document_history import (
     delete_document,
     get_filesystem_at_time,
     get_path_history,
-    import_document,
     move_document,
     restore_document,
 )
-from opencontractserver.shared.request_memo import answering
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user

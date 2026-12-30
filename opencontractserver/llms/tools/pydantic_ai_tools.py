@@ -42,7 +42,7 @@ from opencontractserver.llms.tools.tool_factory import CoreTool
 from opencontractserver.shared import refusals
 from opencontractserver.shared.audit_actor import coming_by
 from opencontractserver.shared.services import BaseService
-from opencontractserver.shared.services.authorization import log_denial, not_found
+from opencontractserver.shared.services.authorization import not_found, refused
 from opencontractserver.shared.services.authorization.corpus_actions import RunScope
 from opencontractserver.types.enums import PermissionTypes
 
@@ -225,7 +225,7 @@ def _record_target(user: Any, model: Any, pks: Iterable[int], *, writes: bool) -
     """
     for pk in pks:
         if writes:
-            log_denial(user, model, PermissionTypes.UPDATE, pk=pk)
+            refused(user, model, PermissionTypes.UPDATE, pk=pk, in_any_case=True)
         else:
             not_found(user, model, pk)
 
@@ -302,9 +302,14 @@ async def _check_target_permissions(
     def require_moderator(model, pk, action=None):
         row = model.objects.filter(pk=pk).first()
         thread = getattr(row, "conversation", row)
-        if thread is None or user is None or not thread.can_moderate(user, action):
+        message = None if row is thread else row
+        if (
+            thread is None
+            or user is None
+            or not thread.can_moderate(user, action, message)
+        ):
             if row is not None and action is not None:  # Else it is about reading.
-                log_denial(user, row, PermissionTypes.UPDATE)
+                refused(user, row, PermissionTypes.UPDATE)
             raise PermissionError("Only a moderator of the thread can do this")
 
     if parameters.get("include_deleted") and parameters.get("thread_id"):

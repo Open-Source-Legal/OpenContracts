@@ -1,5 +1,6 @@
 from django.contrib import admin
 
+from opencontractserver.shared.admin import SuperusersOnly
 from opencontractserver.worker_uploads.models import (
     CorpusAccessToken,
     WorkerAccount,
@@ -9,7 +10,9 @@ from opencontractserver.worker_uploads.models import (
 
 
 @admin.register(WorkerAccount)
-class WorkerAccountAdmin(admin.ModelAdmin):
+class WorkerAccountAdmin(SuperusersOnly, admin.ModelAdmin):
+    """Workers upload under this account, whoever holds the token."""
+
     list_display = ("name", "is_active", "user", "creator", "created")
     list_filter = ("is_active",)
     search_fields = ("name", "user__username")
@@ -18,7 +21,9 @@ class WorkerAccountAdmin(admin.ModelAdmin):
 
 
 @admin.register(CorpusAccessToken)
-class CorpusAccessTokenAdmin(admin.ModelAdmin):
+class CorpusAccessTokenAdmin(SuperusersOnly, admin.ModelAdmin):
+    """A token opens the corpus that it names. Owners manage theirs in the app."""
+
     list_display = (
         "id",
         "key_prefix",

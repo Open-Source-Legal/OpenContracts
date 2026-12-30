@@ -53,10 +53,10 @@ class StandardGrantsTests(TestCase):
                 self.assertFalse(self.matches(actor, P.UPDATE))
 
     def test_publication_uses_the_configured_group(self):
-        self.assertFalse(policies.is_published(self.corpus))
+        self.assertEqual(policies.published([self.corpus]), set())
         group, _ = Group.objects.get_or_create(name=settings.DEFAULT_PERMISSIONS_GROUP)
         assign_perm("read_corpus", group, self.corpus)
-        self.assertTrue(policies.is_published(self.corpus))
+        self.assertEqual(policies.published([self.corpus]), {self.corpus.pk})
 
     def test_document_membership_and_parent_rights_after_revocation(self):
         from types import SimpleNamespace

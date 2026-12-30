@@ -31,7 +31,7 @@ from django.utils import timezone
 from opencontractserver.constants.corpus_forking import FORK_TITLE_PREFIX
 from opencontractserver.constants.discovery import MAX_AMBIGUOUS_CORPUSES_LISTED
 from opencontractserver.corpuses.services.visibility import CorpusVisibilityService
-from opencontractserver.shared.services.authorization import log_denial
+from opencontractserver.shared.services.authorization import refused
 from opencontractserver.shared.services.authorization.ethical_walls import (
     copy_walls,
     walled,
@@ -366,7 +366,7 @@ class CorpusService(BaseService):
         kept = cls.require_deletable(corpus, user)
         if not kept and memory is not None:
             if walled(user, memory, PermissionTypes.DELETE):
-                log_denial(user, memory, PermissionTypes.DELETE)
+                refused(user, memory, PermissionTypes.DELETE)
                 kept = "The shared memory of this corpus has to be kept."
         if kept:
             return ServiceResult.failure(kept)

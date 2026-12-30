@@ -38,6 +38,19 @@ test.describe("CorpusMemory", () => {
     await expect(page.getByRole("button")).toHaveCount(0);
   });
 
+  test("private notes show without the shared memory", async ({
+    mount,
+    page,
+  }) => {
+    await mount(
+      <CorpusMemoryTestWrapper viewer="reader" personal={NOTES} sharedClosed />
+    );
+    await expect(page.getByRole("region")).toHaveCount(1);
+    await expect(
+      page.getByRole("region", { name: "Your private notes" })
+    ).toContainText("rent sits in section 4");
+  });
+
   test("an edit is saved, shown and added to the open history", async ({
     mount,
     page,

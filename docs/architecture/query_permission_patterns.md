@@ -176,7 +176,7 @@ methods (`tests/architecture/test_policy_ownership.py`).
 **To find out why someone has access or not:**
 `python manage.py explain_access <account> <app.Model> <pk> [action]`, or
 `authorization/explain.py::explain_access` in code. The account is a username or a
-user ID. Most refused changes are logged by ID (`authorization/__init__.py::log_denial`),
+user ID. Most refused changes are logged by ID (`authorization/__init__.py::refused`),
 which gives the arguments. Refused reads are in the audit trail only.
 
 ## Per-app service inventory (Tier 1)
@@ -266,7 +266,7 @@ all of them up at once (`grant_cache.py::load_grants`), and GraphQL fields ask
 `set_permissions_for_obj_to_user`, the Walls admin forms and changes to group membership
 make what was remembered useless, also in requests that other threads are answering. Only
 direct writes to the grant tables need `grant_cache.py::permission_grant_change` around
-them, with `groups=True` for a group grant.
+them.
 
 Tests: `opencontractserver/tests/permissioning/test_grant_cache.py`.
 

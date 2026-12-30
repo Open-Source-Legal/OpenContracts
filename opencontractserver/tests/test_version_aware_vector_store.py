@@ -12,16 +12,13 @@ from django.test import TestCase
 
 from opencontractserver.annotations.models import Annotation, AnnotationLabel, Embedding
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.documents.versioning import (
-    delete_document,
-    import_document,
-    move_document,
-)
+from opencontractserver.documents.versioning import import_document
 from opencontractserver.llms.vector_stores.core_vector_stores import (
     CoreAnnotationVectorStore,
     VectorSearchQuery,
 )
 from opencontractserver.tests import embedding_fixtures
+from opencontractserver.tests.document_history import delete_document, move_document
 
 User = get_user_model()
 logger = logging.getLogger(__name__)

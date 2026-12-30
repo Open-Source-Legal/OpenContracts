@@ -32,7 +32,7 @@ from opencontractserver.annotations.services import AnnotationService
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.feedback.models import UserFeedback
-from opencontractserver.shared.request_memo import answering, request_memo
+from opencontractserver.shared.request_memo import answering
 from opencontractserver.types.enums import LabelType
 from opencontractserver.users.models import User
 
@@ -77,13 +77,11 @@ class ComputeEffectivePermissionsCacheTests(TestCase):
         first = AnnotationService._compute_effective_permissions(
             self.owner, self.document.pk, self.corpus.pk
         )
-        cache = request_memo("annotation rights")
-        self.assertIn((self.owner.pk, self.document.pk, self.corpus.pk), cache)
-
-        # The second call must consult the cache (same request, same key).
-        second = AnnotationService._compute_effective_permissions(
-            self.owner, self.document.pk, self.corpus.pk
-        )
+        # The second call finds the parents and their grants in the memos.
+        with self.assertNumQueries(0):
+            second = AnnotationService._compute_effective_permissions(
+                self.owner, self.document.pk, self.corpus.pk
+            )
         self.assertEqual(first, second)
 
     def test_document_and_corpus_lookups_cached_for_the_request(self) -> None:

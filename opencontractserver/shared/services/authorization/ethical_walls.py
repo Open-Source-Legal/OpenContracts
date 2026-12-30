@@ -7,8 +7,9 @@ query changes and no query is added. With it on, one short query finds out what
 walls take away from the user (:func:`_taken_away`). Where that is nothing, the
 queries stay as they are too.
 
-``standard.authorized`` and ``standard.can_access`` call in here, so every
-visibility rule built on them inherits walls. Two kinds of rule need more:
+``policies`` asks about the wall around the row itself, for every model and action.
+``standard.authorized`` and ``standard.can_access`` call in here for what a rule asks about
+parents, so every rule built on them inherits walls. Two kinds of rule need more:
 
 * a rule that lets membership of a readable corpus stand in for READ on the
   document starts from ``corpuses.covered_paths``, which applies the wall
@@ -111,6 +112,19 @@ def walled(user: Any, instance: Model, permission: P) -> bool:
     if instance.pk is None:
         return False
     return _walled(user, type(instance), [instance.pk], permission)[0]
+
+
+def unwalled(user: Any, rows: Iterable[Any]) -> list[Any]:
+    """Those of loaded ``rows``, of one model, that no wall keeps ``user`` from reading."""
+    rows = list(rows)
+    look_up_walls(user, rows, (P.READ,))
+    return [row for row in rows if not walled(user, row, P.READ)]
+
+
+def walled_people(row: Model) -> Q:
+    """``Q`` on accounts matching those whom a wall keeps from reading ``row``."""
+    codename = f"{VERBS[P.READ]}_{row._meta.model_name}"
+    return barriers.WallRing(row).walled_users_q(codename)
 
 
 def look_up_walls(user: Any, rows: list[Any], actions: Any) -> None:

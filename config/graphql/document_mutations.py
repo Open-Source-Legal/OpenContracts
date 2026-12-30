@@ -72,7 +72,7 @@ from opencontractserver.documents.services import (
 )
 from opencontractserver.extracts.services import ExtractService
 from opencontractserver.shared.services import ServiceResult
-from opencontractserver.shared.services.authorization import log_unseen
+from opencontractserver.shared.services.authorization import went_without
 from opencontractserver.shared.services.authorization.corpuses import readable_paths
 from opencontractserver.shared.services.authorization.imports import (
     annotated_import_target,
@@ -1426,7 +1426,7 @@ def _mutate_StartCorpusExport(payload_cls, root, info, **kwargs):
                     .filter(pk__in=named)
                     .values_list("pk", flat=True)
                 )
-                log_unseen(info.context.user, Analysis, named - set(analysis_pk_list))
+                went_without(info.context.user, Analysis, named - set(analysis_pk_list))
 
             # TODO(#816): refactor export path to use collect_corpus_objects
             # Collect the readable doc_ids in the corpus via DocumentPath

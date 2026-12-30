@@ -17,8 +17,6 @@ time (``config/graphql/schema.graphql``).
 from config.graphql.core.auth import (  # noqa: F401
     PermissionDenied,
     login_required,
-    staff_member_required,
-    superuser_required,
     user_passes_test,
 )
 from config.graphql.core.scalars import (  # noqa: F401

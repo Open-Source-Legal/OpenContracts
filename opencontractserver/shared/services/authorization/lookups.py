@@ -7,7 +7,7 @@ from opencontractserver.shared import refusals
 from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.types.enums import PermissionTypes
 
-from . import MALFORMED_KEY, codename, log_attempt, log_denial, not_found
+from . import MALFORMED_KEY, codename, not_found, refused
 from .corpuses import covered_documents
 from .policies import allowed, can_change
 
@@ -81,9 +81,9 @@ def lookup(manager, pk, user, permission=None, *, attempt=True, wanted_for=None)
                 )
         return found
     if found is None:
-        log_attempt(user, model, pk, permission)
+        refused(user, model, permission, pk=pk)
     elif not can_change(user, found, permission):
-        log_denial(user, found, permission)
+        refused(user, found, permission)
         return None
     return found
 
@@ -109,5 +109,5 @@ def lookup_all(manager, pks, user, permission):
             not_found(user, manager.model, pk)
         return None
     for pk in wanted - found:
-        log_attempt(user, manager.model, pk, permission)
+        refused(user, manager.model, permission, pk=pk)
     return None

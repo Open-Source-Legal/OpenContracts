@@ -181,7 +181,7 @@ async def _inject_corpus_memory(corpus_obj, config) -> None:
             readers.append(config.user_id)
         for owner_id in readers:
             memory_content = await get_memory_for_injection(
-                corpus_obj, query=query, owner_id=owner_id
+                corpus_obj, query=query, owner_id=owner_id, reader_id=config.user_id
             )
             if memory_content:
                 config.add_computed_context(

@@ -41,9 +41,10 @@ from opencontractserver.documents.models import (
     DocumentPath,
     DocumentProcessingStatus,
 )
-from opencontractserver.documents.versioning import delete_document, import_document
+from opencontractserver.documents.versioning import import_document
 from opencontractserver.extracts.models import Extract, Fieldset
 from opencontractserver.tests.base import BaseFixtureTestCase
+from opencontractserver.tests.document_history import delete_document
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.users.models import UserExport
 from opencontractserver.utils.files import base_64_encode_bytes

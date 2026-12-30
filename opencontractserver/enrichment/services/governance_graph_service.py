@@ -349,13 +349,17 @@ class GovernanceGraphService:
             authority = key.split(":", 1)[0]
             juris, atype = C.classify_prefix(authority)
             f = frontier_by_key.get(key)
+            state = f.discovery_state if f else None
+            if state == C.DISCOVERY_STATE_INGESTED:
+                # There is a document. The viewer cannot read it, or it is gone.
+                state = None
             ghost_nodes.append(
                 {
                     "key": key,
                     "authority": authority,
                     "jurisdiction": (f.jurisdiction if f else juris),
                     "authority_type": (f.authority_type if f else atype),
-                    "discovery_state": (f.discovery_state if f else None),
+                    "discovery_state": state,
                     "degree": degree[("key", key)],
                 }
             )

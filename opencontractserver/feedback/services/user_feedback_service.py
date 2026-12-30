@@ -27,6 +27,7 @@ from django.db import transaction
 from django.db.models import Prefetch, Value
 
 from opencontractserver.shared.services.authorization import one_of
+from opencontractserver.shared.services.authorization.roles import authored
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
@@ -143,6 +144,8 @@ class UserFeedbackService(BaseService):
         created = user_feedback is None
         if user_feedback is None:
             user_feedback = UserFeedback(commented_annotation=annotation, creator=user)
+        elif not authored(user, user_feedback, PermissionTypes.UPDATE):
+            return ServiceResult.failure(_ANNOTATION_NOT_FOUND_MSG)
         user_feedback.approved = approved
         user_feedback.rejected = rejected
         user_feedback.comment = comment or user_feedback.comment

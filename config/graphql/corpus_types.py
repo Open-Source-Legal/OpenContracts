@@ -2386,6 +2386,11 @@ class CorpusIntelligenceSetupStatusType:
     reference_action_installed: bool = strawberry.field(
         name="referenceActionInstalled", default=None
     )
+    reference_action_missing: bool = strawberry.field(
+        name="referenceActionMissing",
+        description="The reference action can be installed and is not there yet. Ask this before installing it.",
+        default=None,
+    )
     installed_template_names: list[str] = strawberry.field(
         name="installedTemplateNames", default=None
     )

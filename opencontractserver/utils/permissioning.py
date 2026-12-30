@@ -73,7 +73,7 @@ def set_permissions_for_obj_to_user(
     requested = expand_grants(permissions)
     codenames = {action: f"{verb}_{model_name}" for action, verb in VERBS.items()}
     wanted = {name for action, name in codenames.items() if action in requested}
-    with permission_grant_change(instance, user.id):
+    with permission_grant_change(instance):
         held: set[str] = set()
         if not is_new:
             # Serialize replacements on the one row guaranteed to exist even

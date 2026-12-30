@@ -15,7 +15,7 @@ from opencontractserver.annotations.models import (
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import DocumentRelationship
 from opencontractserver.documents.services import DocumentRelationshipService
-from opencontractserver.documents.versioning import delete_document, import_document
+from opencontractserver.documents.versioning import import_document
 from opencontractserver.enrichment import constants as C
 from opencontractserver.enrichment.services import (
     CorpusReferenceService,
@@ -26,6 +26,7 @@ from opencontractserver.enrichment.services.governance_graph_service import (
 )
 from opencontractserver.enrichment.writer import EnrichmentWriter
 from opencontractserver.shared.request_memo import answering
+from opencontractserver.tests.document_history import delete_document
 from opencontractserver.utils.ids import to_global_id
 
 

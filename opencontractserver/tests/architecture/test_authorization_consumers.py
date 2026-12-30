@@ -97,10 +97,7 @@ CHECKED_FOR_THE_USER = {
     # Checked by the lines that follow, or locked after the check.
     f"{_TOOLS}/core_tools/caml_article.py::_apply_caml_article_edit": ["Corpus by id"],
     f"{_TOOLS}/pydantic_ai_tools.py::_check_target_permissions": ["model by id"],
-    f"{_TASKS}/agent_tasks.py::generate_agent_response": [
-        "AgentConfiguration by id",
-        "ChatMessage by id",
-    ],
+    f"{_TASKS}/agent_tasks.py::generate_agent_response": ["ChatMessage by id"],
     f"{_TASKS}/agent_tasks.py::trigger_agent_responses_for_message": [
         "ChatMessage by id"
     ],
@@ -119,6 +116,9 @@ CHECKED_FOR_THE_USER = {
     f"{_TASKS}/doc_tasks.py::retry_document_processing": ["Document by id"] * 2,
     f"{_TASKS}/extract_orchestrator_tasks.py::run_extract": ["Extract by id"],
     f"{_TASKS}/fork_tasks.py::fork_corpus": ["Corpus by id"] * 2,
+    # Of the same import. ``finalize_corpus_import_relationships`` asks again whether the
+    # importer may still add to the corpus (``imports.py::may_still_annotate``).
+    f"{_TASKS}/import_tasks_v2.py::_import_v2_relationships": ["Annotation by id"],
     # Counts what someone wrote, for a badge.
     f"{_TASKS}/badge_tasks.py::check_auto_badges": ["Corpus by id"],
     f"{_TASKS}/badge_tasks.py::_check_badge_criteria": [
@@ -127,7 +127,6 @@ CHECKED_FOR_THE_USER = {
     ],
     # Rows that the same job has just made or read, or made for this person before.
     f"{_TASKS}/corpus_tasks.py::process_corpus_action": ["CorpusActionExecution by id"],
-    f"{_TASKS}/import_tasks_v2.py::_import_v2_relationships": ["Annotation by id"],
     f"{_TASKS}/import_tasks_v2.py::_import_ingestion_sources": [
         "IngestionSource by creator"
     ],

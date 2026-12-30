@@ -125,7 +125,7 @@ def generate_agent_response(
     """
     from django.contrib.auth import get_user_model
 
-    from opencontractserver.agents.models import AgentConfiguration
+    from opencontractserver.agents.services import AgentConfigurationService
     from opencontractserver.conversations.models import ChatMessage
     from opencontractserver.conversations.services import ConversationService
     from opencontractserver.llms.agents.core_agents import (
@@ -149,7 +149,6 @@ def generate_agent_response(
             "conversation__chat_with_corpus",
             "conversation__chat_with_document",
         ).get(pk=source_message_id)
-        agent_config = AgentConfiguration.objects.get(pk=agent_config_id)
         conversation = source_message.conversation
         conversation_id = conversation.pk
         corpus = conversation.chat_with_corpus
@@ -168,6 +167,14 @@ def generate_agent_response(
                 f"{conversation_id} or read its subject; no response generated"
             )
             return {"status": "error", "error": "Conversation not available"}
+
+        agent_config = AgentConfigurationService.get_agent_by_id(user, agent_config_id)
+        if agent_config is None or not agent_config.is_active:
+            logger.info(
+                f"[AgentTask] Agent {agent_config_id} is switched off or not for "
+                f"user {user_id}; no response generated"
+            )
+            return {"status": "error", "error": "Agent configuration not found"}
 
         logger.info(
             f"[AgentTask] Generating response for message {source_message_id} "
@@ -362,10 +369,6 @@ def generate_agent_response(
     except ChatMessage.DoesNotExist:
         logger.error(f"[AgentTask] Source message not found: {source_message_id}")
         return {"status": "error", "error": "Source message not found"}
-
-    except AgentConfiguration.DoesNotExist:
-        logger.error(f"[AgentTask] Agent config not found: {agent_config_id}")
-        return {"status": "error", "error": "Agent configuration not found"}
 
     except Exception as e:
         logger.exception(f"[AgentTask] Unexpected error: {e}")

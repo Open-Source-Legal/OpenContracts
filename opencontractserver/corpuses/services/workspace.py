@@ -99,16 +99,20 @@ class WorkspaceService(BaseService):
                 document instead of a new version.
 
         Returns:
-            The head ``Document`` for the written path.
+            The head ``Document`` for the written path. ``Corpus.DoesNotExist`` if the
+            user may not add to their workspace now.
         """
-        from opencontractserver.corpuses.models import Corpus, CorpusFolder
+        from opencontractserver.corpuses.models import CorpusFolder
         from opencontractserver.documents.versioning import import_document
+        from opencontractserver.shared.services.authorization.imports import (
+            personal_destination,
+        )
 
         stem = _safe_segment(filename_stem or title, fallback="untitled")
         safe_title = _safe_segment(title, fallback=stem)
 
         with transaction.atomic():
-            corpus = Corpus.get_or_create_personal_corpus(user)
+            corpus = personal_destination(user)
 
             folder = None
             path_prefix = ""
