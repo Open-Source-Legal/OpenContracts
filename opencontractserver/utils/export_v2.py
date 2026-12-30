@@ -31,12 +31,14 @@ from opencontractserver.annotations.compact_json import compact_annotation_json
 from opencontractserver.annotations.models import Relationship
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, IngestionSource
-from opencontractserver.extracts.models import Datacell
+from opencontractserver.extracts.models import Column, Datacell
 from opencontractserver.shared.services.authorization.annotations import export_rows
 from opencontractserver.shared.services.authorization.corpus_actions import (
     setups_shown,
 )
 from opencontractserver.shared.services.authorization.corpuses import readable_paths
+from opencontractserver.shared.services.authorization.ethical_walls import fence
+from opencontractserver.shared.services.authorization.sources import unwalled_cells
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.dicts import (
     AgentConfigExport,
@@ -597,7 +599,9 @@ def package_metadata_schema(
         return None
 
     columns_qs = list(
-        fieldset.columns.filter(is_manual_entry=True).order_by("display_order", "id")
+        fieldset.columns.filter(fence(Column, user), is_manual_entry=True).order_by(
+            "display_order", "id"
+        )
     )
     if not columns_qs:
         # Fieldset with no manual-entry columns — still emit the
@@ -634,6 +638,7 @@ def package_metadata_schema(
 
     column_ids = [c.pk for c in columns_qs]
     datacells_qs = Datacell.objects.filter(
+        unwalled_cells(user),
         column_id__in=column_ids,
         document_id__in=doc_ref_by_id.keys(),
         extract__isnull=True,

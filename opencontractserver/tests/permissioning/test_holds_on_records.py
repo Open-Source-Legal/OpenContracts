@@ -52,6 +52,7 @@ from opencontractserver.tests.helpers import execute_as
 from opencontractserver.tests.permissioning.test_private_names import NamesTestCase
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import User
+from opencontractserver.utils.export_v2 import package_metadata_schema
 from opencontractserver.utils.permissioning import (
     set_permissions_for_obj_to_user as grant,
 )
@@ -400,7 +401,7 @@ class CorpusRecordTests(NamesTestCase):
             {name: len(found) for name, found in shown().items() if name != "count"},
             {"values": 2, "values at once": 2, "columns": 2, "awards": 2},
         )
-        barriers.screen("Not theirs", [self.owner], [cells[0], badges[0]])
+        wall = barriers.screen("Not theirs", [self.owner], [cells[0], badges[0]])
         found = shown()
         self.assertEqual(found["values"], ["Term"])
         self.assertEqual(found["values at once"], ["Term"])
@@ -408,6 +409,24 @@ class CorpusRecordTests(NamesTestCase):
         barriers.screen("Nor this", [self.owner], [columns[0]])
         found = shown()
         self.assertEqual((found["columns"], found["count"]), (["Term"], 1))
+        # Its values go along with it, without a wall of their own.
+        wall.delete()
+        found = shown()
+        self.assertEqual(found["values"], ["Term"])
+        self.assertEqual(found["values at once"], ["Term"])
+        self.assertFalse(cells[0].user_can(self.owner, P.READ))
+        self.assertTrue(cells[1].user_can(self.owner, P.READ))
+        package = package_metadata_schema(self.corpus, user=self.owner)
+        assert package is not None
+        self.assertEqual([each["name"] for each in package["columns"]], ["Term"])
+        self.assertEqual(
+            [each["data"] for each in package["datacells"]], [{"value": "Term"}]
+        )
+        done = MetadataService.get_metadata_completion_status(
+            self.owner, self.document.pk, self.corpus.pk
+        )
+        assert done is not None
+        self.assertEqual((done["total_fields"], done["filled_fields"]), (1, 1))
         # As a field of the corpus it is as good as missing.
         fields = execute_as(
             self.owner,

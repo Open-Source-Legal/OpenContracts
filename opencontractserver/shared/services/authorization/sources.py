@@ -11,7 +11,7 @@ from opencontractserver.types.enums import PermissionTypes as P
 
 from .actions import components
 from .corpuses import covered_paths
-from .ethical_walls import fence, walled
+from .ethical_walls import fence, walled, walled_rows
 from .roles import is_creator
 from .standard import (
     authorized,
@@ -137,6 +137,11 @@ def analysis_rows(rows, user, *, corpus_id=None):
     )
 
 
+def unwalled_cells(user) -> Q:
+    """Cells with no wall around them or their column, which goes along with a value."""
+    return fence(Datacell, user) & ~Q(column__in=walled_rows(Column, user))
+
+
 def datacell_details(rows, user):
     """An extract supplies its cells, as far as the document itself can be read.
 
@@ -155,7 +160,7 @@ def datacell_details(rows, user):
     return rows.filter(
         (Q(extract__in=extract_details(user)) & document)
         | (Q(extract__isnull=True) & (metadata | loose)),
-        fence(rows.model, user),
+        unwalled_cells(user),
     )
 
 

@@ -67,7 +67,8 @@ visibility is derived from corpus and document READ.
 
 Protect corpuses and documents, not what hangs off them. A wall around a single
 annotation, folder or thread hides that row wherever it is listed or searched, and says
-nothing about the text of the document or about the rows next to it.
+nothing about the text of the document or about the rows next to it. A folder still shows
+in the address of each document that is filed in it.
 
 **When the corpus is deleted**, its documents stay. Every wall around the corpus is put
 around them first, trash and earlier versions included, and around the extracts, analyses,

@@ -21,6 +21,7 @@ from opencontractserver.shared.services.authorization.ethical_walls import (
     fence,
     walled_rows,
 )
+from opencontractserver.shared.services.authorization.sources import unwalled_cells
 
 # One answer for a field that is missing, elsewhere or hidden.
 NO_SUCH_FIELD = "Column not found, or it does not belong to corpus metadata schema"
@@ -137,7 +138,7 @@ class MetadataService(BaseService):
             qs = cls.values(
                 document_id=document_id,
                 column__fieldset=corpus.metadata_schema,
-            ).filter(fence(Datacell, user))
+            ).filter(unwalled_cells(user))
 
             if manual_only:
                 qs = qs.filter(column__is_manual_entry=True)
@@ -205,7 +206,7 @@ class MetadataService(BaseService):
         qs = cls.values(
             document_id__in=readable_doc_ids,
             column__fieldset=schema,
-        ).filter(fence(Datacell, user))
+        ).filter(unwalled_cells(user))
 
         if manual_only:
             qs = qs.filter(column__is_manual_entry=True)
@@ -255,7 +256,7 @@ class MetadataService(BaseService):
             }
 
         # Force evaluation once to avoid multiple queries
-        columns = list(corpus.metadata_schema.columns.filter(is_manual_entry=True))
+        columns = list(cls.get_corpus_metadata_columns(user, corpus_id))
         total_fields = len(columns)
 
         if total_fields == 0:
