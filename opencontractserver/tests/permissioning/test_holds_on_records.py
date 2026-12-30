@@ -6,14 +6,16 @@ others: what a service writes besides, or for a reason of its own.
 
 from io import BytesIO
 from typing import ClassVar
+from unittest.mock import patch
 from zipfile import ZipFile
 
+from asgiref.sync import async_to_sync
 from django.core.files.base import ContentFile
 from django.db import transaction
 from django.test import override_settings
 from walls import barriers
 
-from opencontractserver.agents.memory import read_memory
+from opencontractserver.agents.memory import get_memory_for_injection, read_memory
 from opencontractserver.agents.services import CorpusMemoryService
 from opencontractserver.badges.models import Badge, UserBadge
 from opencontractserver.conversations.models import (
@@ -205,6 +207,14 @@ class CorpusRecordTests(NamesTestCase):
         )
         self.assertFalse(edit(self.colleague))
         self.assertTrue(CorpusMemoryService.can_read_shared(self.owner, self.corpus))
+        # Nor does an agent get it, that works for them.
+        for user, text in ((self.colleague, ""), (self.owner, "Ask for the annex.")):
+            # It would close the connection that the test runs on.
+            with patch("channels.db.close_old_connections"):
+                given = async_to_sync(get_memory_for_injection)(
+                    self.corpus, reader_id=user.pk
+                )
+            self.assertEqual(given, text)
         # Personal memory is about nobody else.
         self.assertIsNotNone(
             CorpusMemoryService.get_memory(

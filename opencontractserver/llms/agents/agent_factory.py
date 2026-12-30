@@ -170,25 +170,18 @@ async def _inject_corpus_memory(corpus_obj, config) -> None:
         config: The AgentConfig whose computed context will be extended.
     """
     try:
-        from asgiref.sync import sync_to_async
-
         from opencontractserver.agents.memory import (
             format_memory_for_prompt,
             get_memory_for_injection,
         )
-        from opencontractserver.agents.services import CorpusMemoryService
 
         query = config.system_prompt or ""
-        readers: list[int | None] = []
-        if await sync_to_async(CorpusMemoryService.can_read_shared)(
-            config.user_id, corpus_obj
-        ):
-            readers.append(None)
+        readers = [None]
         if await _may_receive_personal_memory(config):
             readers.append(config.user_id)
         for owner_id in readers:
             memory_content = await get_memory_for_injection(
-                corpus_obj, query=query, owner_id=owner_id
+                corpus_obj, query=query, owner_id=owner_id, reader_id=config.user_id
             )
             if memory_content:
                 config.add_computed_context(

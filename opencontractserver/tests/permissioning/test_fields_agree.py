@@ -9,6 +9,9 @@ from opencontractserver.annotations.models import (
     AuthorityNamespace,
     CorpusReference,
 )
+from opencontractserver.constants.corpus_actions import (
+    INTELLIGENCE_SETUP_TEMPLATE_NAMES,
+)
 from opencontractserver.conversations.models import (
     Conversation,
     ConversationTypeChoices,
@@ -82,11 +85,17 @@ class FieldsAgreeTests(NamesTestCase):
 
     def test_which_parts_of_the_bundle_a_corpus_has(self):
         """They are corpus actions, and seen by whoever sees those."""
-        name = "Document Summary Generator"
-        template = CorpusActionTemplate.objects.filter(is_active=True).first()
-        assert template is not None
+        template, _ = CorpusActionTemplate.objects.update_or_create(
+            name=INTELLIGENCE_SETUP_TEMPLATE_NAMES[0],
+            defaults={
+                "is_active": True,
+                "task_instructions": "Look",
+                "trigger": CorpusActionTrigger.ADD_DOCUMENT,
+                "creator": self.owner,
+            },
+        )
         CorpusAction.objects.create(
-            name=name,
+            name="Describe",
             corpus=self.corpus,
             source_template=template,
             task_instructions="Look",
