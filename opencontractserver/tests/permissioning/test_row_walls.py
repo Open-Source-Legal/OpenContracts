@@ -461,6 +461,44 @@ class ManyRowsTests(PolicyCase):
         after = answers()
         self.assertFalse(after["reviewer", value, P.UPDATE])
         self.assertTrue(after["reviewer", value, P.DELETE])
+        # The value stays when the document goes to the trash, and nobody changes it there.
+        self.corpus.remove_document(document=document, user=self.owner)
+        trashed = answers()
+        for user in people:
+            self.assertFalse(trashed[user.username, value, P.DELETE])
+        self.assertTrue(can(self.owner, stored(cells[value]), P.READ))
+
+    def test_values_of_many_documents_take_no_more_queries(self):
+        """Each is of a document of its own."""
+        metadata, _ = Fieldset.objects.get_or_create(
+            corpus=self.corpus, defaults={"name": "Fields", "creator": self.owner}
+        )
+        column = Column.objects.create(
+            name="Term", fieldset=metadata, output_type="str", creator=self.owner
+        )
+        costs = []
+        for count in (2, 6):
+            pks = []
+            for number in range(count):
+                document, *_ = self.corpus.add_document(
+                    document=Document.objects.create(
+                        title=f"{count}-{number}", creator=self.owner
+                    ),
+                    user=self.owner,
+                )
+                pks.append(
+                    Datacell.objects.create(
+                        column=column,
+                        document=document,
+                        data_definition="str",
+                        creator=self.owner,
+                    ).pk
+                )
+            cells = list(Datacell.objects.filter(pk__in=pks))
+            held: list[Any] = []
+            costs.append(self.queries(lambda: held.append(rights(cells, self.owner))))
+            self.assertTrue(all(P.UPDATE in held[0][pk] for pk in pks))
+        self.assertEqual(costs[0], costs[1])
 
     def test_the_query_for_changes_agrees_with_the_check(self):
         made = self.variants()
