@@ -306,6 +306,20 @@ class LiteSeedTests(TestCase):
             {personal.pk: "My-Documents", leases.pk: "Leases", second.pk: "Leases-2"},
         )
 
+    def test_a_corpus_that_cannot_be_saved_does_not_stop_the_start(self):
+        owner = get_user_model().objects.create_user("slug-owner", password="x")
+        personal = Corpus.objects.get(creator=owner, is_personal=True)
+        broken = Corpus.objects.create(title="Broken", creator=owner)
+        Corpus.objects.filter(pk=broken.pk).update(preferred_llm="gone:model")
+        Corpus.objects.filter(creator=owner).update(slug=None)
+
+        with self.assertLogs(seeds.logger, "ERROR") as logs:
+            seeds.assign_missing_slugs()
+
+        self.assertIn(f"corpuses.Corpus {broken.pk}", logs.output[0])
+        slugs = dict(Corpus.objects.filter(creator=owner).values_list("pk", "slug"))
+        self.assertEqual(slugs, {personal.pk: "My-Documents", broken.pk: None})
+
     @staticmethod
     def _snapshot() -> dict:
         return {
