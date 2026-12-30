@@ -5305,10 +5305,10 @@ react-transition-group@^4.3.0:
     loose-envify "^1.4.0"
     prop-types "^15.6.2"
 
-react-virtualized-auto-sizer@^2.0.4:
-  version "2.0.4"
-  resolved "https://registry.yarnpkg.com/react-virtualized-auto-sizer/-/react-virtualized-auto-sizer-2.0.4.tgz#cd7e4f98121a4e367ba978fa1f919d442157b805"
-  integrity sha512-OgkJ2qCvm7ahHpkiHwHyRz9n1nSLr+U1Tz1xewtXF++KKwLt5X7tcuQA8dmsL2RPpEhB3Uz8jtSNSZ86Mx/lEQ==
+react-virtualized-auto-sizer@^2.0.5:
+  version "2.0.5"
+  resolved "https://registry.yarnpkg.com/react-virtualized-auto-sizer/-/react-virtualized-auto-sizer-2.0.5.tgz#0aeb5cd9e976da5d2d06c4910cd9ac592be1fdb9"
+  integrity sha512-sfvspLcvX4RWfFlgboGxJRoUPykMvEKMSftgK2EQDQuqdB3pS8VAX/aDaEopug5kBVozvhhbn/iLjNfer58Vrw==
 
 react-window@^2.5.7:
   version "2.5.7"
