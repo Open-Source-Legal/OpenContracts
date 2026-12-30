@@ -7,8 +7,9 @@ query changes and no query is added. With it on, one short query finds out what
 walls take away from the user (:func:`_taken_away`). Where that is nothing, the
 queries stay as they are too.
 
-``standard.authorized`` and ``standard.can_access`` call in here, so every
-visibility rule built on them inherits walls. Two kinds of rule need more:
+``policies`` asks about the wall around the row itself, for every model and action.
+``standard.authorized`` and ``standard.can_access`` call in here for what a rule asks about
+parents, so every rule built on them inherits walls. Two kinds of rule need more:
 
 * a rule that lets membership of a readable corpus stand in for READ on the
   document starts from ``corpuses.covered_paths``, which applies the wall

@@ -146,10 +146,8 @@ def _needs_tree_walk(query: Query) -> bool:
 class PermissionedTreeQuerySet(UserCanMixin, TreeQuerySet):
     """Tree-aware queryset that exposes the standard ``user_can`` surface.
 
-    ``user_can`` is inherited from ``UserCanMixin`` (delegates to
-    ``can_access``). See ``BaseVisibilityManager.user_can`` for the
-    contract — both surfaces converge on the same logic so that filter
-    (``visible_to_user``) and check (``user_can``) decisions stay aligned.
+    Both ``user_can``, from ``UserCanMixin``, and ``visible_to_user`` ask the model's policy
+    (``shared/services/authorization/policies.py``).
     """
 
     def visible_to_user(self, user: Any) -> "PermissionedTreeQuerySet":

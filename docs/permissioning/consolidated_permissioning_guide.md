@@ -158,7 +158,11 @@ manage ingestion sources, change a corpus action or delete a column of an extrac
 whatever has been granted. Upload tokens are for the creator and superusers. All of this
 stops at a wall, and at a legal hold on UPDATE, whatever right it takes itself
 (`roles.py::owned_rows`, `authored`). Only taking an upload token back works under a hold,
-because the hold does not stop the uploads that the token lets in. The short description and the icon of a corpus are not
+because the hold does not stop the uploads that the token lets in. A token works for as long
+as whoever issued it could issue it (`CorpusAccessToken.why_invalid`): not after they were
+deactivated, lost the corpus or the role, or were walled off. An upload that names no corpus
+goes to the personal corpus of the user by the same rule as any other
+(`imports.py::personal_destination`). The short description and the icon of a corpus are not
 reserved: `updateCorpus` changes them for anyone with UPDATE. The article editor on the
 corpus page uploads `Readme.CAML` to the path of the article
 (`document_imports/services.py::_article_path`), so the rules for uploads apply to it instead:
@@ -177,7 +181,7 @@ for a row at hand,
 | Read a row that belongs to no corpus | READ on the document itself. Visitors get annotations made by the parser only |
 | Create in a corpus | READ on the document itself, READ and CREATE on the corpus |
 | Change, delete | the right on the document **and** on the corpus |
-| Private to an analysis or extract | also the same right on that, unless the user made the row |
+| Private to an analysis or extract | also the same right on that. Whoever made a result of an analysis does not need it |
 | Structural (made by the parser) | READ on the document, or on any corpus in which the document is current, also if the row names no corpus. Only superusers can change it or comment on it |
 | Images of an annotation | READ on the annotation. Visitors get those of structural ones only |
 
@@ -196,7 +200,9 @@ Two pairs of fields look alike and mean different things:
 
 - **`created_by_analysis` and `created_by_extract` make a row private** to whoever can
   read that analysis or extract. They are set on results of extracts, of external
-  analyzers, and of a run on a document outside a corpus. A row has one or the other.
+  analyzers, and of a run on a document outside a corpus. A row has one or the other. What
+  an extract quotes is in the name of whoever set the run off, for instance with an upload,
+  and follows the extract for that person too.
 - **`analysis` only chooses a view.** What a built-in analyzer or the enrichment writes
   into a corpus belongs to the corpus. Every reader of the corpus can find it, even if
   the analysis itself is private.
@@ -282,7 +288,9 @@ set and row that carries it
 - Rights can go while a job waits in a queue. So the jobs that run an analyzer, send
   documents to an external one, store what that one reports, delete or publish an analysis,
   or embed a corpus again ask for them once more (`AnalysisLifecycleService.still_allowed`, `deletable` and
-  `publishable`). A run started by a corpus action rests on the rights of whoever set the
+  `publishable`). So do those that write the annotations of an import when the parser is
+  done (`imports.py::may_still_annotate`), run discovery for an administrator, or let a
+  mentioned agent answer. A run started by a corpus action rests on the rights of whoever set the
   action up. A refused run ends as failed. A document that has left the corpus, or that
   the person cannot read any more, is left out, and the import log of the analysis names it.
 - Making an analysis public takes a superuser who can read it.
@@ -357,8 +365,9 @@ conversation, by its author, and by a grant on it. Whoever can read a message ma
 copy to their own workspace. Starting a thread takes READ on what it is about.
 
 Editing a message takes READ on the conversation, and CRUD on the message or owning the
-conversation or, for a thread, its corpus or document. Moderators cannot edit messages, and
-nobody edits the answer of an agent.
+conversation or, for a thread, its corpus or document (`discussions.py::can_edit_message`).
+Moderators cannot edit messages, and nobody edits the answer of an agent. A legal hold stops
+all of them (`discussions.py::can_remove`, `can_moderate`).
 
 **Moderating a thread** is for superusers, its creator while what it is about is open to
 them, the owner of its corpus or document, and a `CorpusModerator` with the power for that action (`lock_threads`,
@@ -440,7 +449,8 @@ changing it takes CRUD there. While an agent is switched off, only those who may
 see it, so that they can switch it on again (`discovery.py::agents_shown`). Nobody can use
 it: code that starts, mentions or picks an agent asks for `is_active` as well.
 
-**Memory.** The memory of a corpus is read with the corpus and changed with CRUD on it.
+**Memory.** The memory of a corpus is read with the corpus and changed with CRUD on it. A wall
+around the document that holds it counts as well (`corpuses.py::can_read_memory`).
 Personal memory is for one person. An agent gets it only in a chat nobody else can read,
 and an MCP client only when signed in as that person. History is for whoever may change
 the memory (`agents/services/corpus_memory_service.py`).
@@ -552,14 +562,16 @@ that a service has just returned for this user, or add `ethical_walls.py::scope_
    two tables next to the model, as in `CorpusUserObjectPermission` and
    `CorpusGroupObjectPermission`. Without them a grant has no effect.
 2. Add an entry to `POLICIES`, with `STANDARD` if that is the rule, and
-   `grants=False` if grants on the row itself give nothing. If a service decides instead,
+   `grants=False` if grants on the row itself give nothing. Without `change` nobody changes
+   its rows. Name in `asks` the fields whose rights that function asks about, so that a page
+   loads them at once. If a service decides instead,
    or nobody ever asks for a row, say so in `DECIDED_ELSEWHERE` next to it;
    `tests/architecture/test_policy_register.py` fails for a model in neither. Do not override
    `visible_to_user` or `user_can`; `tests/architecture/test_policy_ownership.py` fails
    if you do.
 3. Add a row to `build_rows` in `tests/permissioning/test_policies.py`. It checks that
    the list and the check agree for every kind of user, with a public corpus and behind
-   a wall.
+   a wall. `test_row_walls.py` puts a hold around it.
 4. If its rows are about a matter but keep rights of their own, add it to
    `ethical_walls.py::_ABOUT_A_MATTER`.
 
@@ -572,7 +584,7 @@ For a model whose rule reads no grants, such as an annotation or a label, it wri
 nothing (`policies.py::takes_grants`). `python manage.py remove_unread_grants` deletes
 what earlier versions wrote there.
 Make direct writes to the grant tables inside
-`shared/grant_cache.py::permission_grant_change`, with `groups=True` for a group grant.
+`shared/grant_cache.py::permission_grant_change`.
 After changing the creator or the public flag of a loaded row, load it again before you
 check it.
 
@@ -597,4 +609,6 @@ Grants are remembered for the HTTP request being answered. See
 
 `opencontractserver/tests/permissioning/` holds the rules as tests. Start with
 `test_policies.py` (every model against every kind of user) and
-`test_authorization_invariants.py`. See [testing permissions](testing_permissions.md).
+`test_authorization_invariants.py`. A mutation that changes or deletes a row goes into the
+table of `test_mutations_follow_checks.py`, which runs it once while the check says yes and
+once while it says no. See [testing permissions](testing_permissions.md).

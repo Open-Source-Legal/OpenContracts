@@ -409,8 +409,9 @@ Documents uploaded via workers are owned by the **corpus creator**, not the work
 
 ### Deactivation
 
-- **Revoking a token** (`is_active=False`) immediately prevents that token from authenticating. Existing uploads already in the queue continue processing.
+- **Revoking a token** (`is_active=False`) immediately prevents that token from authenticating. Uploads that are still in the queue fail, and can be pushed again under a live token.
 - **Deactivating a worker account** (`is_active=False`) implicitly invalidates all of its tokens. Any authentication attempt with any of the account's tokens will be rejected.
+- **A token ends with its issuer**: once whoever made it is deactivated, or no longer owns the corpus or is a superuser, it stops working. Issue a new one. Tokens from before the issuer was kept are not affected.
 
 ---
 

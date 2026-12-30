@@ -21,8 +21,7 @@ Two mixins, two signatures:
   contract (``Corpus``, ``CorpusFolder``).
 
 Also exports :func:`resolve_user_for_user_can` — the shared int/str-id →
-``User`` resolver used by every per-model ``user_can`` override and by the
-``can_access`` body. Centralising it here removes the ~40 lines of
+``User`` resolver used by the policies. Centralising it here removes the ~40 lines of
 duplicated resolution boilerplate that previously lived in every manager
 (see Claude review on PR #1663) and ensures the int/str/None/AnonymousUser
 contract stays consistent across surfaces.
@@ -110,9 +109,8 @@ def is_deactivated(user: Any) -> bool:
 class UserCanMixin:
     """Delegating ``user_can(user, instance, permission)`` for managers/querysets.
 
-    The actual authorization body lives in
-    ``shared/services/authorization/standard.py::can_access``; we import
-    it lazily inside the method to avoid pulling that module — which calls
+    The model's policy answers (``shared/services/authorization/policies.py::can``); we
+    import it lazily inside the method to avoid pulling that module — which calls
     ``get_user_model()`` at import time via the GraphQL middleware — into
     the early ``shared.Models`` ⇄ ``users.models`` startup chain.
 
