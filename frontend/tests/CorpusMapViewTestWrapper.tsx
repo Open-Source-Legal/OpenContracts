@@ -18,9 +18,9 @@ export const CORPUS_MAP_TEST_CORPUS_ID = "Q29ycHVzVHlwZToxMjM=";
  * seeded into the `corpusMapPin` reactive var the same way CentralRouteManager
  * Phase 2 would, so the focus is applied on first paint.
  *
- * The view is wrapped in a fixed-size flex box. In the app its ancestors have
- * only a minimum height, which `fixedHeight={false}` mirrors: a height of 100%
- * does not resolve there.
+ * The view is wrapped in a fixed-size flex box. `fixedHeight={false}` gives it
+ * only a minimum height, where a height of 100% does not resolve; it does not in
+ * the app either (see CorpusMapView's MapPage).
  *
  * Per CLAUDE.md pitfall #16, the `.ct.tsx` imports this component in its own
  * import statement, separate from the exported constant / helper imports.

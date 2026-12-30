@@ -89,8 +89,7 @@ class LiteMapTilesTests(SimpleTestCase):
                     [
                         sys.executable,
                         "-c",
-                        "from config.settings import lite; "
-                        "print('openstreetmap' in str(lite.SECURE_CSP_DIRECTIVES))",
+                        "from config.settings import lite; print(lite.SECURE_CSP_DIRECTIVES)",
                     ],
                     cwd=REPO_ROOT,
                     env=lite_environment(Path(data_dir), **chosen),
@@ -99,7 +98,9 @@ class LiteMapTilesTests(SimpleTestCase):
                     timeout=_BOOTSTRAP_TIMEOUT_SECONDS,
                 )
                 self.assertEqual(completed.returncode, 0, completed.stderr)
-                self.assertEqual(completed.stdout.splitlines()[-1], str(expected))
+                policy = completed.stdout.splitlines()[-1]
+                self.assertIn("img-src", policy)
+                self.assertEqual("openstreetmap" in policy, expected)
 
 
 class LitePathSettingsTests(SimpleTestCase):
