@@ -18,4 +18,6 @@
   policy stopped the Word viewer's WebAssembly, which left the page blank, and the
   map's OpenStreetMap tiles. `config/settings/lite.py` allows both:
   `'wasm-unsafe-eval'` (not JavaScript's `eval`) and
-  `https://*.tile.openstreetmap.org`, which is contacted only while a map is open.
+  `https://*.tile.openstreetmap.org`. OpenStreetMap is contacted only while a map
+  is open, and can then tell which area the map shows
+  (`docs/configuration/lite_profile.md`).

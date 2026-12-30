@@ -151,10 +151,15 @@ Django serves the page here, so its Content-Security-Policy decides what the
 frontend may do; behind the frontend container it does not apply to the page.
 `config/settings/lite.py` adds what the frontend needs to `base.py`'s policy:
 `blob:` for PDFs from the browser's own copy, WebAssembly for the Word viewer,
-and two outside hosts, Google Fonts and OpenStreetMap. The map tiles are fetched
-only while a map is open; OpenStreetMap then sees which area is looked at, but no
-documents. Something new in the frontend that loads from another host or runs
-code in a new way needs an entry there.
+and two outside hosts, Google Fonts and OpenStreetMap. Something new in the
+frontend that loads from another host or runs code in a new way needs an entry
+there.
+
+**A map tells OpenStreetMap where its places are.** Tiles are fetched only while
+a map is open, and no text of a document is sent. But a corpus's map opens zoomed
+to the places found in its documents, so the tiles it asks for, together with the
+computer's IP address, reveal that area. If that is confidential, do not open the
+map, or remove the host from the policy: the places are then shown on an empty map.
 
 ## Configuration
 
