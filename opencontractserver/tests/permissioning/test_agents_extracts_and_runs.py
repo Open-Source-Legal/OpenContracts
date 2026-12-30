@@ -17,11 +17,13 @@ from opencontractserver.annotations.services import (
     RelationshipService,
 )
 from opencontractserver.constants.corpus_branding import CORPUS_BRANDING_AGENT_TOOLS
+from opencontractserver.conversations.models import Conversation
 from opencontractserver.corpuses.services.branding import _generate_readme
 from opencontractserver.corpuses.services.corpus_groups import CorpusGroupService
 from opencontractserver.enrichment import constants as enrichment
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.extracts.services import ExtractService, MetadataService
+from opencontractserver.llms.tools.moderation_tools import add_thread_message
 from opencontractserver.shared.services.authorization.corpus_actions import (
     can_use_resource,
 )
@@ -248,6 +250,51 @@ class InactiveAgentTests(NamesTestCase):
                 self.manager, title="G", default_agent_pk=agent.pk
             ).ok
         )
+
+    def test_a_corpus_group_keeps_a_default_that_was_switched_off(self):
+        """The form sends the agent along when somebody changes the title only."""
+        agent = self.of_corpus
+        create, update = (
+            CorpusGroupService.create_group,
+            CorpusGroupService.update_group,
+        )
+        group = create(self.manager, title="G", default_agent_pk=agent.pk).value
+        other = create(self.manager, title="Other").value
+        assert group is not None and other is not None
+        self.assertTrue(self.switch(self.manager, agent, False))
+        group.refresh_from_db()
+        saved = update(self.manager, group, title="H", default_agent_pk=agent.pk)
+        self.assertTrue(saved.ok, saved.error)
+        group.refresh_from_db()
+        self.assertEqual((group.title, group.default_agent), ("H", agent))
+        chosen = update(self.manager, other, default_agent_pk=agent.pk)
+        self.assertFalse(chosen.ok)
+        self.assertIn("not active", chosen.error)
+
+    def test_nobody_posts_in_its_name(self):
+        """In a chat, the tool takes any agent that the person can see."""
+        thread = Conversation.objects.create(
+            title="T",
+            creator=self.owner,
+            chat_with_corpus=self.corpus,
+            conversation_type="thread",
+        )
+
+        def post():
+            return add_thread_message(
+                thread_id=thread.pk,
+                content="x",
+                agent_config_id=self.of_corpus.pk,
+                creator_id=self.manager.pk,
+            )
+
+        self.assertTrue(self.switch(self.manager, self.of_corpus, False))
+        with self.assertRaisesRegex(ValueError, "not active"):
+            post()
+        self.assertFalse(thread.chat_messages.exists())
+        self.assertTrue(self.switch(self.manager, self.of_corpus, True))
+        post()
+        self.assertEqual(thread.chat_messages.get().agent_configuration, self.of_corpus)
 
     @override_settings(WALLS_ENFORCE_WALLS=True)
     def test_a_wall_hides_it_from_its_manager(self):

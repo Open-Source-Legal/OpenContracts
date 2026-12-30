@@ -450,6 +450,8 @@ def add_thread_message(
         raise ValueError(
             f"AgentConfiguration with id={agent_config_id} does not exist."
         )
+    if not agent_config.is_active:  # Whoever manages it can see and so name it.
+        raise ValueError(f"AgentConfiguration with id={agent_config_id} is not active.")
 
     # Create message with LLM type and agent attribution
     # Note: We set _skip_signals to prevent triggering additional corpus actions
