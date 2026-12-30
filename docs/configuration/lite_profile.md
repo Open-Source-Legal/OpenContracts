@@ -158,8 +158,9 @@ there.
 **A map tells OpenStreetMap where its places are.** Tiles are fetched only while
 a map is open, and no text of a document is sent. But a corpus's map opens zoomed
 to the places found in its documents, so the tiles it asks for, together with the
-computer's IP address, reveal that area. If that is confidential, do not open the
-map, or remove the host from the policy: the places are then shown on an empty map.
+computer's IP address, reveal that area. If that is confidential, set
+`LITE_MAP_TILES=false`: the frontend then asks for no tiles, the policy blocks
+them, and the places are shown on an empty background.
 
 ## Configuration
 
@@ -179,6 +180,7 @@ map, or remove the host from the policy: the places are then shown on an empty m
 | `DJANGO_ALLOWED_HOSTS` | loopback | Other host names the server is opened at; loopback always works |
 | `DJANGO_ADMIN_URL` | `django-admin/` | Path of the Django admin |
 | `LITE_BEHIND_TLS_PROXY` | `false` | Trust `X-Forwarded-Proto` and require HTTPS for cookies |
+| `LITE_MAP_TILES` | `true` | Draw maps on OpenStreetMap's tiles, which tells it the area a map shows |
 | `TELEMETRY_ENABLED` | `false` | Send usage statistics to PostHog; the first-start dialog then lists them. Daily counts are included only if it is on at the first start |
 | `OC_LITE_BIND` / `OC_LITE_PORT` | `127.0.0.1` / `8000` | Where `lite.yml` publishes the container |
 

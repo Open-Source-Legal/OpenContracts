@@ -56,6 +56,7 @@ def env_config(request):
         # For the first-start dialog: not the hosted demo, and what it sends.
         "REACT_APP_LOCAL_INSTALL": True,
         "REACT_APP_USAGE_STATISTICS": settings.TELEMETRY_ENABLED,
+        "REACT_APP_MAP_TILES": getattr(settings, "LITE_MAP_TILES", True),
     }
     response = HttpResponse(
         f"window._env_ = {json.dumps(config)};\n"

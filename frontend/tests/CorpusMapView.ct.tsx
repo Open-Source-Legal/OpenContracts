@@ -89,6 +89,25 @@ test("CorpusMapView renders corpus pins and reveals corpus documents on click", 
   await docScreenshot(page, "corpus--map-view--with-pins");
 });
 
+test("CorpusMapView fills the page where only a minimum height is given", async ({
+  mount,
+  page,
+}) => {
+  await mount(
+    <CorpusMapViewTestWrapper
+      mocks={[geoMock([FRANCE_PIN]), geoMock([FRANCE_PIN])]}
+      fixedHeight={false}
+    />
+  );
+
+  await expect(page.locator(".leaflet-marker-icon")).toHaveCount(1, {
+    timeout: 20000,
+  });
+  const map = await page.locator(".leaflet-container").boundingBox();
+  // What the 640px leave after the page's header and its padding.
+  expect(map?.height).toBeGreaterThan(300);
+});
+
 test("CorpusMapView shows the empty state pointing at the Location Tagger agent", async ({
   mount,
   page,

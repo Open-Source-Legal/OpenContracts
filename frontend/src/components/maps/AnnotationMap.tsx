@@ -35,6 +35,7 @@ import {
   MAP_TILE_ATTRIBUTION,
   MAP_TILE_URL_TEMPLATE,
 } from "../../assets/configurations/constants";
+import { useEnv } from "../hooks/UseEnv";
 import { bandZoomRange, coarsestBand, labelTypeForZoom } from "./zoomBands";
 import { AnnotationMapProps, GeographicAnnotationPin } from "./types";
 import { pluralizeDocuments } from "../../utils/formatters";
@@ -381,6 +382,7 @@ export const AnnotationMap: React.FC<AnnotationMapProps> = ({
   fitToPins = false,
   focusPinName,
 }) => {
+  const { REACT_APP_MAP_TILES } = useEnv();
   const [currentZoom, setCurrentZoom] = useState<number>(zoom);
   const [selectedPin, setSelectedPin] =
     useState<GeographicAnnotationPin | null>(null);
@@ -434,10 +436,12 @@ export const AnnotationMap: React.FC<AnnotationMapProps> = ({
         fadeAnimation={!reducedMotion}
         worldCopyJump
       >
-        <TileLayer
-          url={MAP_TILE_URL_TEMPLATE}
-          attribution={MAP_TILE_ATTRIBUTION}
-        />
+        {REACT_APP_MAP_TILES && (
+          <TileLayer
+            url={MAP_TILE_URL_TEMPLATE}
+            attribution={MAP_TILE_ATTRIBUTION}
+          />
+        )}
         <ClusteredMarkers pins={visiblePins} onPinClick={handlePinClick} />
         <ViewportReporter
           onBoundsChange={onBoundsChange}

@@ -32,6 +32,12 @@ export interface EnvConfig {
   REACT_APP_LOCAL_INSTALL: boolean;
   /** Whether the local install's server sends usage statistics. */
   REACT_APP_USAGE_STATISTICS: boolean;
+  /**
+   * Whether maps fetch their background from OpenStreetMap, which then knows the
+   * area they show. On unless the server says otherwise (the lite profile's
+   * `LITE_MAP_TILES`).
+   */
+  REACT_APP_MAP_TILES: boolean;
 }
 
 function toBoolean(value: unknown): boolean {
@@ -92,5 +98,6 @@ export function getRuntimeEnv(): EnvConfig {
     ),
     REACT_APP_LOCAL_INSTALL: toBoolean(winEnv["REACT_APP_LOCAL_INSTALL"]),
     REACT_APP_USAGE_STATISTICS: toBoolean(winEnv["REACT_APP_USAGE_STATISTICS"]),
+    REACT_APP_MAP_TILES: toBoolean(winEnv["REACT_APP_MAP_TILES"] ?? true),
   };
 }
