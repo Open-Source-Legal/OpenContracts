@@ -101,6 +101,16 @@ class RowWallTests(PolicyCase):
                 self.assertEqual(self.answers(self.owner, row, P.UPDATE), {False})
                 wall.delete()
 
+    def views_of(self, row) -> dict[str, tuple[Any, Any]]:
+        model, corpus_id, me = type(row), row.corpus_id, self.owner
+        ways = {
+            "document": lambda: document_rows(model, row.document, corpus_id, me),
+            "corpus": lambda: corpus_rows(model, me, corpus_id),
+            "search in a corpus": lambda: retrievable(model, me, corpus_id=corpus_id),
+            "search": lambda: retrievable(model, me),
+        }
+        return {f"{model.__name__}, {name}": (row, way) for name, way in ways.items()}
+
     def views(self) -> dict[str, tuple[Any, Any]]:
         """Where a row shows with its corpus or its document: the row, and what is there."""
         note, link, clause, tie, folder = (
@@ -136,24 +146,7 @@ class RowWallTests(PolicyCase):
             ),
         }
         for row in (clause, tie):
-            model, name = type(row), type(row).__name__
-            views |= {
-                f"{name}, document": (
-                    row,
-                    lambda m=model, r=row: document_rows(
-                        m, r.document, r.corpus_id, me
-                    ),
-                ),
-                f"{name}, corpus": (
-                    row,
-                    lambda m=model, r=row: corpus_rows(m, me, r.corpus_id),
-                ),
-                f"{name}, search in a corpus": (
-                    row,
-                    lambda m=model, r=row: retrievable(m, me, corpus_id=r.corpus_id),
-                ),
-                f"{name}, search": (row, lambda m=model: retrievable(m, me)),
-            }
+            views |= self.views_of(row)
         return views
 
     @enforced
