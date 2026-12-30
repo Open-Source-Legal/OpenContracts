@@ -210,7 +210,7 @@ class ManyDocumentsTests(NamesTestCase):
             )
         with CaptureQueriesContext(connection) as captured:
             found = search_corpus(
-                self.corpus.slug, "tenant", granularity="passage", user=self.owner
+                str(self.corpus.slug), "tenant", granularity="passage", user=self.owner
             )
         self.assertEqual(len(found["results"]), 1)
         lookups = [

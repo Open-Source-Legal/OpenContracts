@@ -5,6 +5,7 @@ others: what a service writes besides, or for a reason of its own.
 """
 
 from io import BytesIO
+from typing import ClassVar
 from zipfile import ZipFile
 
 from django.core.files.base import ContentFile
@@ -56,6 +57,12 @@ enforced = override_settings(WALLS_ENFORCE_WALLS=True)
 
 @enforced
 class DiscussionTests(NamesTestCase):
+    moderator: ClassVar[User]
+    root: ClassVar[User]
+    thread: ClassVar[Conversation]
+    message: ClassVar[ChatMessage]
+    everyone: ClassVar[tuple[User, ...]]
+
     @classmethod
     def setUpTestData(cls):
         super().setUpTestData()

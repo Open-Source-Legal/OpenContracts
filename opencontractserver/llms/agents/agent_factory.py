@@ -179,7 +179,7 @@ async def _inject_corpus_memory(corpus_obj, config) -> None:
         from opencontractserver.agents.services import CorpusMemoryService
 
         query = config.system_prompt or ""
-        readers = []
+        readers: list[int | None] = []
         if await sync_to_async(CorpusMemoryService.can_read_shared)(
             config.user_id, corpus_obj
         ):

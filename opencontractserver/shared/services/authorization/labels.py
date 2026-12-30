@@ -16,6 +16,8 @@ the set.
 An ethical wall around the corpus or the label set still applies to both.
 """
 
+from typing import Any
+
 from django.db.models import Exists, F, OuterRef, Q
 
 from opencontractserver.annotations.models import (
@@ -250,7 +252,7 @@ def label_reaches_beyond(user, label, action):
     corpuses = authorized_rows(Corpus, user, action)
     in_corpus = Q(corpus__in=corpuses.without_tree_fields())
     in_scope = in_corpus | Q(corpus__isnull=True)
-    own = may_change(user, action)
+    own: Any = may_change(user, action)
     own_links = in_scope & Q(source_document__in=documents)
     own_links &= Q(target_document__in=documents)
     if action == P.UPDATE:

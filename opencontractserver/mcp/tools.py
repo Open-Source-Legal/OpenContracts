@@ -454,7 +454,7 @@ def search_corpus(
         if query_vector:
             try:
                 passages = list(
-                    ann_qs.search_by_embedding(  # type: ignore[attr-defined]
+                    ann_qs.search_by_embedding(
                         query_vector, embedder_path, top_k=candidate_k
                     )
                 )
