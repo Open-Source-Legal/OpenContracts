@@ -25,7 +25,6 @@ from opencontractserver.shared.services.authorization.sources import (
 )
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.celery_tasks import get_extract_task_by_name
-from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 logger = logging.getLogger(__name__)
 
@@ -218,8 +217,6 @@ def run_extract(extract_id: Optional[str | int], user_id: str | int):
                     creator_id=user_id,
                     document_id=document_id,
                 )
-
-                set_permissions_for_obj_to_user(user_id, cell, [PermissionTypes.CRUD])
 
                 # Add data cell to tracking
                 row_results.data.add(cell)

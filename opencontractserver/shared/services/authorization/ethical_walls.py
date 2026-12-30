@@ -113,6 +113,12 @@ def walled(user: Any, instance: Model, permission: P) -> bool:
     return _walled(user, type(instance), [instance.pk], permission)[0]
 
 
+def walled_people(row: Model) -> Q:
+    """``Q`` on accounts matching those whom a wall keeps from reading ``row``."""
+    codename = f"{VERBS[P.READ]}_{row._meta.model_name}"
+    return barriers.WallRing(row).walled_users_q(codename)
+
+
 def look_up_walls(user: Any, rows: list[Any], actions: Any) -> None:
     """Remember the answers of ``walled`` for all ``rows`` of one model at once."""
     pks = list({row.pk for row in rows} - {None})

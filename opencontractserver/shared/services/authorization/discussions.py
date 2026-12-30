@@ -1,7 +1,6 @@
 """Owners moderate their own discussions. Delegates need the matching power."""
 
 from django.contrib.auth import get_user_model
-from django.contrib.auth.models import AnonymousUser
 from django.db.models import Q
 
 from opencontractserver.conversations.models import Conversation
@@ -16,7 +15,14 @@ from opencontractserver.types.enums import PermissionTypes as P
 
 from . import ethical_walls
 from .roles import is_creator, site_admin
-from .standard import grant_ids, holds, readable, readable_rows
+from .standard import (
+    grant_ids,
+    granted_to_groups,
+    holds,
+    readable,
+    readable_rows,
+    readers_among,
+)
 
 # Lookups to the matter a conversation is about, from it and from its messages.
 _ABOUT = {"corpus": "chat_with_corpus", "document": "chat_with_document"}
@@ -217,12 +223,39 @@ def _moderates_context(conversation, user, action: str | None) -> bool:
 
 
 def readers(conversation, user_ids):
-    """The active users among ``user_ids`` who can read ``conversation`` now."""
-    users = get_user_model().objects.filter(pk__in=user_ids, is_active=True)
-    if conversation.user_can(AnonymousUser(), P.READ):
-        # What a visitor may read every account may, unless a wall names it.
-        return [user for user in users if not walled_off(user, conversation)]
-    return [user for user in users if conversation.user_can(user, P.READ)]
+    """The active users among ``user_ids`` who can read ``conversation`` now.
+
+    ``conversations`` the other way around, for one of them and many people. The number
+    of queries does not depend on how many they are.
+    """
+    if conversation.deleted_at is not None:
+        return []
+    people = get_user_model().objects.filter(pk__in=user_ids, is_active=True)
+    matters = [
+        matter
+        for matter in (conversation.chat_with_corpus, conversation.chat_with_document)
+        if matter is not None
+    ]
+    for matter in matters:
+        people = people.exclude(ethical_walls.walled_people(matter))
+    direct = readers_among(people, conversation)
+    if conversation.conversation_type != Kind.THREAD:
+        return list(direct)
+    # What a thread is about opens it. Having started it does so along with that.
+    through_matter = people.exclude(ethical_walls.walled_people(conversation))
+    for matter in matters:
+        through_matter = readers_among(through_matter, matter)
+    starter = Q(pk=conversation.creator_id)
+    if conversation.closed_to_creator:
+        through_matter = through_matter.exclude(starter)
+    if conversation.is_public or not (matters or conversation.closed_to_creator):
+        own = direct
+    else:
+        own = direct.filter(~starter | granted_to_groups(conversation, people))
+    found = {user.pk: user for user in own}
+    if matters:
+        found |= {user.pk: user for user in through_matter}
+    return list(found.values())
 
 
 def conversations(rows, user):

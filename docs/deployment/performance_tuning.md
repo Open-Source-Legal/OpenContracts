@@ -15,9 +15,10 @@ gunicorn can hold `WEB_CONCURRENCY × (WEB_THREADS + 1)` database connections. D
 
 Postgres runs with `jit = off` (`compose/postgres/shared.conf`): compiling the visibility queries took far longer than running them.
 
-The compose files set that. **On a managed database, set it yourself** in its parameter group,
-or with `ALTER DATABASE <name> SET jit = off;`. Counting the annotations that a person can see
-took 3.2 s with JIT and 0.5 s without, among 600,000.
+The compose files set that, and the application says it again on each connection
+(`opencontractserver/shared/db_connections.py`), so a managed database needs nothing. For
+queries from elsewhere, such as a report, use `ALTER DATABASE <name> SET jit = off;`. Counting
+the annotations that a person can see took 3.2 s with JIT and 0.5 s without, among 600,000.
 
 ## Document ingestion
 

@@ -208,6 +208,37 @@ def get_users_permissions_for_obj(user, instance):
     return public
 
 
+def granted_to_groups(row, users) -> Q:
+    """``Q`` on ``users`` matching those with READ on ``row`` through a group."""
+    grants = grant_table(type(row), groups=True).objects.filter(
+        content_object=row,
+        permission__codename=f"{VERBS[P.READ]}_{row._meta.model_name}",
+    )
+    members = users.model.groups.through.objects.filter(
+        group_id__in=grants.values("group_id")
+    )
+    return Q(pk__in=members.values("user_id"))
+
+
+def readers_among(users, row):
+    """``readable`` the other way around: those of ``users`` who can read ``row``.
+
+    ``users`` is a query for active accounts, and ``row`` of a model with grants. The
+    labels that a public corpus shows are left out.
+    """
+    if not row.is_public:
+        direct = grant_table(type(row)).objects.filter(
+            content_object=row,
+            permission__codename=f"{VERBS[P.READ]}_{row._meta.model_name}",
+        )
+        users = users.filter(
+            Q(pk=row.creator_id)
+            | Q(pk__in=direct.values("user_id"))
+            | granted_to_groups(row, users)
+        )
+    return users.exclude(ethical_walls.walled_people(row))
+
+
 def is_locked_by_other(user, instance):
     """A row someone else is working on cannot be edited or deleted."""
     holder_id = getattr(instance, "user_lock_id", None)

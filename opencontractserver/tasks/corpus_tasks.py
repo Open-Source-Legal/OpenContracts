@@ -362,10 +362,6 @@ def process_corpus_action(
                             creator_id=int_user_id,
                             document_id=document_id,
                         )
-                        set_permissions_for_obj_to_user(
-                            int_user_id, cell, [PermissionTypes.CRUD]
-                        )
-
                         # Add data cell to tracking
                         row_results.data.add(cell)
 
