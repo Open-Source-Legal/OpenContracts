@@ -1,10 +1,11 @@
 """What staff who manage accounts can do in the admin site, through real requests."""
 
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from django.contrib.auth.models import Group, Permission
 from django.test import TestCase
 from django.urls import reverse
+from rest_framework.authtoken.models import Token
 
 from opencontractserver.users.admin import UserAdmin
 from opencontractserver.users.models import User
@@ -175,3 +176,50 @@ class UserAdminRightsTests(TestCase):
         )
         box = page.context["adminform"].form["is_active"]
         self.assertEqual((box.label, box.value()), ("Active", True))
+
+    def test_groups_and_api_tokens_are_for_superusers(self):
+        """No permission opens these pages to other staff."""
+        named = ("group", "tokenproxy", "token")
+        self.helpdesk.user_permissions.add(
+            *Permission.objects.filter(content_type__model__in=named)
+        )
+        group = Group.objects.create(name="Partners")
+        self.helpdesk.groups.add(group)
+        key = Token.objects.create(user=self.person).key
+        pages: dict[str, tuple[int, dict[str, Any]]] = {
+            "auth_group": (group.pk, {"name": "Renamed"}),
+            "authtoken_tokenproxy": (self.person.pk, {"user": self.root.pk}),
+        }
+        for user, status in ((self.helpdesk, 403), (self.root, 200)):
+            self.client.force_login(user)
+            index = self.client.get(reverse("admin:index"))
+            for page, (pk, _) in pages.items():
+                with self.subTest(page, user=user.username):
+                    for view, *args in (
+                        ("changelist",),
+                        ("add",),
+                        ("change", pk),
+                        ("delete", pk),
+                    ):
+                        url = reverse(f"admin:{page}_{view}", args=args)
+                        self.assertEqual(self.client.get(url).status_code, status, view)
+                    listed = reverse(f"admin:{page}_changelist")
+                    self.assertEqual(listed in index.content.decode(), status == 200)
+
+        self.client.force_login(self.helpdesk)
+        for page, (pk, form) in pages.items():
+            for view, *args in (("add",), ("change", pk), ("delete", pk)):
+                url = reverse(f"admin:{page}_{view}", args=args)
+                response = self.client.post(url, {**form, "post": "yes"})
+                self.assertEqual(response.status_code, 403, url)
+        self.assertEqual(Group.objects.get(pk=group.pk).name, "Partners")
+        self.assertEqual(Token.objects.get().key, key)
+
+    def test_superusers_manage_groups_and_api_tokens_as_before(self):
+        self.client.force_login(self.root)
+        self.client.post(reverse("admin:auth_group_add"), {"name": "Partners"})
+        self.assertTrue(Group.objects.filter(name="Partners").exists())
+        self.client.post(
+            reverse("admin:authtoken_tokenproxy_add"), {"user": self.person.pk}
+        )
+        self.assertEqual(Token.objects.get().user, self.person)

@@ -1,10 +1,17 @@
 from django.contrib import admin
 from django.contrib.auth import admin as auth_admin
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
 from django.utils.translation import gettext_lazy as _
+from rest_framework.authtoken.admin import TokenAdmin
+from rest_framework.authtoken.models import TokenProxy
 from walls.models import AuditEvent
 
-from opencontractserver.shared.admin import AuditEventAdmin, GuardedModelAdmin
+from opencontractserver.shared.admin import (
+    AuditEventAdmin,
+    GuardedModelAdmin,
+    SuperusersOnly,
+)
 from opencontractserver.shared.services.authorization.roles import (
     may_do_more,
     site_admin,
@@ -14,8 +21,19 @@ from opencontractserver.users.models import Assignment, UserExport, UserImport
 
 User = get_user_model()
 
-admin.site.unregister(AuditEvent)
+# Replaced by the ones below.
+admin.site.unregister([AuditEvent, Group, TokenProxy])
 admin.site.register(AuditEvent, AuditEventAdmin)
+
+
+@admin.register(Group)
+class GroupAdmin(SuperusersOnly, auth_admin.GroupAdmin):
+    """A group hands its permissions to everybody in it."""
+
+
+@admin.register(TokenProxy)
+class ApiTokenAdmin(SuperusersOnly, TokenAdmin):
+    """An API token signs in as its account, and the list shows the tokens."""
 
 
 @admin.register(User)

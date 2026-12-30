@@ -12,6 +12,17 @@ from walls.models import AuditEvent
 
 from opencontractserver.constants.permissioning import AUDIT_ACTIONS
 from opencontractserver.shared.grant_cache import permission_grant_change
+from opencontractserver.shared.services.authorization.roles import site_admin
+
+
+class SuperusersOnly:
+    """For a page of the admin site that no permission opens to other staff."""
+
+    def _is_superuser(self, request, obj=None):
+        return site_admin(request.user)
+
+    has_module_permission = has_view_permission = has_add_permission = _is_superuser
+    has_change_permission = has_delete_permission = _is_superuser
 
 
 class _ObjectPermissionsForm(BaseObjectPermissionsForm):
