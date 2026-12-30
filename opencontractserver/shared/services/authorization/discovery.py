@@ -10,12 +10,13 @@ from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Extract
 from opencontractserver.shared.db_portability import ArraySubquery
 from opencontractserver.shared.db_utils import without_tree_walk
+from opencontractserver.types.enums import PermissionTypes as P
 
 from .corpuses import covered_paths
-from .ethical_walls import scope_fence, walled_rows
+from .ethical_walls import fence, scope_fence, walled_rows
 from .roles import site_admin
 from .sources import visible_analyses_for, visible_extracts_for
-from .standard import readable_rows
+from .standard import authorized_rows, readable_rows
 
 
 def for_recipient(rows, user):
@@ -64,11 +65,20 @@ def personal_reports(rows, user):
     )
 
 
-def active_agents(rows, user):
-    visible = Q(scope="GLOBAL")
-    if getattr(user, "is_authenticated", False):
-        visible |= Q(scope="CORPUS", corpus__in=readable_rows(Corpus, user))
-    return rows.filter(visible, is_active=True)
+def agents_shown(rows, user):
+    """Active agents to whoever may use them, and one that is switched off to whoever may
+    change it (``policies.py::_agent_change``), or nobody could switch it on again.
+
+    To use an agent, ask for ``is_active`` as well.
+    """
+    usable = Q(scope="GLOBAL")
+    if not getattr(user, "is_authenticated", False):
+        return rows.filter(usable, is_active=True)
+    usable |= Q(scope="CORPUS", corpus__in=readable_rows(Corpus, user))
+    managed = Q(scope="CORPUS", corpus__in=authorized_rows(Corpus, user, P.CRUD))
+    if site_admin(user):
+        managed |= Q(scope="GLOBAL") & fence(rows.model, user, P.CRUD)
+    return rows.filter(Q(usable, is_active=True) | Q(managed, is_active=False))
 
 
 def agent_results(rows, user):

@@ -547,6 +547,85 @@ test.describe("CorpusAgentManagement", () => {
     await component.unmount();
   });
 
+  test("an inactive agent can be switched on again", async ({
+    mount,
+    page,
+  }) => {
+    const inactive = { ...sampleAgent, isActive: false };
+    const switchOnMock: MockedResponse = {
+      request: {
+        query: UPDATE_AGENT_CONFIGURATION,
+        variables: {
+          agentId: inactive.id,
+          name: inactive.name,
+          slug: inactive.slug,
+          description: inactive.description,
+          systemInstructions: inactive.systemInstructions,
+          availableTools: inactive.availableTools,
+          permissionRequiredTools: inactive.permissionRequiredTools,
+          badgeConfig: inactive.badgeConfig,
+          avatarUrl: null,
+          isActive: true,
+          isPublic: inactive.isPublic,
+          preferredLlm: undefined,
+          clearPreferredLlm: false,
+        },
+      },
+      result: {
+        data: {
+          updateAgentConfiguration: {
+            ok: true,
+            message: "Updated",
+            agent: {
+              id: inactive.id,
+              name: inactive.name,
+              slug: inactive.slug,
+              description: inactive.description,
+              badgeConfig: inactive.badgeConfig,
+              availableTools: inactive.availableTools,
+              permissionRequiredTools: inactive.permissionRequiredTools,
+              isActive: true,
+              isPublic: inactive.isPublic,
+            },
+          },
+        },
+      },
+    };
+
+    const component = await mount(
+      <CorpusAgentManagementTestWrapper
+        mocks={[
+          buildAgentsMock([inactive]),
+          toolsMock,
+          switchOnMock,
+          buildAgentsMock([sampleAgent]),
+        ]}
+        corpusId={TEST_CORPUS_ID}
+      />
+    );
+
+    await expect(page.getByText("Inactive", { exact: true })).toBeVisible({
+      timeout: 20000,
+    });
+    await page.getByLabel("Edit agent").click();
+    const active = page.getByRole("checkbox", { name: "Active" });
+    await expect(active).not.toBeChecked();
+    await active.check();
+    await page
+      .getByRole("button", { name: "Save Changes", exact: true })
+      .click();
+
+    await expect(page.getByText("Agent updated successfully")).toBeVisible({
+      timeout: 10000,
+    });
+    await expect(page.getByText("Active", { exact: true })).toBeVisible({
+      timeout: 10000,
+    });
+    await expect(page.getByText("Inactive", { exact: true })).toHaveCount(0);
+
+    await component.unmount();
+  });
+
   test("update mutation persists agent edits", async ({ mount, page }) => {
     const updateMock: MockedResponse = {
       request: {

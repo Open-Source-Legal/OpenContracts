@@ -188,10 +188,10 @@ POLICIES: dict[str, Policy] = {
         parents=("corpus_action", "document", "triggering_conversation"),
     ),
     "agents.agentconfiguration": Policy(
-        "Active agents only. A global agent is for everyone, a corpus agent for "
-        "whoever can read the corpus. Changing it takes CRUD on that corpus, or a "
-        "superuser if it has none.",
-        discovery.active_agents,
+        "A global agent is for everyone, a corpus agent for whoever can read the "
+        "corpus. Changing it takes CRUD on that corpus, or a superuser if it has none. "
+        "While it is switched off, only those who may change it see it.",
+        discovery.agents_shown,
         _listed_or(_agent_change),
         parents=("corpus",),
         own_rights=True,

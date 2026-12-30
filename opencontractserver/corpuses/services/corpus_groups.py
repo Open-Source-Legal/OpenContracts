@@ -144,12 +144,16 @@ class CorpusGroupService(BaseService):
     def _resolve_default_agent(
         cls, user: Any, default_agent_pk: Any
     ) -> ServiceResult[Any]:
-        """Resolve a default-agent pk to an agent visible to ``user``."""
+        """Resolve a default-agent pk to an agent that ``user`` can see and that is on."""
         from opencontractserver.agents.models import AgentConfiguration
 
         agent = cls.get_or_none(AgentConfiguration, default_agent_pk, user)
         if agent is None:
             return ServiceResult.failure("Agent configuration not found")
+        if not agent.is_active:  # Whoever may change it sees it all the same.
+            return ServiceResult.failure(
+                "The selected agent configuration is not active"
+            )
         return ServiceResult.success(agent)
 
     @classmethod
