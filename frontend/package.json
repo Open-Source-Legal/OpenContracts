@@ -69,7 +69,7 @@
     "react-toastify": "^11.2.0",
     "react-virtualized-auto-sizer": "^2.0.4",
     "react-window": "^2.5.7",
-    "recharts": "^3.10.1",
+    "recharts": "^3.11.3",
     "rehype-sanitize": "^6.0.0",
     "remark-gfm": "^4.0.1",
     "styled-components": "^6.7.0",
