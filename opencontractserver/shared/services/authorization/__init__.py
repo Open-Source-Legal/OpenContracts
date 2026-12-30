@@ -1,5 +1,7 @@
 """Shared authorization rules. Domain services choose the operation and own side effects."""
 
+from django.db.models import QuerySet
+
 from opencontractserver.shared import refusals
 from opencontractserver.types.enums import PermissionTypes
 
@@ -61,7 +63,7 @@ def not_found(user, sought, *pks):
     of the messages in a thread.
     """
     user_id = getattr(user, "pk", user)
-    if not isinstance(sought, type):
+    if isinstance(sought, QuerySet):
         read = codename(sought.model, PermissionTypes.READ)
         refusals.none_of(user_id, sought, read)
         return

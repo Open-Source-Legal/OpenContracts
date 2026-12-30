@@ -264,10 +264,17 @@ class FolderCRUDService(BaseService):
         """
         from opencontractserver.corpuses.models import CorpusFolder
 
-        rows = cls.filter_visible(CorpusFolder, user).without_tree_fields()
-        return cls.find(
-            rows.select_related("corpus", "creator", "parent"), folder_id, user
-        )
+        try:
+            folder = CorpusFolder.objects.select_related(
+                "corpus", "creator", "parent"
+            ).get(id=folder_id)
+        except CorpusFolder.DoesNotExist:
+            return None
+
+        if not access.can_access_folder(user, folder, PermissionTypes.READ):
+            return None
+
+        return folder
 
     @classmethod
     def create_folder(
@@ -405,7 +412,7 @@ class FolderCRUDService(BaseService):
         from opencontractserver.corpuses.models import CorpusFolder
 
         # Permission check
-        if not access.can_change_folder(user, folder, PermissionTypes.UPDATE):
+        if not access.can_access_folder(user, folder, PermissionTypes.UPDATE):
             return (
                 False,
                 "Permission denied: You do not have write access to this corpus",
@@ -516,7 +523,7 @@ class FolderCRUDService(BaseService):
         from opencontractserver.corpuses.models import CorpusFolder
 
         # Permission check
-        if not access.can_change_folder(user, folder, PermissionTypes.UPDATE):
+        if not access.can_access_folder(user, folder, PermissionTypes.UPDATE):
             return (
                 False,
                 "Permission denied: You do not have write access to this corpus",
@@ -647,7 +654,7 @@ class FolderCRUDService(BaseService):
             Requires corpus DELETE permission
         """
         # Permission check
-        if not access.can_change_folder(user, folder, PermissionTypes.DELETE):
+        if not access.can_access_folder(user, folder, PermissionTypes.DELETE):
             return (
                 False,
                 "Permission denied: You do not have delete access to this corpus",

@@ -191,8 +191,8 @@ def can_change_contents(user, corpus):
     return may(user, corpus, PermissionTypes.UPDATE)
 
 
-def can_change_folder(user, folder, action):
-    """A folder changes with its corpus. A wall can be around the folder alone."""
+def can_access_folder(user, folder, action):
+    """The corpus decides about its folders. A wall can be around a folder alone."""
     if not may(user, folder.corpus, action):
         return False
     if ethical_walls.walled(user, folder, action):
