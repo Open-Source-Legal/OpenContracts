@@ -9,6 +9,7 @@ from django.utils import timezone
 
 from opencontractserver.analyzer.models import Analysis, Analyzer
 from opencontractserver.analyzer.services import AnalysisLifecycleService
+from opencontractserver.annotations.models import AuthorityFrontier
 from opencontractserver.constants.celery import CORPUS_LOCK_ABANDONED_SECONDS
 from opencontractserver.constants.corpus_branding import (
     CORPUS_BRANDING_HARD_TIME_LIMIT_SECONDS,
@@ -1213,10 +1214,18 @@ def discover_selected_authorities(
     corpus-scoped Analysis. Returns the outcome census from
     ``CrawlAuthoritiesService.discover_selected``.
     """
+    from opencontractserver.enrichment.services.authority_permissions import (
+        DENIED,
+        administers_authorities,
+    )
     from opencontractserver.enrichment.services.crawl_authorities_service import (
         CrawlAuthoritiesService,
     )
 
+    # Whoever queued this may have handed the role on in the meantime.
+    creator = get_user_model().objects.filter(pk=creator_id).first()
+    if not administers_authorities(creator, AuthorityFrontier, PermissionTypes.UPDATE):
+        return {"requested": len(frontier_ids), "processed": 0, "error": DENIED}
     return CrawlAuthoritiesService.discover_selected(
         creator_id=creator_id,
         frontier_ids=frontier_ids,

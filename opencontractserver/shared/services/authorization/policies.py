@@ -420,12 +420,16 @@ POLICIES: dict[str, Policy] = {
         own_rights=True,
     ),
     "extracts.datacell": Policy(
-        "Read with its extract and with READ on the document itself. A metadata value "
-        "is read with the corpus. Changing it takes its own rights as well.",
+        "Read with its extract and with READ on the document itself. Correcting it takes "
+        "UPDATE on the extract, and anything else rights of its own. A metadata value "
+        "is read and changed with the corpus, and changing it also takes READ on the "
+        "document itself.",
         sources.datacell_details,
+        change=sources.can_change_datacell,
+        changeable=sources.changeable_datacells,
+        asks=("document", "extract", "column"),
         parents=("document", "extract"),
         own_rights=True,
-        **_OWN_RIGHTS,
     ),
     "extracts.extract": Policy(
         "Its own rights, and READ also needs its corpus. Never for visitors.",

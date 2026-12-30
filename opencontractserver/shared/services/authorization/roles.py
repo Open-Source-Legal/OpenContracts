@@ -86,11 +86,10 @@ def administers(user, subject, action, *, pk=None) -> bool:
     return allowed
 
 
-def owns(user, row, action) -> bool:
+def owns(user, row, action, *, admins=False) -> bool:
     """``owned_rows`` for one loaded row."""
-    return is_creator(user, row) and not any(
-        walled(user, row, each) for each in _held(action)
-    )
+    allowed = is_creator(user, row) or (admins and site_admin(user))
+    return allowed and not any(walled(user, row, each) for each in _held(action))
 
 
 def authored(user, row, action) -> bool:

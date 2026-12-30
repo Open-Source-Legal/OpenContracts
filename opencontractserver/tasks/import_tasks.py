@@ -44,6 +44,7 @@ from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization.imports import (
     annotated_import_target,
     import_destination,
+    personal_destination,
 )
 from opencontractserver.shared.services.authorization.labels import (
     can_ensure_label,
@@ -262,12 +263,14 @@ def process_documents_zip(
         )
         user_obj = User.objects.get(id=user_id, is_active=True)
 
-        # Check for corpus if needed
-        corpus_obj = None
-        if corpus_id is not None:
-            corpus_obj = import_destination(user_obj, corpus_id)
+        # The zip's corpus if it names one, otherwise the user's personal corpus.
+        # Importing straight into it avoids orphan standalone documents.
+        if corpus_id is None:
+            target_corpus = personal_destination(user_obj)
+        else:
+            target_corpus = import_destination(user_obj, corpus_id)
             if make_public:
-                error, make_public = _publication(user_obj, corpus_obj)
+                error, make_public = _publication(user_obj, target_corpus)
                 if error:
                     results["completed"] = True
                     results["errors"].append(error)
@@ -381,12 +384,6 @@ def process_documents_zip(
                         or f"Uploaded as part of batch upload (job: {job_id})"
                     )
 
-                    # The zip's corpus if it names one, otherwise the user's
-                    # personal corpus. Importing straight into it avoids orphan
-                    # standalone documents.
-                    target_corpus = corpus_obj or Corpus.get_or_create_personal_corpus(
-                        user_obj
-                    )
                     # backend_lock=True ensures document shows as processing
                     document, status, _path = target_corpus.import_content(
                         content=file_bytes,

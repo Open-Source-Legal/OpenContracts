@@ -6,13 +6,21 @@ from django.db.models import Exists, OuterRef, Q
 from opencontractserver.analyzer.models import Analysis
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
-from opencontractserver.extracts.models import Datacell, Extract, Fieldset
+from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.types.enums import PermissionTypes as P
 
+from .actions import components
 from .corpuses import covered_paths
-from .ethical_walls import fence
+from .ethical_walls import fence, walled
 from .roles import is_creator
-from .standard import authorized_rows, can_access, readable, readable_rows
+from .standard import (
+    authorized,
+    authorized_rows,
+    can_access,
+    holds,
+    readable,
+    readable_rows,
+)
 
 
 def visible_analyses_for(user, action=P.READ):
@@ -35,7 +43,11 @@ def source_details(rows, user, corpus_field, corpus_id=None):
 
 
 def source_visible(user, action=P.READ):
-    """Structural rows and row authors bypass the source gate, never the enclosing scope."""
+    """Structural rows and row authors bypass the source gate, never the enclosing scope.
+
+    What an extract quotes is in the name of whoever set the run off, such as with an
+    upload, and that person may not be meant to see it. So authors have no say there.
+    """
     analyses = visible_analyses_for(user, action)
     extracts = visible_extracts_for(user, action)
     if action != P.READ:  # Nobody changes what they cannot open.
@@ -43,10 +55,9 @@ def source_visible(user, action=P.READ):
         extracts = source_details(extracts, user, "corpus")
     analysis = Q(created_by_analysis__isnull=True) | Q(created_by_analysis__in=analyses)
     extract = Q(created_by_extract__isnull=True) | Q(created_by_extract__in=extracts)
-    allowed = Q(structural=True) | (analysis & extract)
     if getattr(user, "is_authenticated", False):
-        allowed |= Q(creator=user)
-    return allowed
+        analysis |= Q(creator=user)
+    return Q(structural=True) | (analysis & extract)
 
 
 def fieldsets(rows, user):
@@ -57,6 +68,13 @@ def fieldsets(rows, user):
 def editable_fieldsets(user):
     """Extraction schemas that ``user`` may change. A corpus manages its metadata schema."""
     return authorized_rows(Fieldset, user, P.UPDATE).filter(corpus__isnull=True)
+
+
+def editable_columns(user):
+    """The columns of those schemas."""
+    return Column.objects.filter(
+        fence(Column, user, P.UPDATE), fieldset__in=editable_fieldsets(user)
+    )
 
 
 def columns(rows, user):
@@ -138,6 +156,49 @@ def datacell_details(rows, user):
         | (Q(extract__isnull=True) & (metadata | loose)),
         fence(rows.model, user),
     )
+
+
+def can_change_datacell(user, cell, action):
+    """Correcting or approving a cell takes UPDATE on its extract, whoever ran that, and a
+    metadata value changes with its corpus. Anything else takes rights on the cell itself.
+
+    ``can`` asks for READ besides, and so for the document. A metadata value is read with
+    its corpus, but changing it takes the document itself.
+    """
+    if cell.extract is None:
+        corpus = cell.column.fieldset.corpus
+        if corpus is None:
+            return holds(user, cell, action)
+        return corpus.user_can(user, action) and (
+            cell.document.user_can(user, P.READ)
+            and not walled(user, cell.document, action)
+        )
+    wanted = components(action)
+    if P.UPDATE in wanted and not cell.extract.user_can(user, P.UPDATE):
+        return False
+    return all(holds(user, cell, each) for each in wanted - {P.UPDATE})
+
+
+def changeable_datacells(rows, user, action):
+    """``can_change_datacell`` for ``rows`` that ``user`` can read, as a query."""
+    corpus = "column__fieldset__corpus"
+    for each in components(action):
+        own = authorized(rows.model, user, each)
+        with_extract = (
+            Q(extract__in=authorized_rows(Extract, user, each))
+            if each == P.UPDATE
+            else Q(extract__isnull=False) & own
+        )
+        with_corpus = Q(
+            extract__isnull=True,
+            document__in=authorized_rows(Document, user, P.READ).filter(
+                fence(Document, user, each)
+            ),
+            **{f"{corpus}__in": authorized_rows(Corpus, user, each)},
+        )
+        loose = Q(extract__isnull=True, **{f"{corpus}__isnull": True}) & own
+        rows = rows.filter(with_extract | with_corpus | loose)
+    return rows
 
 
 def extract_annotation_ids(user, extract_id, document_id):

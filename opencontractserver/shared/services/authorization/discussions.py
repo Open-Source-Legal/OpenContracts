@@ -15,7 +15,7 @@ from opencontractserver.shared.user_can_mixin import is_deactivated
 from opencontractserver.types.enums import PermissionTypes as P
 
 from . import ethical_walls
-from .roles import site_admin
+from .roles import is_creator, site_admin
 from .standard import grant_ids, holds, readable, readable_rows
 
 # Lookups to the matter a conversation is about, from it and from its messages.
@@ -88,14 +88,78 @@ def can_change(user, conversation, action):
     return holds(user, conversation, action)
 
 
-def can_moderate(conversation, user, action: str | None = None) -> bool:
-    """Whoever started a conversation moderates it, and so do those over its context."""
+# What the methods of moderation do to a thread, and to a message in it.
+_CHANGES_THREAD = {
+    "lock": P.UPDATE,
+    "unlock": P.UPDATE,
+    "pin": P.UPDATE,
+    "unpin": P.UPDATE,
+    "restore_thread": P.UPDATE,
+    "soft_delete_thread": P.DELETE,
+}
+_CHANGES_MESSAGE = {
+    "edit_message": P.UPDATE,
+    "restore_message": P.UPDATE,
+    "soft_delete_message": P.DELETE,
+}
+
+
+def _has_to_stay(user, conversation, action: str | None, message) -> bool:
+    """Whether a wall, such as a legal hold, stops what ``action`` does to the row."""
+    if action in _CHANGES_THREAD:
+        return ethical_walls.walled(user, conversation, _CHANGES_THREAD[action])
+    if action in _CHANGES_MESSAGE and message is not None:
+        return ethical_walls.walled(user, message, _CHANGES_MESSAGE[action])
+    return False
+
+
+def can_moderate(conversation, user, action: str | None = None, message=None) -> bool:
+    """Whoever started a conversation moderates it, and so do those over its context.
+
+    ``message`` is the one that ``action`` is about, if it is about one.
+    """
     if not getattr(user, "is_authenticated", False) or is_deactivated(user):
         return False
     if walled_off(user, conversation):
         return False
+    if _has_to_stay(user, conversation, action, message):
+        return False
     return _started(conversation, user) or _moderates_context(
         conversation, user, action
+    )
+
+
+def can_edit_message(user, message) -> bool:
+    """Editing takes part in the conversation, so it needs READ on that.
+
+    An author who can no longer read a thread keeps their message, but cannot change what
+    the remaining participants see. After that it takes rights on the message itself, or
+    the power to moderate the thread.
+    """
+    conversation = message.conversation
+    if walled_off(user, conversation) or is_deactivated(user):
+        return False
+    if _has_to_stay(user, conversation, "edit_message", message):
+        return False
+    if not (site_admin(user) or conversation.user_can(user, P.READ)):
+        return False
+    # Nobody reads a deleted message, so its author is recognized here.
+    return (
+        is_creator(user, message)
+        or message.user_can(user, P.CRUD)
+        or can_moderate(conversation, user, "edit_message", message)
+    )
+
+
+def can_remove(user, row) -> bool:
+    """Delete a conversation or a message that ``user`` can read: by DELETE on it, or by
+    moderating the thread."""
+    if isinstance(row, Conversation):
+        conversation, action, message = row, "soft_delete_thread", None
+    else:
+        conversation, action, message = row.conversation, "soft_delete_message", row
+    return row.user_can(user, P.DELETE) or can_moderate(
+        conversation, user, action, message
     )
 
 
@@ -106,7 +170,7 @@ def can_undo(action, conversation, user, method: str) -> bool:
     not enough to bring back a message of one's own that someone else removed.
     """
     message = action.message
-    if not can_moderate(conversation, user, method):
+    if not can_moderate(conversation, user, method, message):
         return False
     return (
         message is None

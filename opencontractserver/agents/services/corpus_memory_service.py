@@ -20,6 +20,8 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from django.contrib.auth.models import AnonymousUser
+
 from opencontractserver.agents.memory import (
     memory_text,
     read_memory,
@@ -31,8 +33,13 @@ from opencontractserver.constants.agent_memory import (
     MEMORY_MAX_LENGTH,
 )
 from opencontractserver.shared.services.authorization import log_denial
+from opencontractserver.shared.services.authorization.corpuses import (
+    can_change_memory,
+    can_read_memory,
+)
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
+from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
 from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
@@ -77,10 +84,16 @@ def _version(content: str) -> str:
 class CorpusMemoryService(BaseService):
     """Read, edit and audit the memories of a corpus."""
 
+    @staticmethod
+    def can_read_shared(user_id: Any, corpus: Corpus) -> bool:
+        """For whoever builds an agent for a reader of ``corpus``. ``None`` is a visitor."""
+        user = resolve_user_for_user_can(user_id) or AnonymousUser()
+        return can_read_memory(user, corpus)
+
     @classmethod
     def can_edit_shared(cls, user: Any, corpus: Corpus) -> bool:
         """Whether ``user`` may write what every agent on the corpus reads."""
-        return cls.user_has(corpus, user, PermissionTypes.CRUD)
+        return can_change_memory(user, corpus)
 
     @classmethod
     def get_memory(
@@ -88,8 +101,8 @@ class CorpusMemoryService(BaseService):
     ) -> CorpusMemory | None:
         """The corpus's shared memory, or ``user``'s personal memory of it.
 
-        ``None`` when the user cannot read the corpus, and for the personal
-        memory of a visitor without an account.
+        ``None`` when the user cannot read the corpus or the document that holds the
+        shared memory, and for the personal memory of a visitor without an account.
 
         Raises:
             MemoryUnreadable: Storage failed to return the shared memory.
@@ -98,6 +111,8 @@ class CorpusMemoryService(BaseService):
 
         corpus = cls.get_or_none(Corpus, corpus_pk, user)
         if corpus is None or (personal and not user.is_authenticated):
+            return None
+        if not personal and not can_read_memory(user, corpus):
             return None
         owner_id = user.pk if personal else None
         return CorpusMemory(

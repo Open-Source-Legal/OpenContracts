@@ -60,6 +60,9 @@ from opencontractserver.documents.models import Document
 from opencontractserver.pipeline.registry import get_allowed_mime_types
 from opencontractserver.pipeline.utils import resolve_convertible_upload
 from opencontractserver.shared.services.authorization import log_attempt, log_unseen
+from opencontractserver.shared.services.authorization.imports import (
+    personal_destination,
+)
 from opencontractserver.shared.services.authorization.roles import (
     is_creator,
     site_admin,
@@ -516,7 +519,10 @@ def import_document_for_user(
             return ImportResult(document=None, error=corpus_error)
         effective_user = user
     else:
-        corpus = Corpus.get_or_create_personal_corpus(user)
+        try:
+            corpus = personal_destination(user)
+        except Corpus.DoesNotExist:
+            return ImportResult(document=None, error=CORPUS_NOT_FOUND_MSG)
         effective_user = user
 
     publication_error = _publication_error(user, corpus, make_public, access_token)
@@ -779,6 +785,7 @@ def import_zip_to_corpus_for_user(
         try:
             folder = CorpusFolder.objects.get(pk=folder_pk, corpus=corpus)
         except (CorpusFolder.DoesNotExist, ValueError, TypeError):
+            log_unseen(effective_user, CorpusFolder, [folder_pk])
             return ZipImportResult(
                 job_id=None,
                 error="Target folder not found or does not belong to this corpus",

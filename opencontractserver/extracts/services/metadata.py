@@ -304,16 +304,21 @@ class MetadataService(BaseService):
         document_id: int,
         corpus_id: int,
         permission_type: str = "UPDATE",
+        column_id: int | None = None,
     ) -> tuple[bool, str]:
         """Whether ``user`` may set or delete a document's metadata, and if not why.
 
-        ``permission_type`` is "UPDATE" or "DELETE". The rule is
-        ``corpuses.py::document_record_error``.
+        ``permission_type`` is "UPDATE" or "DELETE", and ``column_id`` the field it is
+        about. The rule is ``corpuses.py::document_record_error``.
         """
         from opencontractserver.types.enums import PermissionTypes
 
         error = document_record_error(
-            user, corpus_id, document_id, PermissionTypes(permission_type)
+            user,
+            corpus_id,
+            document_id,
+            PermissionTypes(permission_type),
+            cls.values(document_id=document_id, column_id=column_id),
         )
         return not error, error
 

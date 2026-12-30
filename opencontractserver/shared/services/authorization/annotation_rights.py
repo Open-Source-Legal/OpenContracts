@@ -320,13 +320,11 @@ def can_change_row(user, row, action):
         return False
     if row.structural:
         return repairs_structure(user, row, action)
-    if row.creator_id != user.pk:
-        for field in ("created_by_analysis", "created_by_extract"):
-            if getattr(row, field + "_id") is None:
-                continue
-            source = getattr(row, field)
-            if not all(source.user_can(user, each) for each in wanted):
-                return False
+    # As in ``source_visible``, an author has a say in the results of an analysis only.
+    analysis = None if row.creator_id == user.pk else row.created_by_analysis
+    for source in (analysis, row.created_by_extract):
+        if source is not None and not all(source.user_can(user, x) for x in wanted):
+            return False
     # Membership in the corpus supplies READ only, so nobody needs to look it up.
     document = document_for_request(row.document_id)
     if document is None or not document.user_can(user, P.READ):

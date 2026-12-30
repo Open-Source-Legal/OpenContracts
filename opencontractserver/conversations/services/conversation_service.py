@@ -18,16 +18,14 @@ from opencontractserver.constants.conversations import MAX_MESSAGE_LENGTH
 from opencontractserver.shared.services import BaseService, ServiceResult
 from opencontractserver.shared.services.authorization import log_denial
 from opencontractserver.shared.services.authorization.discussions import (
+    can_edit_message,
+    can_remove,
     can_undo,
     conversations,
     postable,
     readers,
-    walled_off,
 )
-from opencontractserver.shared.services.authorization.roles import (
-    is_creator,
-    site_admin,
-)
+from opencontractserver.shared.services.authorization.roles import is_creator
 from opencontractserver.shared.services.authorization.standard import (
     readable_but_for_walls,
     shared_beyond,
@@ -243,10 +241,7 @@ class ConversationService(BaseService):
     def get_message_for_edit(cls, user: Any, message_id: Any) -> Any | None:
         """Return a message ``user`` may edit, or ``None``.
 
-        Editing takes part in the conversation, so it needs READ on it. An
-        author who can no longer read a thread keeps their message but cannot
-        change what the remaining participants see. After that, the editor
-        needs rights on the message itself or to moderate the thread.
+        ``discussions.py::can_edit_message`` is the rule.
 
         Soft-deleted messages are returned too, so the caller can say so.
         """
@@ -264,18 +259,7 @@ class ConversationService(BaseService):
         )
         if message is None:
             return None
-        conversation = message.conversation
-        if walled_off(user, conversation) or not (
-            site_admin(user) or cls.can_read(user, conversation)
-        ):
-            log_denial(user, message, PermissionTypes.UPDATE)
-            return None
-        # Nobody reads a deleted message, so its author is recognized here.
-        if (
-            is_creator(user, message)
-            or cls.user_has(message, user, PermissionTypes.CRUD)
-            or conversation.can_moderate(user, "edit_message")
-        ):
+        if can_edit_message(user, message):
             return message
         log_denial(user, message, PermissionTypes.UPDATE)
         return None
@@ -359,22 +343,18 @@ class ConversationService(BaseService):
             row = row and model.objects.select_for_update().filter(pk=row.pk).first()
             if row is None:
                 return ServiceResult.failure(cls.NOT_FOUND)
-            if isinstance(row, Conversation):
-                conversation, method = row, "soft_delete_thread"
-                action_type = ModerationActionType.DELETE_THREAD
-            else:
-                conversation, method = row.conversation, "soft_delete_message"
-                action_type = ModerationActionType.DELETE_MESSAGE
-            if not (
-                cls.user_has(row, user, PermissionTypes.DELETE)
-                or conversation.can_moderate(user, method)
-            ):
+            if not can_remove(user, row):
                 log_denial(user, row, PermissionTypes.DELETE)
                 return ServiceResult.failure(cls.NOT_FOUND)
             if is_creator(user, row):
                 row.deleted_at = timezone.now()
                 row.save(update_fields=["deleted_at"])
             else:
+                action_type = (
+                    ModerationActionType.DELETE_THREAD
+                    if isinstance(row, Conversation)
+                    else ModerationActionType.DELETE_MESSAGE
+                )
                 record_moderation(row, user, action_type, deleted_at=timezone.now())
         cls.log_action("Deleted", row, user)
         return ServiceResult.success(row)

@@ -544,6 +544,10 @@ class AuthorityCorpusBootstrapper:
             corpus, corpus_created = Corpus.objects.get_or_create(
                 title=corpus_title, creator=user
             )
+        if corpus_id is None and BaseService.require_permission(
+            corpus, user, PermissionTypes.UPDATE
+        ):
+            raise Corpus.DoesNotExist
         if make_public and not corpus.is_public:
             CorpusVisibilityService.check_publisher(corpus, creator_id)
 

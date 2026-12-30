@@ -493,6 +493,10 @@ def _mutate_DeleteBadgeMutation(payload_cls, root, info, badge_id):
                     message="Badge not found",
                 )
 
+            # The awards go with it.
+            kept = BaseService.require_deletable(badge, user)
+            if kept:
+                return DeleteBadgeMutation(ok=False, message=kept)
             badge.delete()
 
             return DeleteBadgeMutation(

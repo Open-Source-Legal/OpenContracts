@@ -1965,7 +1965,7 @@ def _mutate_SetMetadataValue(
 
         # Check permissions: Corpus UPDATE + Document READ
         has_perm, error_msg = MetadataService.check_metadata_mutation_permission(
-            user, local_doc_id, local_corpus_id, "UPDATE"
+            user, local_doc_id, local_corpus_id, "UPDATE", local_column_id
         )
         if not has_perm:
             return payload_cls(ok=False, message=error_msg)
@@ -2047,7 +2047,7 @@ def _mutate_DeleteMetadataValue(
 
         # Check document + corpus permissions using optimizer (MIN logic)
         has_perm, error_msg = MetadataService.check_metadata_mutation_permission(
-            user, local_doc_id, local_corpus_id, "DELETE"
+            user, local_doc_id, local_corpus_id, "DELETE", local_column_id
         )
         if not has_perm:
             return payload_cls(ok=False, message=error_msg)

@@ -4,7 +4,7 @@ from opencontractserver.annotations.models import DOC_TYPE_LABEL, TOKEN_LABEL
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.types.enums import PermissionTypes
 
-from . import one_of
+from . import log_attempt, may, one_of
 from .labels import unavailable_labels
 from .standard import authorized
 
@@ -19,10 +19,31 @@ def import_destinations(user, *, annotated=False):
     return rows
 
 
+def may_still_annotate(user, corpus_id):
+    """For a job that adds annotations to a corpus some time after the import: rights can
+    go while it waits."""
+    corpuses = import_destinations(user, annotated=True)
+    if corpuses.filter(pk=corpus_id).exists():
+        return True
+    log_attempt(user, Corpus, corpus_id, PermissionTypes.CREATE)
+    return False
+
+
 def import_destination(user, corpus_id, *, annotated=False):
     """One of them, or ``Corpus.DoesNotExist``."""
     rows = import_destinations(user, annotated=annotated)
     return one_of(rows, corpus_id, user, PermissionTypes.UPDATE, required=True)
+
+
+def personal_destination(user):
+    """The personal corpus of ``user``, for what names no other.
+
+    ``Corpus.DoesNotExist`` if a wall or a legal hold keeps them from adding to it.
+    """
+    corpus = Corpus.get_or_create_personal_corpus(user)
+    if not may(user, corpus, PermissionTypes.UPDATE):
+        raise Corpus.DoesNotExist
+    return corpus
 
 
 def annotated_import_target(user, corpus_id, data):

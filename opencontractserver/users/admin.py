@@ -3,6 +3,14 @@ from django.contrib.auth import admin as auth_admin
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.utils.translation import gettext_lazy as _
+from django_celery_beat import admin as beat
+from django_celery_beat.models import (
+    ClockedSchedule,
+    CrontabSchedule,
+    IntervalSchedule,
+    PeriodicTask,
+    SolarSchedule,
+)
 from rest_framework.authtoken.admin import TokenAdmin
 from rest_framework.authtoken.models import TokenProxy
 from walls.models import AuditEvent
@@ -34,6 +42,18 @@ class GroupAdmin(SuperusersOnly, auth_admin.GroupAdmin):
 @admin.register(TokenProxy)
 class ApiTokenAdmin(SuperusersOnly, TokenAdmin):
     """An API token signs in as its account, and the list shows the tokens."""
+
+
+# A periodic task runs any task of the installation, with any arguments.
+for model, page in (
+    (PeriodicTask, beat.PeriodicTaskAdmin),
+    (ClockedSchedule, beat.ClockedScheduleAdmin),
+    (CrontabSchedule, beat.CrontabScheduleAdmin),
+    (IntervalSchedule, beat.IntervalScheduleAdmin),
+    (SolarSchedule, beat.SolarScheduleAdmin),
+):
+    admin.site.unregister(model)
+    admin.site.register(model, type(page.__name__, (SuperusersOnly, page), {}))
 
 
 @admin.register(User)
