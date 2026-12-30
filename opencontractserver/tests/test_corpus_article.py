@@ -24,10 +24,10 @@ from opencontractserver.corpuses.services import (
 )
 from opencontractserver.document_imports.services import import_document_for_user
 from opencontractserver.documents.models import Document, DocumentPath
-from opencontractserver.documents.versioning import restore_document
 from opencontractserver.llms.tools.core_tools.descriptions import (
     get_corpus_description,
 )
+from opencontractserver.tests.document_history import restore_document
 from opencontractserver.tests.helpers import execute_as
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.utils.ids import to_global_id

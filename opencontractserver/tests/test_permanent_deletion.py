@@ -33,13 +33,12 @@ from opencontractserver.documents.models import (
     DocumentSummaryRevision,
 )
 from opencontractserver.documents.versioning import (
-    delete_document,
     has_references_in_other_corpuses,
     import_document,
     permanently_delete_all_in_trash,
     permanently_delete_document,
-    restore_document,
 )
+from opencontractserver.tests.document_history import delete_document, restore_document
 from opencontractserver.tests.helpers import use_legacy_document_paths
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import to_global_id

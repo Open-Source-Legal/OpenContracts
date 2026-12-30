@@ -29,7 +29,7 @@ from opencontractserver.document_imports.services import import_document_for_use
 from opencontractserver.documents.models import Document, DocumentRelationship
 from opencontractserver.extracts.models import Extract, Fieldset
 from opencontractserver.shared.refusals import Refusals
-from opencontractserver.shared.services.authorization import log_denial, log_unseen
+from opencontractserver.shared.services.authorization import refused, went_without
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tests.helpers import execute_as
 from opencontractserver.tests.permissioning import test_refused_writes
@@ -368,7 +368,7 @@ class RefusedReferencesTests(test_refused_writes.RefusalCase):
         costs = []
         for number in (1, 20):
             with CaptureQueriesContext(connection) as queries:
-                log_unseen(self.reader, Document, range(500_000, 500_000 + number))
+                went_without(self.reader, Document, range(500_000, 500_000 + number))
             costs.append(len(queries))
         self.assertEqual(*costs)
 
@@ -625,10 +625,10 @@ class ManyRefusalsTests(test_refused_writes.RefusalCase):
         with refusals.collecting():
             for corpus in shared:
                 BaseService.require_permission(corpus, self.reader, P.UPDATE)
-            log_denial(self.reader, Corpus, P.CREATE)
+            refused(self.reader, Corpus, P.CREATE)
             BaseService.require_permission(private, self.reader, P.UPDATE)
             BaseService.get_or_none(Document, hidden[0].pk, self.reader, P.DELETE)
-            log_unseen(self.reader, Document, [hidden[1].pk])
+            went_without(self.reader, Document, [hidden[1].pk])
         with self.assertLogs(test_refused_writes.LOGGER, "WARNING") as logs:
             refusals.store()
         self.assertIn("4 more", logs.output[0])

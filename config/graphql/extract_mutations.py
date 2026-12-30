@@ -50,7 +50,7 @@ from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.extracts.services import ExtractService
-from opencontractserver.shared.services.authorization import log_unseen, one_of
+from opencontractserver.shared.services.authorization import one_of, went_without
 from opencontractserver.shared.services.authorization.corpuses import (
     covered_documents,
 )
@@ -849,7 +849,7 @@ def _mutate_CreateExtract(
             Fieldset, from_global_id(fieldset_id)[1], info.context.user
         )
         if fieldset is None or (fieldset.corpus_id and fieldset.corpus != corpus):
-            log_unseen(info.context.user, Fieldset, [from_global_id(fieldset_id)[1]])
+            went_without(info.context.user, Fieldset, [from_global_id(fieldset_id)[1]])
             return payload_cls(
                 ok=False, msg="Fieldset not found or access denied.", obj=None
             )
@@ -973,7 +973,7 @@ def _mutate_CreateExtractIteration(
     if source and not BaseService.is_readable(Fieldset, source.fieldset_id, user):
         source = None
     if source is None:
-        log_unseen(user, Extract, [source_pk])
+        went_without(user, Extract, [source_pk])
         return payload_cls(ok=False, message=source_not_found_msg)
 
     # Pick a fieldset based on axis: clone for FIELDSET, share otherwise.
@@ -1300,11 +1300,11 @@ def m_update_extract(
 
 def _log_left_out(user, extract, document_ids, action):
     """An extract takes READ on the document itself, also from readers of its corpus."""
-    log_unseen(user, Document, document_ids)
+    went_without(user, Document, document_ids)
     covered = covered_documents(user, extract.corpus_id)
     if action == PermissionTypes.UPDATE:  # What is not in it cannot be taken out.
         covered = covered.filter(pk__in=extract.documents.values("pk"))
-    log_unseen(user, Document, document_ids, action, among=covered)
+    went_without(user, Document, document_ids, action, among=covered)
 
 
 def _mutate_AddDocumentsToExtract(payload_cls, root, info, extract_id, document_ids):

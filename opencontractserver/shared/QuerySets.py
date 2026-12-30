@@ -152,25 +152,6 @@ class PermissionedTreeQuerySet(UserCanMixin, TreeQuerySet):
     (``visible_to_user``) and check (``user_can``) decisions stay aligned.
     """
 
-    def approved(self) -> "PermissionedTreeQuerySet":
-        return self.filter(approved=True)
-
-    def rejected(self) -> "PermissionedTreeQuerySet":
-        return self.filter(rejected=True)
-
-    def pending(self) -> "PermissionedTreeQuerySet":
-        return self.filter(approved=False, rejected=False)
-
-    def recent(self, days: int = 30) -> "PermissionedTreeQuerySet":
-        recent_date = timezone.now() - timedelta(days=days)
-        return self.filter(created__gte=recent_date)
-
-    def with_comments(self) -> "PermissionedTreeQuerySet":
-        return self.exclude(comment="")
-
-    def by_creator(self, creator: Any) -> "PermissionedTreeQuerySet":
-        return self.filter(creator=creator)
-
     def visible_to_user(self, user: Any) -> "PermissionedTreeQuerySet":
         """Apply the access policy. Rows without the tree walk stay without it."""
         from opencontractserver.shared.services.authorization.policies import visible

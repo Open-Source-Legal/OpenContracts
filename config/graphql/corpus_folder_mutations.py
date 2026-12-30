@@ -49,7 +49,7 @@ from opencontractserver.corpuses.services import (
     FolderDocumentService,
 )
 from opencontractserver.documents.models import Document
-from opencontractserver.shared.services.authorization import log_unseen, one_of
+from opencontractserver.shared.services.authorization import one_of, went_without
 from opencontractserver.shared.services.authorization.standard import readable_rows
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
@@ -78,7 +78,7 @@ def _folder_in(corpus, folder_id, user):
     try:
         return CorpusFolder.objects.get(pk=folder_pk, corpus=corpus)
     except CorpusFolder.DoesNotExist:
-        log_unseen(user, CorpusFolder, [folder_pk])
+        went_without(user, CorpusFolder, [folder_pk])
         raise
 
 

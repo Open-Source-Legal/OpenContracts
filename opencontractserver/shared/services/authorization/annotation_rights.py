@@ -90,14 +90,6 @@ def parents_for_request(rows, field):
     return [cache[pk] for pk in wanted]
 
 
-def view_refused(user, document_id, corpus_id=None):
-    """For a view of a document, in a corpus or by itself, that asked ``parent_rights``
-    and got no READ. The audit trail finds out which of the two they cannot read."""
-    not_found(user, Document, document_id)
-    if corpus_id is not None:
-        not_found(user, Corpus, corpus_id)
-
-
 @deciding()
 def parent_rights(
     user,
@@ -142,6 +134,16 @@ def parent_rights(
 
     comment = read if corpus and corpus.allow_comments else both(P.COMMENT)
     return Rights(read, both(P.CREATE), both(P.UPDATE), both(P.DELETE), comment)
+
+
+def view_rights(user, document_id, corpus_id=None):
+    """``parent_rights`` for a view of a document that somebody asks for by ID, in a corpus
+    or by itself. The audit trail finds out which of the two they cannot read."""
+    rights = parent_rights(user, document_id, corpus_id)
+    if not rights.read:
+        not_found(user, Document, document_id)
+        not_found(user, Corpus, corpus_id)
+    return rights
 
 
 def may_change(user, action) -> Q:

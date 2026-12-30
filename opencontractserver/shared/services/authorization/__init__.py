@@ -6,22 +6,45 @@ from opencontractserver.types.enums import PermissionTypes
 from .actions import VERBS
 
 MALFORMED_KEY = (ValueError, TypeError, OverflowError)
+NO_ROW = object()
 
 
-def log_denial(user, subject, action, *, pk=None):
-    """Record a refused operation, by ID only. ``explain_access`` tells the reason.
+# Whoever turns somebody away says so with one of the next three. Lookups and gates do it by
+# themselves (``lookups.py``, ``one_of``, ``may`` and ``roles.py``). They are for a service
+# that decides with a query of its own. No answer waits for them, and none gives away
+# whether a row exists: the audit trail finds that out later (``shared/refusals.py``).
+
+
+def refused(user, subject, action, *, pk=NO_ROW, among=None, in_any_case=False):
+    """A check said no to ``action``. ``explain_access`` tells the reason.
 
     ``subject`` is the row. It is the model for what concerns none of its rows, such as
-    creating one, and together with ``pk`` for a row that was not looked up. A refused
-    write goes into the audit trail as well (``refusals``). ``user`` may be an ID.
+    creating one, and together with ``pk`` for a row that was not found among those that
+    ``user`` may change. ``user`` may be an ID.
+
+    The audit trail leaves out a ``pk`` without a row, and one that is not ``among`` the
+    rows that somebody could change this way. ``in_any_case`` is for a person who may
+    change none of them. Then a missing row leaves an entry without an object.
     """
-    if pk is not None and refusals.as_key(subject, pk) is not None:
-        log_attempt(user, subject, pk, action, in_any_case=True)
-        return
+    user_id = getattr(user, "pk", user)
+    if pk is not NO_ROW:
+        key = refusals.as_key(subject, pk)
+        if key is not None:
+            refusals.write_line(user_id, getattr(action, "value", action), subject, key)
+            refusals.record_attempt(
+                user_id,
+                subject,
+                key,
+                codename(subject, action),
+                among=among,
+                in_any_case=in_any_case,
+            )
+            return
+        if not in_any_case:
+            return
     model, pk = (
         (subject, None) if isinstance(subject, type) else (type(subject), subject.pk)
     )
-    user_id = getattr(user, "pk", user)
     refusals.write_line(user_id, getattr(action, "value", action), model, pk)
     if action != PermissionTypes.READ:
         refusals.record(user_id, model, pk, codename(model, action))
@@ -29,51 +52,25 @@ def log_denial(user, subject, action, *, pk=None):
         refusals.not_found(user_id, model, pk, codename(model, action))
 
 
-def log_attempt(user, model, pk, action, *, among=None, in_any_case=False):
-    """``log_denial`` for a write that asked for ``pk`` among the rows it may change.
+def not_found(user, sought, *pks):
+    """``user`` asked for something and could not read it, or there is no such thing.
 
-    It found none, and must not find out whether there is such a row: that would show in
-    the time it takes. The audit trail looks it up when the answer is out, and leaves
-    missing rows out. The log has a line for each. ``among`` are the rows that somebody
-    could change this way, if that is not all of them. ``in_any_case`` is for a person who
-    may change none of them. Then a missing row leaves an entry without an object.
+    ``sought`` is the model of the rows with these ``pks``, or a query for all rows that a
+    name such as an address can mean, whoever may read them. It does no harm to say this
+    of a row that ``user`` can read, where the answer does not tell, such as an empty list
+    of the messages in a thread.
     """
-    pk, user_id = refusals.as_key(model, pk), getattr(user, "pk", user)
-    if pk is not None:
-        refusals.write_line(user_id, getattr(action, "value", action), model, pk)
-        refusals.record_attempt(
-            user_id,
-            model,
-            pk,
-            codename(model, action),
-            among=among,
-            in_any_case=in_any_case,
-        )
-
-
-def not_found(user, model, *pks):
-    """``user`` asked for these rows by ID and could not read them, or there are none.
-
-    ``lookups`` says this itself. It is for a query that looks for several rows or asks
-    for more than READ. The audit trail finds out later which of them are hidden. So it
-    does no harm to say this of a row that ``user`` can read, where the answer does not
-    tell, such as an empty list of the messages in a thread.
-    """
+    user_id = getattr(user, "pk", user)
+    if not isinstance(sought, type):
+        read = codename(sought.model, PermissionTypes.READ)
+        refusals.none_of(user_id, sought, read)
+        return
     for pk in pks:
-        refusals.not_found(
-            getattr(user, "pk", user), model, pk, codename(model, PermissionTypes.READ)
-        )
+        refusals.not_found(user_id, sought, pk, codename(sought, PermissionTypes.READ))
 
 
-def none_of(rows, user):
-    """``not_found`` for a name such as an address. ``rows`` are all that it can mean,
-    whoever may read them."""
-    read = codename(rows.model, PermissionTypes.READ)
-    refusals.none_of(getattr(user, "pk", user), rows, read)
-
-
-def log_unseen(user, model, pks, action=PermissionTypes.READ, *, among=None):
-    """For a write that did not find these rows among those it can use, because of READ.
+def went_without(user, model, pks, action=PermissionTypes.READ, *, among=None):
+    """A write did not find these rows among those it can use, because of READ.
 
     It leaves them out, or fails, and says no more than that. The audit trail looks up
     afterwards which of them exist and are hidden from ``user``. The others were not
@@ -92,7 +89,7 @@ def one_of(rows, pk, user, action, *, among=None, required=False):
 
     ``None`` if it is not among them, or with ``required`` what ``rows.get`` raises. The
     answer is the same for a missing row and a forbidden one, and takes as long.
-    ``among`` is for ``log_attempt``.
+    ``among`` is for ``refused``.
     """
     try:
         row = rows.filter(pk=pk).first()
@@ -100,7 +97,7 @@ def one_of(rows, pk, user, action, *, among=None, required=False):
         row = None
     else:
         if row is None:
-            log_attempt(user, rows.model, pk, action, among=among)
+            refused(user, rows.model, action, pk=pk, among=among)
     if row is None and required:
         name = rows.model._meta.object_name
         raise rows.model.DoesNotExist(f"{name} matching query does not exist.")
@@ -116,11 +113,13 @@ def codename(model, action):
 
 
 def may(user, row, action, attempt=True):
-    """Whether ``user`` may do this to ``row``. Leaves a record of a refusal, as lookups do.
+    """The gate: whether ``user`` may do this to ``row``.
 
-    ``attempt=False`` only asks, for instance to show or hide a button.
+    Leaves a record of a refusal, as lookups do. ``attempt=False`` only asks, for instance
+    to show or hide a button. Services say ``BaseService.require_permission`` and
+    ``BaseService.user_has`` for the two.
     """
     allowed = row.user_can(user, action)
     if attempt and not allowed:
-        log_denial(user, row, action)
+        refused(user, row, action)
     return allowed

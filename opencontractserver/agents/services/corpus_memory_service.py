@@ -32,7 +32,7 @@ from opencontractserver.constants.agent_memory import (
     MEMORY_HISTORY_LIMIT,
     MEMORY_MAX_LENGTH,
 )
-from opencontractserver.shared.services.authorization import log_denial
+from opencontractserver.shared.services.authorization import refused
 from opencontractserver.shared.services.authorization.corpuses import (
     can_change_memory,
     can_read_memory,
@@ -143,7 +143,7 @@ class CorpusMemoryService(BaseService):
         if memory is None:
             return ServiceResult.failure(NOT_EDITABLE)
         if not memory.can_edit:
-            log_denial(user, memory.corpus, PermissionTypes.CRUD)
+            refused(user, memory.corpus, PermissionTypes.CRUD)
             return ServiceResult.failure(NOT_EDITABLE)
         # Before any other refusal, or the person would not learn of the change
         # and could overwrite it with their next try.

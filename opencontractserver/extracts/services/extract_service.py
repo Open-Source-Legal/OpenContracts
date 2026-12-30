@@ -7,9 +7,9 @@ from django.db.models import Exists, OuterRef, QuerySet
 
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization import (
-    log_denial,
     not_found,
     one_of,
+    refused,
 )
 from opencontractserver.shared.services.authorization.deletion import (
     column_reaches_beyond,
@@ -151,7 +151,7 @@ class ExtractService(BaseService):
             if column is None:
                 return ServiceResult.failure("Column not found or access denied.")
             if column_reaches_beyond(user, column):
-                log_denial(user, column, delete)
+                refused(user, column, delete)
                 return ServiceResult.failure(
                     "This column has values in an extract that you cannot delete."
                 )

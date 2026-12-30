@@ -16,7 +16,7 @@ from django.utils import timezone
 
 from opencontractserver.constants.conversations import MAX_MESSAGE_LENGTH
 from opencontractserver.shared.services import BaseService, ServiceResult
-from opencontractserver.shared.services.authorization import log_denial
+from opencontractserver.shared.services.authorization import refused
 from opencontractserver.shared.services.authorization.discussions import (
     can_edit_message,
     can_remove,
@@ -261,7 +261,7 @@ class ConversationService(BaseService):
             return None
         if can_edit_message(user, message):
             return message
-        log_denial(user, message, PermissionTypes.UPDATE)
+        refused(user, message, PermissionTypes.UPDATE)
         return None
 
     @staticmethod
@@ -314,7 +314,7 @@ class ConversationService(BaseService):
             if conversation is None:
                 return ServiceResult.failure(cls.NOT_FOUND)
             if not conversation.can_moderate(user, action):
-                log_denial(user, conversation, PermissionTypes.UPDATE)
+                refused(user, conversation, PermissionTypes.UPDATE)
                 return ServiceResult.failure(cls.NOT_FOUND)
             # Asked of ``all_objects`` so a removed or restored thread still counts.
             readable = conversations(
@@ -344,7 +344,7 @@ class ConversationService(BaseService):
             if row is None:
                 return ServiceResult.failure(cls.NOT_FOUND)
             if not can_remove(user, row):
-                log_denial(user, row, PermissionTypes.DELETE)
+                refused(user, row, PermissionTypes.DELETE)
                 return ServiceResult.failure(cls.NOT_FOUND)
             if is_creator(user, row):
                 row.deleted_at = timezone.now()
@@ -389,7 +389,7 @@ class ConversationService(BaseService):
         if about is None:
             return ServiceResult.failure(cls.ACTION_NOT_FOUND)
         if not thread.can_moderate(user):
-            log_denial(user, about, PermissionTypes.UPDATE)
+            refused(user, about, PermissionTypes.UPDATE)
             return ServiceResult.failure(cls.ACTION_NOT_FOUND)
         if action.action_type not in cls._INVERSE:
             return ServiceResult.failure(
@@ -397,7 +397,7 @@ class ConversationService(BaseService):
             )
         inverse, method = cls._INVERSE[action.action_type]
         if not can_undo(action, thread, user, method):
-            log_denial(user, about, PermissionTypes.UPDATE)
+            refused(user, about, PermissionTypes.UPDATE)
             return ServiceResult.failure(
                 "You don't have permission to rollback this action"
             )

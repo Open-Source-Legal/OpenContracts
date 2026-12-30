@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 from django.db.models import Q, QuerySet
 
 from opencontractserver.shared.services.authorization import corpuses as access
-from opencontractserver.shared.services.authorization import ethical_walls, log_unseen
+from opencontractserver.shared.services.authorization import ethical_walls, went_without
 from opencontractserver.shared.services.authorization.roles import is_creator
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
@@ -481,9 +481,9 @@ class CorpusDocumentService(BaseService):
         # filter. Closes the N+1 the previous per-doc shim loop introduced.
         documents = list(cls.filter_visible(Document, user).filter(pk__in=document_ids))
         left_out = set(document_ids) - {doc.pk for doc in documents}
-        log_unseen(user, Document, left_out)
+        went_without(user, Document, left_out)
         covered = access.covered_documents(user)
-        log_unseen(user, Document, left_out, PermissionTypes.CREATE, among=covered)
+        went_without(user, Document, left_out, PermissionTypes.CREATE, among=covered)
 
         added_count = 0
         added_ids = []
@@ -582,7 +582,9 @@ class CorpusDocumentService(BaseService):
         corpus_docs = list(
             cls.get_corpus_documents(user, corpus).filter(pk__in=document_ids)
         )
-        log_unseen(user, Document, set(document_ids) - {doc.pk for doc in corpus_docs})
+        went_without(
+            user, Document, set(document_ids) - {doc.pk for doc in corpus_docs}
+        )
 
         removed_count = 0
         errors = []

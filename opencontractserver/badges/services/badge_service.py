@@ -84,12 +84,6 @@ class BadgeService(BaseService):
             - (True, UserBadge) if visible
             - (False, None) if not visible or doesn't exist
         """
-        from opencontractserver.badges.models import UserBadge
-
-        try:
-            user_badge = cls.get_visible_user_badges(requesting_user).get(
-                id=user_badge_id
-            )
-            return True, user_badge
-        except UserBadge.DoesNotExist:
-            return False, None
+        shown = cls.get_visible_user_badges(requesting_user)
+        user_badge = cls.find(shown, user_badge_id, requesting_user)
+        return user_badge is not None, user_badge

@@ -59,7 +59,7 @@ from opencontractserver.documents.document_service import DocumentService
 from opencontractserver.documents.models import Document
 from opencontractserver.pipeline.registry import get_allowed_mime_types
 from opencontractserver.pipeline.utils import resolve_convertible_upload
-from opencontractserver.shared.services.authorization import log_attempt, log_unseen
+from opencontractserver.shared.services.authorization import refused, went_without
 from opencontractserver.shared.services.authorization.imports import (
     personal_destination,
 )
@@ -248,7 +248,7 @@ def _resolve_corpus_for_access_token(
         requested_pk = _resolve_pk(requested_corpus_id)
         if str(requested_pk) != str(access_token.corpus_id):
             worker = access_token.worker_account.user_id
-            log_attempt(worker, Corpus, requested_pk, PermissionTypes.UPDATE)
+            refused(worker, Corpus, PermissionTypes.UPDATE, pk=requested_pk)
             return None, CORPUS_NOT_FOUND_MSG
     # ``corpus`` is a non-null CASCADE FK, so a live token always has one — this
     # guard is defensive, but it keeps the documented ``(None, message)`` failure
@@ -561,7 +561,7 @@ def import_document_for_user(
         try:
             folder = CorpusFolder.objects.get(pk=folder_pk, corpus=corpus)
         except (CorpusFolder.DoesNotExist, ValueError, TypeError):
-            log_unseen(effective_user, CorpusFolder, [folder_pk])
+            went_without(effective_user, CorpusFolder, [folder_pk])
             return ImportResult(
                 document=None,
                 error="Folder not found in the specified corpus",
@@ -785,7 +785,7 @@ def import_zip_to_corpus_for_user(
         try:
             folder = CorpusFolder.objects.get(pk=folder_pk, corpus=corpus)
         except (CorpusFolder.DoesNotExist, ValueError, TypeError):
-            log_unseen(effective_user, CorpusFolder, [folder_pk])
+            went_without(effective_user, CorpusFolder, [folder_pk])
             return ZipImportResult(
                 job_id=None,
                 error="Target folder not found or does not belong to this corpus",
@@ -1293,7 +1293,7 @@ def _get_owned_session(
         return session
     except (ChunkedUploadSession.DoesNotExist, ValueError, TypeError):
         if to_change:
-            log_attempt(user, ChunkedUploadSession, upload_id, PermissionTypes.UPDATE)
+            refused(user, ChunkedUploadSession, PermissionTypes.UPDATE, pk=upload_id)
         raise ChunkedUploadError("Upload session not found", http_status=404)
 
 

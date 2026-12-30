@@ -18,7 +18,7 @@ from django.db.models import Exists, OuterRef, Q, QuerySet
 
 from opencontractserver.constants.corpus_lifecycle import PUBLISH_BATCH_SIZE
 from opencontractserver.shared.access_events import set_public
-from opencontractserver.shared.services.authorization import log_denial
+from opencontractserver.shared.services.authorization import refused
 from opencontractserver.shared.services.authorization.labels import can_show
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
@@ -71,7 +71,7 @@ class CorpusVisibilityService(BaseService):
         shown = corpus.label_set if corpus.is_public else None
         if label_set is None or label_set == shown or can_show(user, corpus, label_set):
             return ""
-        log_denial(user, label_set, PermissionTypes.UPDATE)
+        refused(user, label_set, PermissionTypes.UPDATE)
         return cls.PRIVATE_LABELS
 
     @classmethod

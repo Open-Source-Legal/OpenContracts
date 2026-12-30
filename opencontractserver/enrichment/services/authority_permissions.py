@@ -17,7 +17,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from opencontractserver.analyzer.models import Analyzer
-from opencontractserver.shared.services.authorization import log_denial
+from opencontractserver.shared.services.authorization import refused
 from opencontractserver.shared.services.authorization.roles import (
     is_authority_admin,
 )
@@ -38,10 +38,10 @@ LLM_TIER_DENIED = "Only authority administrators can enable the LLM tier."
 def administers_authorities(
     user: Any, subject: Any, action: PermissionTypes, *, pk: Any = None
 ) -> bool:
-    """``is_authority_admin`` before a write. The other arguments are for ``log_denial``."""
+    """``is_authority_admin`` before a write. The other arguments are for ``refused``."""
     allowed = is_authority_admin(user)
     if not allowed:
-        log_denial(user, subject, action, pk=pk)
+        refused(user, subject, action, pk=pk, in_any_case=True)
     return allowed
 
 
@@ -61,5 +61,5 @@ def may_use_llm_tier(
         run_scope is None or is_authority_admin(run_scope.installer)
     )
     if not allowed:
-        log_denial(user, Analyzer, "use")
+        refused(user, Analyzer, "use")
     return allowed

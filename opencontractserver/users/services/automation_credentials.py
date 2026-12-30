@@ -20,7 +20,7 @@ from opencontractserver.constants.users import (
 )
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.shared.access_events import record_credential
-from opencontractserver.shared.services.authorization import log_denial, one_of
+from opencontractserver.shared.services.authorization import one_of, refused
 from opencontractserver.shared.services.authorization.roles import (
     owned_rows,
     site_admin,
@@ -129,7 +129,7 @@ def _require_issuance(actor, *, user_id, scopes, corpus_ids):
     try:
         _check_issuance(actor, user_id=user_id, scopes=scopes, corpus_ids=corpus_ids)
     except PermissionDenied:
-        log_denial(actor, AutomationCredential, PermissionTypes.CREATE)
+        refused(actor, AutomationCredential, PermissionTypes.CREATE)
         raise
 
 
@@ -196,7 +196,7 @@ def mint_for_user(actor, *, user_id, all_corpuses, corpus_ids, expires_days, **k
     require_management(actor)
     # Retain the optional ID for existing API clients, never as a principal selector.
     if user_id is not None and str(user_id) != str(actor.pk):
-        log_denial(actor, AutomationCredential, PermissionTypes.CREATE)
+        refused(actor, AutomationCredential, PermissionTypes.CREATE)
         raise PermissionDenied(DENIED)
     if (all_corpuses and corpus_ids is not None) or (
         not all_corpuses and not corpus_ids
@@ -379,7 +379,7 @@ def require_scope(user, scope, corpus_id=None):
 
 def log_out_of_scope(user):
     """A write that the credential of ``user`` is not for. Its scopes are its rights."""
-    log_denial(user, user.automation_credential, "use")
+    refused(user, user.automation_credential, "use")
 
 
 def require_import(user, kind, metadata):

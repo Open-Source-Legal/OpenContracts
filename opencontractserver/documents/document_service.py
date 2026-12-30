@@ -28,7 +28,7 @@ from django.db.models import Exists, OuterRef, Q, QuerySet
 
 from opencontractserver.constants.document_processing import OCTET_STREAM_MIME_TYPE
 from opencontractserver.pipeline.registry import get_allowed_mime_types
-from opencontractserver.shared.services.authorization import log_attempt, log_unseen
+from opencontractserver.shared.services.authorization import refused, went_without
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
@@ -324,7 +324,7 @@ class DocumentService:
                 # One that is filed or locked is no question of rights.
                 free = set(without_tree_walk(rows).values_list("pk", flat=True))
                 for pk in free - held.keys():
-                    log_attempt(user, Document, pk, PermissionTypes.DELETE)
+                    refused(user, Document, PermissionTypes.DELETE, pk=pk)
             staying = (asked | made_from.keys()) - allowed
             unchecked = list(staying)
             while unchecked:
@@ -334,7 +334,7 @@ class DocumentService:
                     unchecked.append(earlier)
             deletable = asked - staying
             Document.objects.filter(pk__in=deletable).delete()
-        log_unseen(user, Document, asked - deletable)
+        went_without(user, Document, asked - deletable)
         return len(deletable)
 
     @classmethod

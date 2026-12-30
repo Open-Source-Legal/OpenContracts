@@ -17,7 +17,7 @@ from opencontractserver.documents.models import (
     DocumentPath,
     PipelineSettings,
 )
-from opencontractserver.documents.versioning import delete_document, import_document
+from opencontractserver.documents.versioning import import_document
 from opencontractserver.enrichment.authorities import bootstrap_authority_corpus
 from opencontractserver.enrichment.authority_sources import (
     AuthoritySourceRecord,
@@ -32,6 +32,7 @@ from opencontractserver.enrichment.services.authority_relationship_service impor
 )
 from opencontractserver.extracts.models import Datacell
 from opencontractserver.tasks.doc_tasks import convert_document_to_pdf
+from opencontractserver.tests.document_history import delete_document
 
 User = get_user_model()
 

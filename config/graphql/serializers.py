@@ -12,7 +12,6 @@ from opencontractserver.constants.permissioning import REFERENCE_NOT_FOUND
 from opencontractserver.corpuses.models import Corpus, CorpusCategory
 from opencontractserver.corpuses.services import CorpusService, CorpusVisibilityService
 from opencontractserver.documents.models import Document
-from opencontractserver.extracts.models import Column, Extract
 from opencontractserver.shared.services.authorization.labels import can_use_label
 
 User = get_user_model()
@@ -198,23 +197,6 @@ class CorpusSerializer(serializers.ModelSerializer):
         return attrs
 
 
-class ExtractSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = Extract
-        fields = [
-            "id",
-            "corpus",
-            "name",
-            "fieldset",
-            "creator",
-            "creator_id",
-            "created",
-            "started",
-            "finished",
-        ]
-        read_only_fields = ["id", "created"]
-
-
 class UserUpdateSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
@@ -230,28 +212,6 @@ class UserUpdateSerializer(serializers.ModelSerializer):
             "profile_links_markdown",
         ]
         read_only_fields: list[str] = []
-
-
-class ColumnSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = Column
-        fields = [
-            "id",
-            "name",
-            "fieldset",
-            "fieldset_id",
-            "language_model",
-            "language_model_id",
-            "query",
-            "match_text",
-            "output_type",
-            "limit_to_label",
-            "instructions",
-            "language_model_id",
-            "extract_is_list",
-            "must_contain_text",
-        ]
-        read_only_fields = ["id", "created"]
 
 
 class LabelsetSerializer(serializers.ModelSerializer):

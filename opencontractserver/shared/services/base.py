@@ -27,7 +27,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from opencontractserver.shared.services.authorization import log_denial, none_of
+from opencontractserver.shared.services.authorization import may, not_found, refused
 from opencontractserver.shared.services.authorization.deletion import reaches_a_hold
 from opencontractserver.shared.services.authorization.lookups import (
     find,
@@ -93,7 +93,7 @@ class BaseService:
     def none_of(rows: Any, user: Any) -> None:
         """For a lookup by address that gave ``user`` nothing. ``rows`` are all that the
         address can mean, whoever may read them (``authorization/lookups.py``)."""
-        none_of(rows, user)
+        not_found(user, rows)
 
     @staticmethod
     def filter_visible(model: Any, user: Any, **kwargs: Any) -> Any:
@@ -175,8 +175,8 @@ class BaseService:
     ) -> bool:
         """Return ``True`` iff ``user`` holds ``permission`` on ``instance``.
 
-        Companion to ``require_permission`` — same delegation to the model
-        manager's ``user_can``, but returns a plain ``bool`` for resolvers
+        Companion to ``require_permission``: the same gate (``authorization/__init__.py::may``),
+        which only asks here. It returns a plain ``bool`` for resolvers
         that need a yes/no without producing an error string. Use this when
         the answer feeds a UI-state field (e.g. ``can_edit_summary``,
         ``can_create_labels``) rather than gating a mutation.
@@ -186,8 +186,7 @@ class BaseService:
         ``config/graphql/`` (see
         ``opencontractserver/tests/architecture/test_graphql_service_layer.py``).
         """
-        manager = type(instance).objects
-        return manager.user_can(user, instance, permission)
+        return may(user, instance, permission, attempt=False)
 
     @staticmethod
     def require_permission(
@@ -208,9 +207,7 @@ class BaseService:
                 return ServiceResult.failure(error)
 
         ``error_message`` overrides the default denial string; it is
-        ignored when the check passes.
-
-        The model's manager must implement ``user_can``.
+        ignored when the check passes. The refusal goes into the audit trail.
 
         **Truthiness inversion.** The return value is **falsy on grant,
         truthy on denial** — the inverse of the legacy
@@ -227,9 +224,8 @@ class BaseService:
         with the legacy direction (boolean grant) — e.g. for UI-state
         fields like ``can_edit_summary``.
         """
-        if BaseService.user_has(instance, user, permission):
+        if may(user, instance, permission):
             return ""
-        log_denial(user, instance, permission)
         if error_message is not None:
             return error_message
         # ``permission`` is typically a PermissionTypes enum, but fall back to
@@ -249,7 +245,7 @@ class BaseService:
         """
         if not reaches_a_hold(user, instance):
             return ""
-        log_denial(user, instance, PermissionTypes.DELETE)
+        refused(user, instance, PermissionTypes.DELETE)
         return "This cannot be deleted, because records in it have to be kept."
 
     @staticmethod

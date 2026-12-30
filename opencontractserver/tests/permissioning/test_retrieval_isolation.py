@@ -61,7 +61,6 @@ from opencontractserver.conversations.models import (
 )
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
-from opencontractserver.documents.versioning import delete_document
 from opencontractserver.extracts.models import Extract, Fieldset
 from opencontractserver.llms.agents.core_agents import (
     AgentConfig,
@@ -96,6 +95,7 @@ from opencontractserver.mcp.tools import list_relationships
 from opencontractserver.pipeline.utils import get_default_embedder_path
 from opencontractserver.shared.services import BaseService
 from opencontractserver.tests import embedding_fixtures
+from opencontractserver.tests.document_history import delete_document
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user

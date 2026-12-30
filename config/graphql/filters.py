@@ -28,7 +28,6 @@ from opencontractserver.badges.models import Badge, UserBadge
 from opencontractserver.constants.annotations import MANUAL_ANNOTATION_SENTINEL
 from opencontractserver.constants.document_processing import MARKDOWN_MIME_TYPE
 from opencontractserver.conversations.models import (
-    ChatMessage,
     Conversation,
     ModerationAction,
 )
@@ -1001,21 +1000,6 @@ class ConversationFilter(django_filters.FilterSet):
         fields = {
             "created_at": ["gte", "lte"],
             "conversation_type": ["exact"],
-        }
-
-
-class ChatMessageFilter(django_filters.FilterSet):
-    """Filter set for ChatMessage model."""
-
-    class Meta:
-        model = ChatMessage
-        fields = {
-            "msg_type": ["exact"],
-            "conversation_id": ["exact"],
-            "source_document_id": ["exact"],
-            "created_at": ["gte", "lte"],
-            "creator_id": ["exact"],
-            "is_public": ["exact"],
         }
 
 

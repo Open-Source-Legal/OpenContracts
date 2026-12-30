@@ -810,27 +810,6 @@ class FolderCRUDService(BaseService):
         )
 
     @classmethod
-    def get_folder_path(
-        cls,
-        user: User,
-        folder: CorpusFolder,
-    ) -> str | None:
-        """
-        Get the full path string for a folder.
-
-        Args:
-            user: Requesting user
-            folder: Folder to get path for
-
-        Returns:
-            Path string like "/Legal/Contracts/2024", None if no access
-        """
-        if not access.can_read_contents(user, folder.corpus):
-            return None
-
-        return "/" + folder.get_path()
-
-    @classmethod
     def create_folder_structure_from_paths(
         cls,
         user: User,

@@ -652,7 +652,7 @@ def _resolve_DocumentType_path_history(root, info, corpus_id):
         # unfiltered lazy FK lookup.
         previous = records_by_id.get(path_record.parent_id)
         # Single source of truth for action inference (shared with
-        # ``versioning.get_path_history`` and ``DocumentPathType``).
+        # ``DocumentPathType``).
         action = path_record.infer_action(previous)
         if action == DocumentPath.ACTION_IMPORTED:
             original_path = path_record.path
@@ -2904,8 +2904,7 @@ def _resolve_DocumentPathType_action(root, info):
     """Infer action type from path state.
 
     Delegates to ``DocumentPath.infer_action`` — the single source of
-    truth shared with ``versioning.get_path_history`` and
-    ``DocumentType.resolve_path_history`` — so all three surfaces agree
+    truth shared with ``DocumentType.resolve_path_history`` — so both agree
     on MOVED/RESTORED/DELETED/UPDATED.
     """
     return coerce_enum(enums.PathActionEnum, root.infer_action())

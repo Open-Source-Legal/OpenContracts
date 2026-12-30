@@ -52,7 +52,7 @@ from config.graphql.ratelimits import RateLimited, RateLimits, graphql_ratelimit
 from config.graphql.serializers import LabelsetSerializer
 from opencontractserver.annotations.models import AnnotationLabel, LabelSet
 from opencontractserver.annotations.services import LabelService
-from opencontractserver.shared.services.authorization import log_unseen
+from opencontractserver.shared.services.authorization import went_without
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id, to_global_id
@@ -596,7 +596,7 @@ def _mutate_RemoveLabelsFromLabelsetMutation(
     try:
         members = labelset.annotation_labels.filter(pk__in=label_pks)
         others = set(label_pks) - set(members.values_list("pk", flat=True))
-        log_unseen(user, AnnotationLabel, others)
+        went_without(user, AnnotationLabel, others)
         labelset.annotation_labels.remove(*label_pks)
         ok = True
         message = "Success"

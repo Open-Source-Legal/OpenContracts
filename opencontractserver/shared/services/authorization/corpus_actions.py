@@ -27,7 +27,7 @@ from opencontractserver.corpuses.models import (
 from opencontractserver.documents.models import Document
 from opencontractserver.types.enums import PermissionTypes as P
 
-from . import log_denial
+from . import refused
 from .actions import components
 from .corpuses import active_paths
 from .ethical_walls import fence
@@ -137,7 +137,7 @@ def start_or_refuse(user, action):
     """``can_start`` before a run. Leaves a record if it is for want of a right, and not
     because the action is set up in a way that nobody can run."""
     if not _may_start(user, action):
-        log_denial(user, action, P.UPDATE)
+        refused(user, action, P.UPDATE)
     return can_start(user, action)
 
 

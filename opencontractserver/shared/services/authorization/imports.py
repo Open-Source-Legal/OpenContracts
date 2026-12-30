@@ -4,7 +4,7 @@ from opencontractserver.annotations.models import DOC_TYPE_LABEL, TOKEN_LABEL
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.types.enums import PermissionTypes
 
-from . import log_attempt, may, one_of
+from . import may, one_of, refused
 from .labels import unavailable_labels
 from .standard import authorized
 
@@ -25,7 +25,7 @@ def may_still_annotate(user, corpus_id):
     corpuses = import_destinations(user, annotated=True)
     if corpuses.filter(pk=corpus_id).exists():
         return True
-    log_attempt(user, Corpus, corpus_id, PermissionTypes.CREATE)
+    refused(user, Corpus, PermissionTypes.CREATE, pk=corpus_id)
     return False
 
 

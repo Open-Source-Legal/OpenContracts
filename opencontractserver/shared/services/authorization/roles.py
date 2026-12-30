@@ -10,7 +10,7 @@ from django.db.models import Q
 from opencontractserver.shared.user_can_mixin import is_deactivated
 from opencontractserver.types.enums import PermissionTypes as P
 
-from . import log_denial, one_of
+from . import one_of, refused
 from .ethical_walls import fence, walled
 
 
@@ -79,10 +79,10 @@ def _held(action):
 
 
 def administers(user, subject, action, *, pk=None) -> bool:
-    """``site_admin`` before a write. The other arguments are for ``log_denial``."""
+    """``site_admin`` before a write. The other arguments are for ``refused``."""
     allowed = site_admin(user)
     if not allowed:
-        log_denial(user, subject, action, pk=pk)
+        refused(user, subject, action, pk=pk, in_any_case=True)
     return allowed
 
 
@@ -96,14 +96,14 @@ def authored(user, row, action) -> bool:
     """``owns`` before a write that stays with the author."""
     allowed = owns(user, row, action)
     if not allowed:
-        log_denial(user, row, action)
+        refused(user, row, action)
     return allowed
 
 
 def own_row(rows, pk, user, action, *, admins=False, among=None):
     """The row of ``owned_rows`` with this ID, before a write. ``None`` if there is none.
 
-    ``among`` is for ``log_attempt``.
+    ``among`` is for ``refused``.
     """
     own = owned_rows(rows, user, action, admins=admins)
     return one_of(own, pk, user, action, among=among)

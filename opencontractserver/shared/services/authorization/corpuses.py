@@ -11,10 +11,9 @@ from opencontractserver.types.enums import PermissionTypes
 from . import (
     MALFORMED_KEY,
     ethical_walls,
-    log_attempt,
-    log_denial,
-    log_unseen,
     may,
+    refused,
+    went_without,
 )
 from .roles import site_admin
 from .standard import readable, readable_rows
@@ -197,7 +196,7 @@ def can_change_folder(user, folder, action):
     if not may(user, folder.corpus, action):
         return False
     if ethical_walls.walled(user, folder, action):
-        log_denial(user, folder, action)
+        refused(user, folder, action)
         return False
     return True
 
@@ -221,9 +220,9 @@ def document_record_error(user, corpus_id, document_id, action, records=None):
         )
         found = contents.filter(pk=document_id).exists()
         if not found:
-            log_attempt(user, Document, document_id, action, among=filed)
-            log_unseen(user, Document, [document_id])
-            log_unseen(user, Corpus, [corpus_id])
+            refused(user, Document, action, pk=document_id, among=filed)
+            went_without(user, Document, [document_id])
+            went_without(user, Corpus, [corpus_id])
     except MALFORMED_KEY:
         found = False
     if not found:
@@ -233,7 +232,7 @@ def document_record_error(user, corpus_id, document_id, action, records=None):
         walled = ethical_walls.walled_rows(records.model, user, action)
         kept = records.filter(pk__in=walled.values("pk"))
     if kept.exists():
-        log_attempt(user, Document, document_id, action)
+        refused(user, Document, action, pk=document_id)
         return f"You don't have {action.value} permission on this document"
     corpus = Corpus.objects.get(pk=corpus_id)
     if not may(user, corpus, action):
