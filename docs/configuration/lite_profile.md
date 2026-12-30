@@ -145,6 +145,17 @@ any other embedder class path, for example the OpenAI one.
 LLM features (agents, extracts, corpus branding) call the configured provider
 exactly as in the standard stack and need its API key.
 
+### The page's security policy
+
+Django serves the page here, so its Content-Security-Policy decides what the
+frontend may do; behind the frontend container it does not apply to the page.
+`config/settings/lite.py` adds what the frontend needs to `base.py`'s policy:
+`blob:` for PDFs from the browser's own copy, WebAssembly for the Word viewer,
+and two outside hosts, Google Fonts and OpenStreetMap. The map tiles are fetched
+only while a map is open; OpenStreetMap then sees which area is looked at, but no
+documents. Something new in the frontend that loads from another host or runs
+code in a new way needs an entry there.
+
 ## Configuration
 
 | Variable | Default | Purpose |

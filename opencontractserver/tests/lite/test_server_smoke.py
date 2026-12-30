@@ -34,7 +34,7 @@ from opencontractserver.tests.lite.server import (
     LiteServer,
     free_port,
 )
-from opencontractserver.tests.lite.test_bootstrap import run_manage
+from opencontractserver.tests.lite.test_bootstrap import REPO_ROOT, run_manage
 
 pytestmark = requires_sqlite
 
@@ -229,17 +229,30 @@ class LiteServerSmokeTests(SimpleTestCase):
         with self.server.open("/corpuses") as response:
             self.assertIn(b"no frontend build was found", response.read())
 
-    def test_the_page_may_read_the_documents_the_browser_keeps(self):
-        """PDF.js fetches them from blob: addresses. Only here does Django serve
-        the page, so only here does its policy decide."""
+    def test_the_policy_allows_what_the_frontend_does(self):
+        """Only here does Django serve the page, so only here does its policy decide
+        what the page may do. A viewer it stops shows an error or nothing."""
         with self.server.open("/corpuses") as response:
             policy = response.headers["Content-Security-Policy"]
         directives = {
             name: sources
             for name, *sources in map(str.split, filter(None, policy.split(";")))
         }
-        self.assertIn("blob:", directives["connect-src"])
-        self.assertIn("'self'", directives["connect-src"])
+        constants = REPO_ROOT / "frontend/src/assets/configurations/constants.ts"
+        tiles = re.search(
+            r'MAP_TILE_URL_TEMPLATE =\s+"(https://)\{s\}(\.[^/"]+)',
+            constants.read_text(encoding="utf-8"),
+        )
+        assert tiles is not None, "constants.ts no longer says where tiles are from"
+        for purpose, directive, source in (
+            ("PDFs from the browser's copy", "connect-src", "blob:"),
+            ("the Word viewer's WebAssembly", "script-src", "'wasm-unsafe-eval'"),
+            ("the map's tiles", "img-src", "*".join(tiles.groups())),
+        ):
+            with self.subTest(purpose):
+                self.assertIn(source, directives[directive])
+                self.assertIn("'self'", directives[directive])
+        self.assertNotIn("'unsafe-eval'", directives["script-src"])
 
     def test_a_second_server_on_the_same_data_is_refused(self):
         """It would run the first one's unfinished work a second time."""

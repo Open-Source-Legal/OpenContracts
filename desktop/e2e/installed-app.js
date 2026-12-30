@@ -228,6 +228,9 @@ async function firstRun({ app, window, problems, origin }) {
   }
   await sleep(3 * POLL_MS); // let the page finish drawing for the picture
   await screenshot(window, "document");
+  // The Word viewer is WebAssembly. This is the smallest module there is.
+  const wasm = () => WebAssembly.compile(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0)).then(Boolean);
+  assert.ok(await window.evaluate(wasm), "the page may run WebAssembly");
   assert.deepEqual(problems, []);
   // Before it quits: the files of an AppImage are there only while it runs.
   assert.deepEqual(snapshot(resources), installed, "the app must not change its own files");

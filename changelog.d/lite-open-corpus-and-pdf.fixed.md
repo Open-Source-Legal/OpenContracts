@@ -14,3 +14,8 @@
   not allow that. `config/settings/lite.py` adds `blob:` to `connect-src`.
   `desktop/e2e/installed-app.js` opened the PDF outside its corpus, which uses
   the server's URL; it now does both, and opens "My Documents".
+- **The Word viewer and the map work in a lite or desktop install.** The same
+  policy stopped the Word viewer's WebAssembly, which left the page blank, and the
+  map's OpenStreetMap tiles. `config/settings/lite.py` allows both:
+  `'wasm-unsafe-eval'` (not JavaScript's `eval`) and
+  `https://*.tile.openstreetmap.org`, which is contacted only while a map is open.

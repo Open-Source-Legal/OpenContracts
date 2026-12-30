@@ -292,6 +292,11 @@ _csp["connect-src"] = list(_csp.get("connect-src", ["'self'"])) + [
     # copy (getCachedPDFUrl in cachedRest.ts), which has a blob: address.
     "blob:",
 ]
+# The Word viewer (docxodus) is WebAssembly. This allows that, and not eval().
+_csp["script-src"] = list(_csp["script-src"]) + ["'wasm-unsafe-eval'"]
+# The map's tiles (MAP_TILE_URL_TEMPLATE in the frontend's constants.ts). They
+# are fetched only while a map is open; offline, its places are still shown.
+_csp["img-src"] = list(_csp["img-src"]) + ["https://*.tile.openstreetmap.org"]
 # The frontend's index.html loads its typefaces from Google Fonts. Behind the
 # frontend container that page is not subject to Django's CSP; here it is.
 # Offline, the request simply fails and the UI falls back to system fonts.
