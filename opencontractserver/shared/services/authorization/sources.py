@@ -1,15 +1,12 @@
 """Source privacy is independent of access to the source's detail view."""
 
 from django.contrib.auth.models import AnonymousUser
-from django.db import transaction
 from django.db.models import Exists, OuterRef, Q
 
 from opencontractserver.analyzer.models import Analysis
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
-from opencontractserver.shared.grant_cache import GrantSnapshot
-from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.types.enums import PermissionTypes as P
 
 from .actions import components
@@ -71,24 +68,6 @@ def fieldsets(rows, user):
 def editable_fieldsets(user):
     """Extraction schemas that ``user`` may change. A corpus manages its metadata schema."""
     return authorized_rows(Fieldset, user, P.UPDATE).filter(corpus__isnull=True)
-
-
-def source_allows(user, source, action) -> bool:
-    """``source.user_can`` for an analysis or an extract, whose many results all ask it.
-
-    Remembered for the request, for as long as grants stay as they are.
-    """
-    memo = request_memo("rights on sources")
-    key = (user.pk, type(source), source.pk, action)
-    connection = transaction.get_connection(source._state.db)
-    if key in memo:
-        read, answer = memo[key]
-        if read.valid(connection):
-            return answer
-    read = GrantSnapshot(connection)
-    answer = source.user_can(user, action)
-    memo[key] = read, answer
-    return answer
 
 
 def editable_columns(user):
@@ -196,7 +175,7 @@ def can_change_datacell(user, cell, action):
             and not walled(user, cell.document, action)
         )
     wanted = components(action)
-    if P.UPDATE in wanted and not source_allows(user, cell.extract, P.UPDATE):
+    if P.UPDATE in wanted and not cell.extract.user_can(user, P.UPDATE):
         return False
     return all(holds(user, cell, each) for each in wanted - {P.UPDATE})
 

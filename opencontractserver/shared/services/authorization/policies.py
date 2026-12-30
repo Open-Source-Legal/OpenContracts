@@ -21,11 +21,16 @@ from typing import Any, NamedTuple
 
 from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
+from django.db import transaction
 from django.db.models import Prefetch, prefetch_related_objects
 
 from opencontractserver.shared.db_utils import without_tree_walk
-from opencontractserver.shared.grant_cache import grant_table, load_grants
-from opencontractserver.shared.request_memo import deciding
+from opencontractserver.shared.grant_cache import (
+    GrantSnapshot,
+    grant_table,
+    load_grants,
+)
+from opencontractserver.shared.request_memo import deciding, request_memo
 from opencontractserver.shared.user_can_mixin import (
     is_deactivated,
     resolve_user_for_user_can,
@@ -86,8 +91,34 @@ def _standard_rows(rows, user):
 
 
 def _is_listed(user, row) -> bool:
+    known = request_memo("listed rows").get((user.pk, type(row), row.pk))
+    if known is not None:
+        read, listed = known
+        if read.valid(transaction.get_connection(row._state.db)):
+            return listed
     rows = without_tree_walk(type(row)._default_manager.all())
     return visible(rows.filter(pk=row.pk), user).exists()
+
+
+def _look_up_listed(rows, user) -> None:
+    """Remember ``_is_listed`` for ``rows`` of one model, which many others ask about."""
+    model = type(rows[0])
+    if policy_for(model).read is not None:
+        return
+    memo = request_memo("listed rows")
+    connection = transaction.get_connection(rows[0]._state.db)
+    unknown = set()
+    for row in rows:
+        known = memo.get((user.pk, model, row.pk))
+        if known is None or not known[0].valid(connection):
+            unknown.add(row.pk)
+    if unknown:
+        # Taken before the query, as in ``grant_cache``.
+        read = GrantSnapshot(connection)
+        stored = without_tree_walk(model._default_manager.filter(pk__in=unknown))
+        listed = set(visible(stored, user).values_list("pk", flat=True))
+        for pk in unknown:
+            memo[user.pk, model, pk] = read, pk in listed
 
 
 def _changeable_by_own_rights(rows, user, action):
@@ -696,7 +727,10 @@ def load_for_checks(rows, user, actions):
             loaded = annotation_rights.parents_for_request(rows, field)
         else:
             related = model._meta.get_field(field).related_model
-            parents = without_tree_walk(related._base_manager.all())
-            prefetch_related_objects(rows, Prefetch(field, queryset=parents))
+            stored = without_tree_walk(related._base_manager.all())
+            prefetch_related_objects(rows, Prefetch(field, queryset=stored))
             loaded = [getattr(row, field) for row in rows]
-        load_for_checks([row for row in loaded if row is not None], user, wanted)
+        parents = [row for row in loaded if row is not None]
+        if parents:
+            _look_up_listed(parents, user)
+            load_for_checks(parents, user, wanted)

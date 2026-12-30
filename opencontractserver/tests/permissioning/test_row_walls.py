@@ -2,6 +2,7 @@
 
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import patch
 
 from django.contrib.auth.models import AnonymousUser, Permission
 from django.db import connection
@@ -16,7 +17,9 @@ from opencontractserver.corpuses.models import Corpus, CorpusFolder
 from opencontractserver.corpuses.services import FolderCRUDService
 from opencontractserver.documents.models import Document
 from opencontractserver.enrichment.services import CorpusReferenceService
+from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.shared.request_memo import answering
+from opencontractserver.shared.services.authorization import policies
 from opencontractserver.shared.services.authorization.actions import VERBS
 from opencontractserver.shared.services.authorization.annotation_rights import (
     parent_rights,
@@ -246,6 +249,81 @@ class ManyRowsTests(PolicyCase):
         own = {label for label, policy in POLICIES.items() if policy.read is not None}
         standard = {label for label, policy in POLICIES.items() if policy is STANDARD}
         self.assertEqual(own - standard, {"annotations.note"})
+
+    def results_of_runs(self, count) -> list[list[Any]]:
+        """Rows of three models, each made by a run, or part of a schema, of its own."""
+        made: list[list[Any]] = [[], [], []]
+        for number in range(count):
+            schema = Fieldset.objects.create(name=f"S{number}", creator=self.owner)
+            extract = Extract.objects.create(
+                name="E", corpus=self.corpus, fieldset=schema, creator=self.owner
+            )
+            column = Column.objects.create(
+                name="C", fieldset=schema, output_type="str", creator=self.owner
+            )
+            mine = {"document": self.documents[0], "creator": self.owner}
+            cell = Datacell.objects.create(
+                extract=extract, column=column, data_definition="str", **mine
+            )
+            analysis = Analysis.objects.create(
+                analyzer=self.rows["analyzer.analyzer"],
+                analyzed_corpus=self.corpus,
+                creator=self.former,
+            )
+            grant(self.owner, analysis, [P.CRUD])
+            quoted, found = (
+                Annotation.objects.create(corpus=self.corpus, **source, **mine)
+                for source in (
+                    {"created_by_extract": extract},
+                    {"created_by_analysis": analysis},
+                )
+            )
+            for rows, new in zip(made, ([cell], [column], [quoted, found])):
+                rows.extend(stored(row) for row in new)
+        return made
+
+    def test_rows_with_parents_of_their_own_take_no_more_queries(self):
+        costs = []
+        for count in (2, 7):
+            for rows in self.results_of_runs(count):
+                model = type(rows[0]).__name__
+                held = []
+                cost = self.queries(lambda: held.append(rights(rows, self.owner)))
+                costs.append((model, cost))
+                for row in rows:
+                    with self.subTest(model=model):
+                        self.assertIn(P.UPDATE, held[0][row.pk])
+        self.assertEqual(costs[:3], costs[3:])
+
+    def test_a_grant_to_somebody_else_costs_a_page_one_query(self):
+        """Another thread grants something as soon as the page has loaded its grants."""
+        pages = [self.corpus]
+        for number in range(6):
+            pages.append(Corpus.objects.create(title=f"C{number}", creator=self.owner))
+        for corpus in pages:
+            grant(self.colleague, corpus, [P.CRUD])
+        load = policies.load_for_checks
+
+        def meanwhile(*args):
+            load(*args)
+            with answering(SimpleNamespace()):
+                grant(self.former, self.corpus, [P.READ])
+
+        def page():
+            with answering(SimpleNamespace()):
+                found = rights([stored(row) for row in pages], self.colleague)
+            self.assertTrue(all(P.UPDATE in each for each in found.values()))
+
+        with patch.object(policies, "load_for_checks", meanwhile):
+            with CaptureQueriesContext(connection) as captured:
+                page()
+        table = "corpuses_corpususerobjectpermission"
+        asked = [
+            query["sql"]
+            for query in captured
+            if query["sql"].startswith("(SELECT") and table in query["sql"]
+        ]
+        self.assertEqual(len(asked), 2)
 
     def variants(self) -> list[Any]:
         """Rows whose rights differ, by what they were made by and where they are."""

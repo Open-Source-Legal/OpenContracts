@@ -355,7 +355,9 @@ class OwnCorpusTests(NamesTestCase):
             return process_documents_zip(handle.pk, self.owner.pk, "job")
 
         wall = self.hold()
-        self.assertFalse(run()["success"])
+        refused = run()
+        self.assertFalse(refused["success"])
+        self.assertIn("personal corpus", refused["errors"][0])
         self.assertEqual(self.documents(), 0)
         wall.delete()
         self.assertEqual(run()["processed_files"], 1)

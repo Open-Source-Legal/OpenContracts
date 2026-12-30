@@ -1746,12 +1746,6 @@ def _remap_one_pending_row(
     doc_label_names = payload.get("doc_labels", []) or []
     rel_specs = payload.get("relationships", []) or []
 
-    if corpus is not None and not may_still_annotate(pending.creator, corpus.pk):
-        pending.status = PendingDocumentAnnotations.Status.FAILED
-        pending.report = [{"error": IMPORT_REFUSED}]
-        pending.save(update_fields=["status", "report"])
-        return {"doc_id": doc_id, "failed": IMPORT_REFUSED}
-
     is_pdf = (doc.file_type or "").lower() == "application/pdf"
     pawls: list[dict] = []
     content = ""
@@ -1856,6 +1850,11 @@ def _remap_one_pending_row(
                 doc_id,
             )
             return {"doc_id": doc_id, "skipped": "claimed by concurrent run"}
+        if corpus is not None and not may_still_annotate(pending.creator, corpus.pk):
+            locked.status = PendingDocumentAnnotations.Status.FAILED
+            locked.report = [{"error": IMPORT_REFUSED}]
+            locked.save(update_fields=["status", "report"])
+            return {"doc_id": doc_id, "failed": IMPORT_REFUSED}
 
         # Creates one Annotation per anchored item whose label resolves (and wires
         # parent relationships + dispatches embeddings as a side effect). The
@@ -2072,13 +2071,6 @@ def finalize_corpus_import_relationships(run_id: str) -> dict[str, Any]:
         PendingCorpusImport.Status.FAILED,
     ):
         return {"run_id": run_id, "skipped": f"status {row.status}"}
-    if not may_still_annotate(row.creator, row.corpus_id):
-        PendingCorpusImport.objects.filter(import_run_id=run_id).update(
-            status=PendingCorpusImport.Status.FAILED,
-            report={"error": IMPORT_REFUSED},
-            updated_at=timezone.now(),
-        )
-        return {"run_id": run_id, "failed": IMPORT_REFUSED}
 
     try:
         with transaction.atomic():
@@ -2093,6 +2085,11 @@ def finalize_corpus_import_relationships(run_id: str) -> dict[str, Any]:
                 PendingCorpusImport.Status.FAILED,
             ):
                 return {"run_id": run_id, "skipped": "already finalized"}
+            if not may_still_annotate(locked.creator, locked.corpus_id):
+                locked.status = PendingCorpusImport.Status.FAILED
+                locked.report = {"error": IMPORT_REFUSED}
+                locked.save(update_fields=["status", "report", "updated_at"])
+                return {"run_id": run_id, "failed": IMPORT_REFUSED}
             locked.status = PendingCorpusImport.Status.FINALIZING
             locked.save(update_fields=["status", "updated_at"])
 

@@ -42,7 +42,7 @@ def personal_destination(user):
     """
     corpus = Corpus.get_or_create_personal_corpus(user)
     if not may(user, corpus, PermissionTypes.UPDATE):
-        raise Corpus.DoesNotExist
+        raise Corpus.DoesNotExist("Nothing can be added to the personal corpus.")
     return corpus
 
 

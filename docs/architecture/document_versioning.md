@@ -166,11 +166,9 @@ The output of one parse, shared by every copy of the document. A second upload o
 
 ## Operations
 
-All operations in `opencontractserver/documents/versioning.py`:
-
 ### `import_document(corpus, path, content, user, folder=None, **kwargs)`
 
-Handles new imports and updates within corpus scope.
+In `opencontractserver/documents/versioning.py`. Handles new imports and updates within corpus scope.
 
 **Returns**: `(document, status, path_record)` where status is:
 - `'created'`: New document at new path
@@ -178,48 +176,28 @@ Handles new imports and updates within corpus scope.
 
 **Implements**: Rules C1, C2, C3, P1, P2, P4, P5, I1, I3
 
-### `move_document(corpus, old_path, new_path, user, new_folder='UNSET')`
+### Moving, deleting and restoring
 
-Moves document to new path/folder. Document unchanged.
+The services write a new `DocumentPath` for each of these, and leave the document alone:
 
-**Implements**: Rules P1, P2, P3, P5 (no version increment on move)
+| Operation | Service | Rules |
+| --- | --- | --- |
+| Move to another folder | `FolderDocumentService.move_document_to_folder` | P1, P2, P3, P5 (no version increment on move) |
+| Soft delete (`is_deleted=True`) | `DocumentLifecycleService.soft_delete_document`, `bulk_soft_delete_documents` | P1, P2, P3, P5 |
+| Restore | `DocumentLifecycleService.restore_document` | P1, P2, P3 |
 
-### `delete_document(corpus, path, user)`
-
-Soft delete (creates DocumentPath with `is_deleted=True`).
-
-**Implements**: Rules P1, P2, P3, P5
-
-### `restore_document(corpus, path, user)`
-
-Restores soft-deleted document.
-
-**Implements**: Rules P1, P2, P3
+They are in `opencontractserver/corpuses/services/`.
 
 ---
 
-## Query Functions
+## Queries
 
-### `get_current_filesystem(corpus)`
-Returns active DocumentPath records (current, not deleted).
-**Implements**: Rule P3
-
-### `get_content_history(document)`
-Traverses content tree upward. Returns all versions oldest to newest.
-**Implements**: Rule C2 traversal
-
-### `get_path_history(document_path)`
-Traverses path tree upward. Returns lifecycle events with action types:
-`CREATED`, `MOVED`, `UPDATED`, `DELETED`, `RESTORED`
-**Implements**: Rule P2 traversal
-
-### `get_filesystem_at_time(corpus, timestamp)`
-Time-travel query - reconstructs filesystem at specific point in past.
-**Implements**: Temporal tree traversal using P1
-
-### `is_content_truly_deleted(document, corpus)`
-Checks if content has no active paths in corpus.
-**Implements**: Rule Q1
+- `DocumentPath.objects.live(corpus_id=…)`: what is in the corpus now, neither superseded nor
+  deleted (Rule P3).
+- `opencontractserver/shared/services/authorization/corpuses.py::readable_paths`: the same
+  for one user, with `history=True` also what was there before. The version history and the
+  timeline of a document start there (`config/graphql/document_types.py`).
+- Earlier versions of the content are the ancestors of a `Document` (Rule C2).
 
 ---
 
@@ -260,47 +238,6 @@ doc, status, path = import_document(
 # status: 'created' (new path) or 'updated' (existing path, new version)
 ```
 
-### Move a document
-```python
-from opencontractserver.documents.versioning import move_document
-
-new_path = move_document(
-    corpus=my_corpus,
-    old_path="/contracts/agreement.pdf",
-    new_path="/archive/agreement.pdf",
-    user=request.user,
-    new_folder=archive_folder
-)
-```
-
-### Get document history
-```python
-from opencontractserver.documents.versioning import get_content_history, get_path_history
-
-# Content versions
-versions = get_content_history(document)
-for version in versions:
-    print(f"Version {version.id}: {version.pdf_file_hash}")
-
-# Lifecycle events
-events = get_path_history(document_path)
-for event in events:
-    print(f"{event['timestamp']}: {event['action']} at {event['path']}")
-```
-
-### Time travel
-```python
-from opencontractserver.documents.versioning import get_filesystem_at_time
-from datetime import datetime, timedelta
-
-# What did the filesystem look like 30 days ago?
-past = datetime.now() - timedelta(days=30)
-past_filesystem = get_filesystem_at_time(my_corpus, past)
-
-for path_record in past_filesystem:
-    print(f"{path_record.path} - v{path_record.version_number}")
-```
-
 ---
 
 ## Performance Characteristics
@@ -308,7 +245,6 @@ for path_record in past_filesystem:
 | Operation | Target |
 |-----------|--------|
 | Current filesystem query | < 1s for 100 documents |
-| Time-travel query | < 2s for 50 documents with full history |
 | Version history traversal | < 0.5s for 20 versions |
 | Tree operations | O(log n) with CTE-based queries |
 | Storage overhead | ~10% for path tree metadata |
@@ -318,7 +254,7 @@ for path_record in past_filesystem:
 ## Key Benefits
 
 - **Complete Audit Trail** - Every action preserved forever
-- **Time Travel** - Reconstruct any historical state
+- **History** - The path records of a document tell where it was at any time
 - **Undelete** - Soft deletes enable recovery
 - **Corpus Independence** - No cross-corpus version conflicts
 - **Simplicity** - No deduplication complexity, each upload is independent
@@ -335,7 +271,6 @@ Tests covering:
 - Content Tree Rules (C1, C2, C3)
 - Path Tree Rules (P1, P2, P3, P4, P5, P6)
 - Import/Move/Delete/Restore Operations
-- Query Functions (filesystem, history, time-travel)
 - Interaction Rules (I1, Q1)
 - Complex Workflows (multi-corpus, branching)
 - No-deduplication behavior (each upload creates independent document)

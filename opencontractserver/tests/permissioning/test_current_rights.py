@@ -40,6 +40,7 @@ from opencontractserver.tasks.agent_tasks import generate_agent_response
 from opencontractserver.tasks.corpus_tasks import discover_selected_authorities
 from opencontractserver.tasks.doc_tasks import (
     IMPORT_REFUSED,
+    _remap_one_pending_row,
     finalize_corpus_import_relationships,
     remap_pending_annotations,
 )
@@ -168,6 +169,25 @@ class DeferredImportTests(NamesTestCase):
                 self.assertFalse(Relationship.objects.exists())
                 User.objects.filter(pk=self.colleague.pk).update(is_active=True)
                 self.colleague.refresh_from_db()
+
+    def test_a_second_delivery_does_not_undo_a_finished_import(self):
+        """Although the importer has left since."""
+        self.corpus.ensure_label_and_labelset(
+            label_text="Lease", creator_id=self.owner.pk, label_type="DOC_TYPE_LABEL"
+        )
+        self.assertEqual(self.finalize().status, PendingCorpusImport.Status.DONE)
+        pending = self.remap()
+        self.assertEqual(pending.status, "done")
+        seen_before = PendingDocumentAnnotations.objects.get(pk=pending.pk)
+        seen_before.status = PendingDocumentAnnotations.Status.PENDING
+        self.losses()["deactivated"]()
+        answer = _remap_one_pending_row(seen_before, self.document, {})
+        self.assertIn("skipped", answer)
+        self.assertIn("skipped", finalize_corpus_import_relationships(str(self.run_id)))
+        pending.refresh_from_db()
+        self.assertEqual(pending.status, "done")
+        whole = PendingCorpusImport.objects.get(import_run_id=self.run_id)
+        self.assertEqual(whole.status, PendingCorpusImport.Status.DONE)
 
     def test_whoever_still_may_gets_them(self):
         self.corpus.ensure_label_and_labelset(

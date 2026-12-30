@@ -158,34 +158,46 @@ def load_grants(rows: Iterable[Model], user: Any) -> None:
 def _held(rows: list[Any], user: Any) -> dict[Any, _Held]:
     memo = request_memo("grants")
     held: dict[Any, _Held] = {}
-    unknown = []
+    unknown = set()
+    outdated = False
     connection = transaction.get_connection(rows[0]._state.db) if rows else None
     for row in rows:
         known = memo.get((*_place(row), user.id))
         if known is not None and known.read.valid(connection):
             held[row.pk] = known
-        elif row.pk not in held:
-            unknown.append(row)
+        else:
+            unknown.add(row.pk)
+            outdated |= known is not None
     if unknown:
+        using, label, _ = _place(rows[0])
+        if outdated:
+            # Then so is the rest of the page. It is asked about one row at a time, and
+            # this way it takes one more query and not one for each.
+            unknown.update(
+                pk
+                for (*place, pk, holder), known in memo.items()
+                if (*place, holder) == (using, label, user.id)
+                and not known.read.valid(connection)
+            )
         # Taken before the query. A change of rights during it makes them invalid.
         read = GrantSnapshot(connection)
-        found = _query(unknown, user)
-        for row in unknown:
-            held[row.pk] = memo[(*_place(row), user.id)] = _Held(
-                read, frozenset(found[_key(row)])
+        found = _query(type(rows[0]), using, unknown, user)
+        for pk in unknown:
+            held[pk] = memo[using, label, pk, user.id] = _Held(
+                read, frozenset(found[_key(type(rows[0]), pk)])
             )
     return held
 
 
-def _key(row: Any) -> Any:
-    """Its ID as the database returns it. An instance can be built with a string."""
-    return row._meta.pk.to_python(row.pk)
+def _key(model: type[Model], pk: Any) -> Any:
+    """An ID as the database returns it. An instance can be built with a string."""
+    return model._meta.pk.to_python(pk)
 
 
-def _query(rows: list[Any], user: Any) -> defaultdict[Any, set[str]]:
+def _query(
+    model: type[Model], using: str, pks: Iterable[Any], user: Any
+) -> defaultdict[Any, set[str]]:
     """The codenames by row, granted to the user or to one of their groups."""
-    model, using = type(rows[0]), rows[0]._state.db
-    pks = [row.pk for row in rows]
 
     def grants(groups: bool, **holder: Any) -> Any:
         table = grant_table(model, groups=groups)._default_manager.using(using)
