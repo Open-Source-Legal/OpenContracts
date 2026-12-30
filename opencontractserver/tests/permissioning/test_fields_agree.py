@@ -1,5 +1,7 @@
 """A field, count or filter says no more about a row than the row itself would."""
 
+from unittest.mock import patch
+
 from django.test import override_settings
 from walls import barriers
 
@@ -133,20 +135,48 @@ class FieldsAgreeTests(NamesTestCase):
                 "creator": self.owner,
             },
         )
-        action = CorpusAction.objects.create(
-            name="Describe",
-            corpus=self.corpus,
-            source_template=template,
-            task_instructions="Look",
-            trigger=CorpusActionTrigger.ADD_DOCUMENT,
-            creator=self.owner,
+        CorpusActionTemplate.objects.exclude(pk=template.pk).update(is_active=False)
+        analyzer = Analyzer.objects.create(
+            id="reference-enrichment", task_name="enrich", creator=self.owner
         )
-        barriers.screen("Not theirs", [self.owner], [action])
-        status = CorpusIntelligenceSetupService.status(self.owner, self.corpus.pk).value
-        assert status is not None
-        self.assertTrue(status.can_setup)
-        self.assertNotIn(name, status.installed_template_names)
-        self.assertNotIn(name, status.missing_template_names)
+        actions = [
+            CorpusAction.objects.create(
+                name="Part of the bundle",
+                corpus=self.corpus,
+                trigger=CorpusActionTrigger.ADD_DOCUMENT,
+                creator=self.owner,
+                **kind,
+            )
+            for kind in (
+                {"source_template": template, "task_instructions": "Look"},
+                {"analyzer": analyzer},
+            )
+        ]
+
+        def status():
+            found = CorpusIntelligenceSetupService.status(self.owner, self.corpus.pk)
+            assert found.value is not None
+            return found.value
+
+        with patch.object(
+            CorpusIntelligenceSetupService, "_reference_analyzer", return_value=analyzer
+        ), patch.object(
+            CorpusIntelligenceSetupService,
+            "_reference_action_qs",
+            return_value=CorpusAction.objects.filter(analyzer=analyzer),
+        ):
+            shown = status()
+            self.assertTrue(shown.is_fully_set_up)
+            self.assertTrue(shown.reference_action_installed)
+            self.assertEqual(shown.installed_template_names, [name])
+            barriers.screen("Not theirs", [self.owner], actions)
+            shown = status()
+            self.assertTrue(shown.can_setup)
+            self.assertFalse(shown.reference_action_installed)
+            self.assertEqual(shown.installed_template_names, [])
+            self.assertTrue(shown.is_fully_set_up)
+            CorpusAction.objects.filter(analyzer=analyzer).delete()
+            self.assertFalse(status().is_fully_set_up)
 
     def test_a_citation_of_something_that_is_not_shown(self):
         """The graph has a node for it, and says no more than the list of citations."""

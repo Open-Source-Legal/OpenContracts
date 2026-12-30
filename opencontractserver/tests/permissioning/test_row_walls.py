@@ -299,7 +299,7 @@ class ManyRowsTests(PolicyCase):
                     {"created_by_analysis": analysis},
                 )
             )
-            for rows, new in zip(made, ([cell], [column], [quoted, found])):
+            for rows, new in zip(made, ((cell,), (column,), (quoted, found))):
                 rows.extend(stored(row) for row in new)
         return made
 
