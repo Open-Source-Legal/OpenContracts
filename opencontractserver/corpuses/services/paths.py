@@ -57,8 +57,7 @@ class CorpusPathService(BaseService):
     ``reconcile_paths_after_folder_change`` and the ``resolve_*`` import-path
     methods are **public**: ``disambiguate_path``
     is called throughout the corpus service layer and beyond it — e.g.
-    ``Corpus.add_document`` in the model layer and
-    ``documents.versioning.restore_document``. The remaining methods are
+    ``Corpus.add_document`` in the model layer. The remaining methods are
     underscore-prefixed **package-internal** helpers — NOT class-private.
     ``_dispatch_document_path_created_signals`` in particular is deliberately
     invoked from the bulk write paths in sibling services

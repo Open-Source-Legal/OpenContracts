@@ -23,9 +23,9 @@ from opencontractserver.constants.document_processing import (
     MAX_PROCESSING_ERROR_LENGTH,
 )
 from opencontractserver.shared.services.authorization import (
-    log_denial,
-    log_unseen,
     one_of,
+    refused,
+    went_without,
 )
 from opencontractserver.shared.services.authorization.corpus_actions import (
     applies_to,
@@ -141,7 +141,7 @@ class AnalysisLifecycleService(BaseService):
         analysis = cls.get_or_none(Analysis, analysis_pk, user)
         if analysis is None or walled(user, analysis, publish):
             if analysis is not None:
-                log_denial(user, analysis, publish)
+                refused(user, analysis, publish)
             return ServiceResult.failure(
                 "Analysis not found or you don't have permission to publish it."
             )
@@ -255,7 +255,7 @@ class AnalysisLifecycleService(BaseService):
 
         analyzer = Analyzer.objects.filter(pk=analyzer_pk).first()
         if analyzer is None or not can_use_resource(user, analyzer, corpus_pk):
-            log_unseen(user, Analyzer, [analyzer_pk])
+            went_without(user, Analyzer, [analyzer_pk])
             return ServiceResult.failure(not_found_msg)
         try:
             run_input = vetted_run_input(user, analyzer, analysis_input_data)

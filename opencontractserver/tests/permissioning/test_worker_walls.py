@@ -12,12 +12,13 @@ from typing import Any
 from unittest.mock import patch
 
 from celery import shared_task
+from django.core.files.base import ContentFile
 from django.test import TestCase
 from rest_framework.test import APIClient
 from walls import barriers
 from walls.models import AuditEvent
 
-from opencontractserver.annotations.models import LabelSet
+from opencontractserver.annotations.models import Annotation, LabelSet, Relationship
 from opencontractserver.constants.permissioning import WRITE_REFUSED
 from opencontractserver.corpuses.models import (
     Corpus,
@@ -25,10 +26,15 @@ from opencontractserver.corpuses.models import (
     CorpusActionExecution,
     CorpusFolder,
 )
-from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.documents.models import (
+    Document,
+    DocumentPath,
+    PendingDocumentAnnotations,
+)
 from opencontractserver.extracts.models import Fieldset
 from opencontractserver.notifications.models import Notification
 from opencontractserver.shared.audit_actor import acting_with, upload_token
+from opencontractserver.tasks.doc_tasks import remap_pending_annotations
 from opencontractserver.tests.permissioning.test_ethical_walls import enforced
 from opencontractserver.tests.test_sidecar_import import (
     _build_labels_json,
@@ -105,6 +111,7 @@ class WorkerWallTests(TestCase):
             worker_account=cls.account,
             corpus=cls.corpus,
             can_push_authority_sections=True,
+            issued_by=User.objects.create_superuser(username="matter-admin"),
         )
 
     def setUp(self) -> None:
@@ -247,6 +254,62 @@ class WorkerWallTests(TestCase):
         )
         self.assertFalse(Notification.objects.filter(recipient=self.owner).exists())
 
+    def test_a_token_stops_at_a_wall_around_whoever_issued_it(self) -> None:
+        """Also if that is the owner, who may know the key."""
+        CorpusAccessToken.objects.update(issued_by=self.owner)
+        self.assertEqual(self.file()[0], 201)
+        barriers.screen("Conflict", parties=[self.owner], objects=[self.corpus])
+        self.assertEqual(self.file(add_to_folder_path="a")[0], 401)
+        self.assertEqual(self.filed(), 1)
+
+    def test_the_annotations_of_a_zip_go_by_the_worker_too(self) -> None:
+        """They are added by a task of their own, once the document is parsed."""
+        text = "The tenant pays the landlord."
+        spans = [
+            {
+                "id": word,
+                "label": "Party",
+                "rawText": word,
+                "start": text.index(word),
+                "end": text.index(word) + len(word),
+            }
+            for word in ("tenant", "landlord")
+        ]
+        pays = {
+            "id": "pays",
+            "relationshipLabel": "Pays",
+            "source_annotation_ids": ["tenant"],
+            "target_annotation_ids": ["landlord"],
+        }
+        labels = _build_labels_json({"Party": _make_label_data("Party")})
+        for number, (reason, person, status) in enumerate(
+            (
+                ("the owner", self.owner, "done"),
+                ("the worker", self.account.user, "failed"),
+            )
+        ):
+            with self.subTest(reason):
+                name = f"lease-{number}"
+                sidecar = _build_sidecar_json(spans, relationships=[pays])
+                _, problem = self.zip(
+                    {
+                        f"{name}.txt": text.encode(),
+                        f"{name}.json": json.dumps(sidecar).encode(),
+                        "labels.json": json.dumps(labels).encode(),
+                    }
+                )
+                self.assertFalse(problem)
+                pending = PendingDocumentAnnotations.objects.get(status="pending")
+                pending.document.txt_extract_file.save("t.txt", ContentFile(text))
+                wall = barriers.screen("S", parties=[person], objects=[self.corpus])
+                remap_pending_annotations(doc_id=pending.document_id)
+                pending.refresh_from_db()
+                self.assertEqual(pending.status, status, pending.report)
+                wall.delete()
+        # Those of the first, and the link between them.
+        self.assertEqual(Annotation.objects.filter(corpus=self.corpus).count(), 2)
+        self.assertEqual(Relationship.objects.filter(corpus=self.corpus).count(), 1)
+
     def test_a_wall_around_the_worker(self) -> None:
         barriers.screen("Vendor", parties=[self.account.user], objects=[self.corpus])
         self.nothing_goes_in()
@@ -290,9 +353,12 @@ class WorkerWallTests(TestCase):
         self.assertEqual(self.corpus.folders.get(name="2026").parent.name, "Closed")
 
     def test_a_restricted_corpus_names_its_workers(self) -> None:
+        """And whoever issued the token."""
         wall = barriers.restrict(
             "Deal team", parties=[self.colleague], objects=[self.corpus]
         )
+        self.assertEqual(self.file()[0], 401)
+        wall.add_parties(self.token.issued_by)
         self.nothing_goes_in()
         wall.add_parties(self.account.user)
         self.everything_goes_in()

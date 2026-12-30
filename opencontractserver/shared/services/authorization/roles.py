@@ -1,7 +1,7 @@
 """Roles for site administration and creator-only operations.
 
-``site_admin`` and ``is_creator`` only answer. Before a write, ask ``administers``,
-``authored`` or ``own_row``, which leave a record if they refuse.
+``site_admin``, ``is_creator`` and ``owns`` only answer. Before a write, ask
+``administers``, ``authored`` or ``own_row``, which leave a record if they refuse.
 """
 
 from django.contrib.auth.models import Permission
@@ -10,7 +10,7 @@ from django.db.models import Q
 from opencontractserver.shared.user_can_mixin import is_deactivated
 from opencontractserver.types.enums import PermissionTypes as P
 
-from . import log_denial, one_of
+from . import one_of, refused
 from .ethical_walls import fence, walled
 
 
@@ -79,28 +79,31 @@ def _held(action):
 
 
 def administers(user, subject, action, *, pk=None) -> bool:
-    """``site_admin`` before a write. The other arguments are for ``log_denial``."""
+    """``site_admin`` before a write. The other arguments are for ``refused``."""
     allowed = site_admin(user)
     if not allowed:
-        log_denial(user, subject, action, pk=pk)
+        refused(user, subject, action, pk=pk, in_any_case=True)
     return allowed
 
 
+def owns(user, row, action, *, admins=False) -> bool:
+    """``owned_rows`` for one loaded row."""
+    allowed = is_creator(user, row) or (admins and site_admin(user))
+    return allowed and not any(walled(user, row, each) for each in _held(action))
+
+
 def authored(user, row, action) -> bool:
-    """``is_creator`` before a write that stays with the author, unless a wall or a
-    legal hold stops it, as in ``owned_rows``."""
-    allowed = is_creator(user, row) and not any(
-        walled(user, row, each) for each in _held(action)
-    )
+    """``owns`` before a write that stays with the author."""
+    allowed = owns(user, row, action)
     if not allowed:
-        log_denial(user, row, action)
+        refused(user, row, action)
     return allowed
 
 
 def own_row(rows, pk, user, action, *, admins=False, among=None):
     """The row of ``owned_rows`` with this ID, before a write. ``None`` if there is none.
 
-    ``among`` is for ``log_attempt``.
+    ``among`` is for ``refused``.
     """
     own = owned_rows(rows, user, action, admins=admins)
     return one_of(own, pk, user, action, among=among)

@@ -28,11 +28,10 @@ from opencontractserver.annotations.models import (
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.documents.versioning import (
-    delete_document,
     import_document,
     permanently_delete_document,
-    restore_document,
 )
+from opencontractserver.tests.document_history import delete_document, restore_document
 
 User = get_user_model()
 

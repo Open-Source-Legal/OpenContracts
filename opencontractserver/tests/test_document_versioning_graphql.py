@@ -17,9 +17,9 @@ from config.graphql.schema import schema
 from config.graphql.testing import Client
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
-from opencontractserver.documents.versioning import (
+from opencontractserver.documents.versioning import import_document
+from opencontractserver.tests.document_history import (
     delete_document,
-    import_document,
     move_document,
     restore_document,
 )

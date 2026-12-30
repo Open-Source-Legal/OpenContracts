@@ -49,8 +49,8 @@ def file_in_corpus(corpus, *documents) -> None:
         )
 
 
-def execute_as(user, query: str, /, **variables) -> dict:
-    """Run a GraphQL operation as ``user`` and return ``data``, or raise on errors."""
+def answer_as(user, query: str, /, **variables) -> dict:
+    """Run a GraphQL operation as ``user`` and return ``data`` and ``errors``."""
     from django.test import RequestFactory
 
     from config.graphql.schema import schema
@@ -58,7 +58,12 @@ def execute_as(user, query: str, /, **variables) -> dict:
 
     request = RequestFactory().post("/graphql/")
     request.user = user
-    result = Client(schema).execute(query, variables=variables, context_value=request)
+    return Client(schema).execute(query, variables=variables, context_value=request)
+
+
+def execute_as(user, query: str, /, **variables) -> dict:
+    """``answer_as``, and return ``data``, or raise on errors."""
+    result = answer_as(user, query, **variables)
     if result.get("errors"):
         raise AssertionError(result["errors"])
     return result["data"]

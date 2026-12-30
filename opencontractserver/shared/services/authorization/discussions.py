@@ -1,7 +1,6 @@
 """Owners moderate their own discussions. Delegates need the matching power."""
 
 from django.contrib.auth import get_user_model
-from django.contrib.auth.models import AnonymousUser
 from django.db.models import Q
 
 from opencontractserver.conversations.models import Conversation
@@ -15,8 +14,15 @@ from opencontractserver.shared.user_can_mixin import is_deactivated
 from opencontractserver.types.enums import PermissionTypes as P
 
 from . import ethical_walls
-from .roles import site_admin
-from .standard import can_access, grant_ids, readable, readable_rows
+from .roles import is_creator, site_admin
+from .standard import (
+    grant_ids,
+    granted_to_groups,
+    holds,
+    readable,
+    readable_rows,
+    readers_among,
+)
 
 # Lookups to the matter a conversation is about, from it and from its messages.
 _ABOUT = {"corpus": "chat_with_corpus", "document": "chat_with_document"}
@@ -85,17 +91,81 @@ def can_change(user, conversation, action):
         conversation, user
     ):
         return False
-    return can_access(user, conversation, action)
+    return holds(user, conversation, action)
 
 
-def can_moderate(conversation, user, action: str | None = None) -> bool:
-    """Whoever started a conversation moderates it, and so do those over its context."""
+# What the methods of moderation do to a thread, and to a message in it.
+_CHANGES_THREAD = {
+    "lock": P.UPDATE,
+    "unlock": P.UPDATE,
+    "pin": P.UPDATE,
+    "unpin": P.UPDATE,
+    "restore_thread": P.UPDATE,
+    "soft_delete_thread": P.DELETE,
+}
+_CHANGES_MESSAGE = {
+    "edit_message": P.UPDATE,
+    "restore_message": P.UPDATE,
+    "soft_delete_message": P.DELETE,
+}
+
+
+def _has_to_stay(user, conversation, action: str | None, message) -> bool:
+    """Whether a wall, such as a legal hold, stops what ``action`` does to the row."""
+    if action in _CHANGES_THREAD:
+        return ethical_walls.walled(user, conversation, _CHANGES_THREAD[action])
+    if action in _CHANGES_MESSAGE and message is not None:
+        return ethical_walls.walled(user, message, _CHANGES_MESSAGE[action])
+    return False
+
+
+def can_moderate(conversation, user, action: str | None = None, message=None) -> bool:
+    """Whoever started a conversation moderates it, and so do those over its context.
+
+    ``message`` is the one that ``action`` is about, if it is about one.
+    """
     if not getattr(user, "is_authenticated", False) or is_deactivated(user):
         return False
     if walled_off(user, conversation):
         return False
+    if _has_to_stay(user, conversation, action, message):
+        return False
     return _started(conversation, user) or _moderates_context(
         conversation, user, action
+    )
+
+
+def can_edit_message(user, message) -> bool:
+    """Editing takes part in the conversation, so it needs READ on that.
+
+    An author who can no longer read a thread keeps their message, but cannot change what
+    the remaining participants see. After that it takes rights on the message itself, or
+    the power to moderate the thread.
+    """
+    conversation = message.conversation
+    if walled_off(user, conversation) or is_deactivated(user):
+        return False
+    if _has_to_stay(user, conversation, "edit_message", message):
+        return False
+    if not (site_admin(user) or conversation.user_can(user, P.READ)):
+        return False
+    # Nobody reads a deleted message, so its author is recognized here.
+    return (
+        is_creator(user, message)
+        or message.user_can(user, P.CRUD)
+        or can_moderate(conversation, user, "edit_message", message)
+    )
+
+
+def can_remove(user, row) -> bool:
+    """Delete a conversation or a message that ``user`` can read: by DELETE on it, or by
+    moderating the thread."""
+    if isinstance(row, Conversation):
+        conversation, action, message = row, "soft_delete_thread", None
+    else:
+        conversation, action, message = row.conversation, "soft_delete_message", row
+    return row.user_can(user, P.DELETE) or can_moderate(
+        conversation, user, action, message
     )
 
 
@@ -106,7 +176,7 @@ def can_undo(action, conversation, user, method: str) -> bool:
     not enough to bring back a message of one's own that someone else removed.
     """
     message = action.message
-    if not can_moderate(conversation, user, method):
+    if not can_moderate(conversation, user, method, message):
         return False
     return (
         message is None
@@ -153,12 +223,39 @@ def _moderates_context(conversation, user, action: str | None) -> bool:
 
 
 def readers(conversation, user_ids):
-    """The active users among ``user_ids`` who can read ``conversation`` now."""
-    users = get_user_model().objects.filter(pk__in=user_ids, is_active=True)
-    if conversation.user_can(AnonymousUser(), P.READ):
-        # What a visitor may read every account may, unless a wall names it.
-        return [user for user in users if not walled_off(user, conversation)]
-    return [user for user in users if conversation.user_can(user, P.READ)]
+    """The active users among ``user_ids`` who can read ``conversation`` now.
+
+    ``conversations`` the other way around, for one of them and many people. The number
+    of queries does not depend on how many they are.
+    """
+    if conversation.deleted_at is not None:
+        return []
+    people = get_user_model().objects.filter(pk__in=user_ids, is_active=True)
+    matters = [
+        matter
+        for matter in (conversation.chat_with_corpus, conversation.chat_with_document)
+        if matter is not None
+    ]
+    for matter in matters:
+        people = people.exclude(ethical_walls.walled_people(matter))
+    direct = readers_among(people, conversation)
+    if conversation.conversation_type != Kind.THREAD:
+        return list(direct)
+    # What a thread is about opens it. Having started it does so along with that.
+    through_matter = people.exclude(ethical_walls.walled_people(conversation))
+    for matter in matters:
+        through_matter = readers_among(through_matter, matter)
+    starter = Q(pk=conversation.creator_id)
+    if conversation.closed_to_creator:
+        through_matter = through_matter.exclude(starter)
+    if conversation.is_public or not (matters or conversation.closed_to_creator):
+        own = direct
+    else:
+        own = direct.filter(~starter | granted_to_groups(conversation, people))
+    found = {user.pk: user for user in own}
+    if matters:
+        found |= {user.pk: user for user in through_matter}
+    return list(found.values())
 
 
 def conversations(rows, user):
@@ -253,7 +350,10 @@ def moderation_actions(rows, user):
 
 def moderation_history(rows, user):
     """The corpus history covers its threads, for every assigned moderator."""
-    rows = rows.filter(ethical_walls.scope_fence(user, **_MESSAGE_ABOUT))
+    rows = rows.filter(
+        ethical_walls.scope_fence(user, **_MESSAGE_ABOUT),
+        ethical_walls.fence(rows.model, user),
+    )
     if site_admin(user):
         return rows
     return rows.filter(

@@ -13,7 +13,8 @@ export interface GetCorpusMemoryOutput {
   /** Null when the viewer cannot read the corpus. */
   corpusMemory: {
     enabled: boolean;
-    shared: CorpusMemoryState;
+    /** Null when it is closed to the viewer, who can read the corpus otherwise. */
+    shared: CorpusMemoryState | null;
     /** The viewer's own. Null for visitors without an account. */
     personal: CorpusMemoryState | null;
   } | null;

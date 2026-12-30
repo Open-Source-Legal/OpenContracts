@@ -227,7 +227,10 @@ const createCorpusActionMock = {
 // The bootstrap consults the intelligence-setup status before installing the
 // add_document action, so a row installed elsewhere (one-click setup) isn't
 // duplicated.
-const setupStatusMock = (referenceActionInstalled: boolean) => ({
+const setupStatusMock = (
+  referenceActionMissing: boolean,
+  referenceActionInstalled = !referenceActionMissing
+) => ({
   request: {
     query: GET_CORPUS_INTELLIGENCE_SETUP_STATUS,
     variables: { corpusId: CORPUS_ID },
@@ -237,6 +240,7 @@ const setupStatusMock = (referenceActionInstalled: boolean) => ({
       corpusIntelligenceSetupStatus: {
         referenceAvailable: true,
         referenceActionInstalled,
+        referenceActionMissing,
         installedTemplateNames: [],
         missingTemplateNames: [],
         isFullySetUp: false,
@@ -405,7 +409,7 @@ test.describe("GovernanceGraphLive", () => {
             makeGraphMock(null),
             analyzersMock(ENRICHMENT_ANALYZER_TASK_NAME),
             startAnalysisMock,
-            setupStatusMock(false),
+            setupStatusMock(true),
             createCorpusActionMock,
           ]}
           addTypename={false}
@@ -429,51 +433,56 @@ test.describe("GovernanceGraphLive", () => {
     await component.unmount();
   });
 
-  test("bootstrap skips installing the action when one is already installed", async ({
-    mount,
-    page,
-  }) => {
-    // No createCorpusActionMock on purpose: with the reference action already
-    // installed (e.g. by one-click intelligence setup) the bootstrap must not
-    // fire CREATE_CORPUS_ACTION at all — an unexpected call would error and
-    // surface the "couldn't be installed" info toast.
-    const component = await mount(
-      <MemoryRouter>
-        <MockedProvider
-          mocks={[
-            makeGraphMock(null),
-            makeGraphMock(null),
-            makeGraphMock(null),
-            makeGraphMock(null),
-            analyzersMock(ENRICHMENT_ANALYZER_TASK_NAME),
-            startAnalysisMock,
-            setupStatusMock(true),
-          ]}
-          addTypename={false}
-        >
-          <>
-            <ToastContainer />
-            <GovernanceGraphLive corpusId={CORPUS_ID} />
-          </>
-        </MockedProvider>
-      </MemoryRouter>
-    );
+  for (const [what, shown] of [
+    ["one is already installed", true],
+    ["there is one that the viewer cannot see", false],
+  ] as const) {
+    test(`bootstrap skips installing the action when ${what}`, async ({
+      mount,
+      page,
+    }) => {
+      // No createCorpusActionMock on purpose: with the reference action already
+      // installed (e.g. by one-click intelligence setup) the bootstrap must not
+      // fire CREATE_CORPUS_ACTION at all — an unexpected call would error and
+      // surface the "couldn't be installed" info toast.
+      const component = await mount(
+        <MemoryRouter>
+          <MockedProvider
+            mocks={[
+              makeGraphMock(null),
+              makeGraphMock(null),
+              makeGraphMock(null),
+              makeGraphMock(null),
+              analyzersMock(ENRICHMENT_ANALYZER_TASK_NAME),
+              startAnalysisMock,
+              setupStatusMock(false, shown),
+            ]}
+            addTypename={false}
+          >
+            <>
+              <ToastContainer />
+              <GovernanceGraphLive corpusId={CORPUS_ID} />
+            </>
+          </MockedProvider>
+        </MemoryRouter>
+      );
 
-    const bootstrap = page.locator(
-      '[data-testid="governance-graph-live-bootstrap"]'
-    );
-    await expect(bootstrap).toBeVisible({ timeout: 10000 });
-    await bootstrap.click();
+      const bootstrap = page.locator(
+        '[data-testid="governance-graph-live-bootstrap"]'
+      );
+      await expect(bootstrap).toBeVisible({ timeout: 10000 });
+      await bootstrap.click();
 
-    await expect(
-      page.locator('[data-testid="governance-graph-live-weaving"]')
-    ).toBeVisible({ timeout: 10000 });
-    await expect(
-      page.getByText(/keep-it-updated action couldn't be installed/i)
-    ).toHaveCount(0);
+      await expect(
+        page.locator('[data-testid="governance-graph-live-weaving"]')
+      ).toBeVisible({ timeout: 10000 });
+      await expect(
+        page.getByText(/keep-it-updated action couldn't be installed/i)
+      ).toHaveCount(0);
 
-    await component.unmount();
-  });
+      await component.unmount();
+    });
+  }
 
   test("bootstrap surfaces an error when enrichment is unavailable", async ({
     mount,

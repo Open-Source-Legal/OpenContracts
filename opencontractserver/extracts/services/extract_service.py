@@ -7,15 +7,16 @@ from django.db.models import Exists, OuterRef, QuerySet
 
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization import (
-    log_denial,
     not_found,
     one_of,
+    refused,
 )
 from opencontractserver.shared.services.authorization.deletion import (
     column_reaches_beyond,
 )
 from opencontractserver.shared.services.authorization.roles import own_row
 from opencontractserver.shared.services.authorization.sources import (
+    editable_columns,
     editable_fieldsets,
     extract_details,
 )
@@ -52,10 +53,8 @@ class ExtractService(BaseService):
     @staticmethod
     def editable_column(user, column_id) -> "Column":
         """A column of such a schema. Raises ``Column.DoesNotExist``."""
-        from opencontractserver.extracts.models import Column
-
         return one_of(
-            Column.objects.filter(fieldset__in=editable_fieldsets(user)),
+            editable_columns(user),
             column_id,
             user,
             PermissionTypes.UPDATE,
@@ -84,20 +83,17 @@ class ExtractService(BaseService):
         That takes UPDATE on the extract, as its creator or through a grant, and
         READ on the document. Raises ``Datacell.DoesNotExist``.
         """
-        from opencontractserver.documents.models import Document
         from opencontractserver.extracts.models import Datacell
 
-        rows = Datacell.objects.filter(
-            extract__in=cls._editable(user),
-            document__in=cls.filter_visible(Document, user),
-        )
+        # Metadata values belong to no extract. They are set through their corpus.
+        cells = Datacell.objects.filter(extract__isnull=False)
+        update = PermissionTypes.UPDATE
         return one_of(
-            rows,
+            cls.allowed(cells, user, update),
             datacell_id,
             user,
-            PermissionTypes.UPDATE,
-            # Metadata values belong to no extract. They are set through their corpus.
-            among=Datacell.objects.filter(extract__isnull=False),
+            update,
+            among=cells,
             required=True,
         )
 
@@ -155,7 +151,7 @@ class ExtractService(BaseService):
             if column is None:
                 return ServiceResult.failure("Column not found or access denied.")
             if column_reaches_beyond(user, column):
-                log_denial(user, column, delete)
+                refused(user, column, delete)
                 return ServiceResult.failure(
                     "This column has values in an extract that you cannot delete."
                 )

@@ -20,7 +20,7 @@ An audit of the codebase before the switch found a narrow surface:
 | Abstract bases for per-model permission tables | 32 models, 64 `*UserObjectPermission` / `*GroupObjectPermission` classes across `opencontractserver/*/models.py` | "Direct foreign key" mode. These tables hold essentially all grants. |
 | `assign_perm` / `remove_perm` | `opencontractserver/utils/permissioning.py::set_permissions_for_obj_to_user`, tests, two old corpus migrations | The only production write path. |
 | `get_objects_for_user` | `opencontractserver/shared/services/authorization/mentions.py` | One caller. |
-| `get_groups_with_perms` | `opencontractserver/shared/services/authorization/policies.py::is_published` | One caller. |
+| `get_groups_with_perms` | `opencontractserver/shared/services/authorization/policies.py::published` | One caller. |
 | Admin screens and forms | `opencontractserver/shared/admin.py` | `GuardedModelAdmin` on 27 admin classes. |
 | Authentication backend, anonymous user row | `config/settings/base.py`, `opencontractserver/users/signals.py` | |
 

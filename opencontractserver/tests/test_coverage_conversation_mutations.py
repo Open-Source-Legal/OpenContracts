@@ -671,7 +671,7 @@ class DeleteConversationCoverageTests(TestCase):
 
     def test_unexpected_error_returns_generic_failure(self):
         with patch(
-            "config.graphql.conversation_mutations.BaseService.user_has",
+            "opencontractserver.conversations.services.conversation_service.can_remove",
             side_effect=RuntimeError("boom"),
         ):
             result = _execute(
@@ -747,7 +747,7 @@ class DeleteMessageCoverageTests(TestCase):
 
     def test_unexpected_error_returns_generic_failure(self):
         with patch(
-            "config.graphql.conversation_mutations.BaseService.user_has",
+            "opencontractserver.conversations.services.conversation_service.can_remove",
             side_effect=RuntimeError("boom"),
         ):
             result = _execute(

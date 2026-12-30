@@ -18,9 +18,9 @@ from typing import Any
 from opencontractserver.constants.artifacts import _MIN_DATED
 from opencontractserver.corpuses.models import Artifact, Corpus
 from opencontractserver.shared.services.authorization import (
-    log_attempt,
-    log_unseen,
     not_found,
+    refused,
+    went_without,
 )
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
@@ -106,7 +106,7 @@ class ArtifactService(BaseService):
             # The audit trail goes by ID. A slug that nobody has takes the same steps, with
             # an ID that nobody has.
             found = Artifact.objects.filter(slug=slug).values_list("pk", flat=True)
-            log_attempt(user, Artifact, found.first() or 0, update)
+            refused(user, Artifact, update, pk=found.first() or 0)
             return None
         if cls.require_permission(artifact, user, update):
             return None
@@ -200,7 +200,7 @@ class ArtifactService(BaseService):
         if template not in known:
             return None
         if not cls._corpus_readable(user, corpus_id):
-            log_unseen(user, Corpus, [corpus_id])
+            went_without(user, Corpus, [corpus_id])
             return None
         artifact = Artifact.objects.create(
             corpus_id=corpus_id,

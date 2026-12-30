@@ -6,7 +6,6 @@ import logging
 import pathlib
 import uuid
 import zipfile
-from contextlib import nullcontext
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -41,11 +40,12 @@ from opencontractserver.documents.models import (
 )
 from opencontractserver.pipeline.registry import get_allowed_mime_types
 from opencontractserver.pipeline.utils import resolve_convertible_upload
-from opencontractserver.shared.audit_actor import acting_with
+from opencontractserver.shared.audit_actor import upload_token
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization.imports import (
     annotated_import_target,
     import_destination,
+    personal_destination,
 )
 from opencontractserver.shared.services.authorization.labels import (
     can_ensure_label,
@@ -67,8 +67,7 @@ from opencontractserver.utils.importing import (
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 from opencontractserver.utils.validate_export import validate_dumb_anchor_sidecar
 from opencontractserver.utils.zip_security import read_zip_member_bounded
-from opencontractserver.worker_uploads.auth import require_live_token
-from opencontractserver.worker_uploads.models import CorpusAccessToken
+from opencontractserver.worker_uploads.auth import TokenRefused, resuming
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.DEBUG)
@@ -266,12 +265,14 @@ def process_documents_zip(
         )
         user_obj = User.objects.get(id=user_id, is_active=True)
 
-        # Check for corpus if needed
-        corpus_obj = None
-        if corpus_id is not None:
-            corpus_obj = import_destination(user_obj, corpus_id)
+        # The zip's corpus if it names one, otherwise the user's personal corpus.
+        # Importing straight into it avoids orphan standalone documents.
+        if corpus_id is None:
+            target_corpus = personal_destination(user_obj)
+        else:
+            target_corpus = import_destination(user_obj, corpus_id)
             if make_public:
-                error, make_public = _publication(user_obj, corpus_obj)
+                error, make_public = _publication(user_obj, target_corpus)
                 if error:
                     results["completed"] = True
                     results["errors"].append(error)
@@ -385,12 +386,6 @@ def process_documents_zip(
                         or f"Uploaded as part of batch upload (job: {job_id})"
                     )
 
-                    # The zip's corpus if it names one, otherwise the user's
-                    # personal corpus. Importing straight into it avoids orphan
-                    # standalone documents.
-                    target_corpus = corpus_obj or Corpus.get_or_create_personal_corpus(
-                        user_obj
-                    )
                     # backend_lock=True ensures document shows as processing
                     document, status, _path = target_corpus.import_content(
                         content=file_bytes,
@@ -740,33 +735,26 @@ def import_zip_with_folder_structure(
         - Relationship statistics (created, skipped, errors)
         - Document IDs and error messages
     """
-    worker: Any = nullcontext()
-    if access_token_id is not None:
-        tokens = CorpusAccessToken.objects.select_related(
-            "worker_account__user", "issued_by", "corpus__creator"
-        )
-        token = tokens.filter(pk=access_token_id).first()
-        try:
-            worker = acting_with(require_live_token(token, corpus_id))
-        except ValueError as error:
-            return {
-                "job_id": job_id,
-                "success": False,
-                "completed": True,
-                "errors": [str(error)],
-            }
-    with worker:
-        return _import_zip(
-            temporary_file_handle_id,
-            user_id,
-            job_id,
-            corpus_id,
-            target_folder_id,
-            title_prefix,
-            description,
-            custom_meta,
-            make_public,
-        )
+    try:
+        with resuming(access_token_id, corpus_id):
+            return _import_zip(
+                temporary_file_handle_id,
+                user_id,
+                job_id,
+                corpus_id,
+                target_folder_id,
+                title_prefix,
+                description,
+                custom_meta,
+                make_public,
+            )
+    except TokenRefused as error:
+        return {
+            "job_id": job_id,
+            "success": False,
+            "completed": True,
+            "errors": [str(error)],
+        }
 
 
 def _import_zip(
@@ -1396,6 +1384,10 @@ def _import_zip(
                                             ),
                                             "relationships": (
                                                 pending_relationships_list or []
+                                            ),
+                                            # For ``resuming``.
+                                            "access_token_id": getattr(
+                                                upload_token(), "pk", None
                                             ),
                                         },
                                         status=pending_status,

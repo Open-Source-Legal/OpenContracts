@@ -972,7 +972,7 @@ class DocumentPath(TreeNode, BaseOCModel):
         """Infer the lifecycle action this path node represents.
 
         Single source of truth for action inference — replaces the three
-        previously-divergent copies (``versioning.get_path_history``,
+        previously-divergent copies (one for the history of a path, and
         ``DocumentType.resolve_path_history``, ``DocumentPathType.resolve_action``)
         which disagreed on MOVED-vs-folder-change and RESTORED handling.
 

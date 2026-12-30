@@ -1887,10 +1887,12 @@ def _resolve_ModerationActionType_corpus_id(root, info, **kwargs):
 
     Port of ModerationActionType.resolve_corpus_id
     """
-    # Get corpus ID from conversation if linked.
-    if root.conversation and root.conversation.chat_with_corpus:
-        return to_global_id("CorpusType", root.conversation.chat_with_corpus.pk)
-    return None
+    if root.conversation is None:
+        return None
+    corpus = resolve_visible_fk(
+        root.conversation, info, "chat_with_corpus_id", "CorpusType"
+    )
+    return None if corpus is None else to_global_id("CorpusType", corpus.pk)
 
 
 def _resolve_ModerationActionType_is_automated(root, info, **kwargs):

@@ -14,11 +14,8 @@ from django.test.utils import CaptureQueriesContext
 from opencontractserver.annotations.models import Annotation, AnnotationLabel
 from opencontractserver.annotations.services import AnnotationService
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.documents.versioning import (
-    delete_document,
-    import_document,
-    move_document,
-)
+from opencontractserver.documents.versioning import import_document
+from opencontractserver.tests.document_history import delete_document, move_document
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 

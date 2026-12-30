@@ -3,12 +3,18 @@
 from django.core.exceptions import ValidationError
 from django.db.models import Exists, OuterRef, Q
 
-from opencontractserver.corpuses.models import Corpus
+from opencontractserver.corpuses.models import Corpus, CorpusFolder
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.QuerySets import is_live
 from opencontractserver.types.enums import PermissionTypes
 
-from . import MALFORMED_KEY, ethical_walls, log_attempt, log_unseen, may
+from . import (
+    MALFORMED_KEY,
+    ethical_walls,
+    may,
+    refused,
+    went_without,
+)
 from .roles import site_admin
 from .standard import readable, readable_rows
 
@@ -157,6 +163,24 @@ def documents_in_corpus(rows, user, corpus_id, *, include_history=False):
     )
 
 
+def can_read_memory(user, corpus):
+    """The shared memory of a corpus is read with it. A wall can be around the document
+    that holds it. Check READ on the corpus separately."""
+    return not _memory_is_walled(user, corpus, PermissionTypes.READ)
+
+
+def can_change_memory(user, corpus):
+    """Shared memory changes with the corpus, unless its document has to stay as it is."""
+    return corpus.user_can(user, PermissionTypes.CRUD) and not _memory_is_walled(
+        user, corpus, PermissionTypes.UPDATE
+    )
+
+
+def _memory_is_walled(user, corpus, action):
+    document = corpus.memory_document
+    return document is not None and ethical_walls.walled(user, document, action)
+
+
 def can_read_contents(user, corpus):
     """List or view folders, files and their history."""
     return may(user, corpus, PermissionTypes.READ)
@@ -167,13 +191,44 @@ def can_change_contents(user, corpus):
     return may(user, corpus, PermissionTypes.UPDATE)
 
 
-def document_record_error(user, corpus_id, document_id, action):
+def can_access_folder(user, folder, action):
+    """The corpus decides about its folders. A wall can be around a folder alone."""
+    if not may(user, folder.corpus, action):
+        return False
+    if ethical_walls.walled(user, folder, action):
+        refused(user, folder, action)
+        return False
+    return True
+
+
+def folder_that_has_to_stay(user, folders, action):
+    """One of ``folders`` that a wall or a legal hold keeps from going or moving along with
+    others, or ``None``. For whoever may do ``action`` to the corpus."""
+    if not ethical_walls.applies(user, CorpusFolder, action):
+        return None
+    pks = list(folders.values_list("pk", flat=True))
+    held = ethical_walls.walled_rows(CorpusFolder, user, action).filter(pk__in=pks)
+    folder = held.first()
+    if folder is not None:
+        refused(user, folder, action)
+    return folder
+
+
+def folders_in(user, corpus_id):
+    """The folders of a corpus that ``user`` can read."""
+    return CorpusFolder.objects.filter(
+        ethical_walls.fence(CorpusFolder, user), corpus_id=corpus_id
+    )
+
+
+def document_record_error(user, corpus_id, document_id, action, records=None):
     """Why ``user`` may not write what a corpus keeps about a document, or ``""``.
 
     That is its metadata values and its summary. They belong to the corpus, so
     writing takes ``action`` there, and READ on the document itself. Owning the
     document or having written the last value gives no right of its own. A legal
-    hold on the document covers them.
+    hold on the document covers them. ``records`` are the rows that would change, if
+    there are any yet: a hold can name them instead.
     """
     if not user.is_authenticated:
         return "Authentication required"
@@ -185,16 +240,21 @@ def document_record_error(user, corpus_id, document_id, action):
         )
         found = contents.filter(pk=document_id).exists()
         if not found:
-            log_attempt(user, Document, document_id, action, among=filed)
-            log_unseen(user, Document, [document_id])
-            log_unseen(user, Corpus, [corpus_id])
+            refused(user, Document, action, pk=document_id, among=filed)
+            went_without(user, Document, [document_id])
+            went_without(user, Corpus, [corpus_id])
     except MALFORMED_KEY:
         found = False
     if not found:
         return "Document not found or not accessible"
-    kept = ethical_walls.walled_rows(Document, user, action)
-    if kept.filter(pk=document_id).exists():
-        log_attempt(user, Document, document_id, action)
+    kept = (
+        ethical_walls.walled_rows(Document, user, action).filter(pk=document_id).first()
+    )
+    if kept is None and records is not None:
+        walled = ethical_walls.walled_rows(records.model, user, action)
+        kept = records.filter(pk__in=walled.values("pk")).first()
+    if kept is not None:
+        refused(user, kept, action)
         return f"You don't have {action.value} permission on this document"
     corpus = Corpus.objects.get(pk=corpus_id)
     if not may(user, corpus, action):

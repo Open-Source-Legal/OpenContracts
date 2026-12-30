@@ -142,7 +142,8 @@ Uploads stuck in PROCESSING for longer than `WORKER_UPLOAD_STALE_MINUTES`
   exactly once at creation
 - **Scope**: Each token is scoped to exactly one corpus
 - **Issuer**: A token keeps who made it (`issued_by`). Refusals in the audit trail name
-  both, because many people can share one worker account
+  both, because many people can share one worker account. The token works for as long as
+  that person could issue it: as the owner of the corpus or as a superuser
 - **Worker accounts**: Django users with unusable passwords -- cannot log in via
   web UI
 - **Ownership**: Documents are owned by the corpus creator, not the worker
@@ -150,8 +151,8 @@ Uploads stuck in PROCESSING for longer than `WORKER_UPLOAD_STALE_MINUTES`
 - **Ethical walls and legal holds**: Those around the worker account and the corpus count,
   not those around the corpus creator. See
   [Uploads by a worker](../permissioning/ethical_walls.md#uploads-by-a-worker)
-- **Revocation**: Revoking a token immediately prevents authentication, and uploads
-  that still wait in the queue fail
+- **Revocation**: Revoking a token immediately prevents authentication. Uploads that are
+  still in the queue fail, and can be pushed again under a live token
 
 ## Rate Limiting
 

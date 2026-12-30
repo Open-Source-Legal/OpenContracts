@@ -397,11 +397,13 @@ def split_memory_sections(content: str) -> list[str]:
 
 
 async def get_memory_for_injection(
-    corpus: Corpus, query: str = "", owner_id: Any = None
+    corpus: Corpus, query: str = "", owner_id: Any = None, reader_id: Any = None
 ) -> str:
     """Get memory content formatted for agent system prompt injection.
 
     ``owner_id`` selects that user's personal memory instead of the shared one.
+    ``reader_id`` is whom the agent works for, who has to be able to read the shared one.
+    ``None`` is a visitor.
 
     Args:
         corpus: The Corpus to retrieve memory for.
@@ -411,6 +413,12 @@ async def get_memory_for_injection(
         What ``fit_memory_for_injection`` keeps of the memory, or empty string
         if no memory exists or memory is empty.
     """
+    if owner_id is None:
+        from opencontractserver.agents.services import CorpusMemoryService
+
+        may_read = database_sync_to_async(CorpusMemoryService.can_read_shared)
+        if not await may_read(reader_id, corpus):
+            return ""
     body = memory_text(await read_memory_content(corpus, owner_id))
     fitted = fit_memory_for_injection(body, query)
     if fitted != body:

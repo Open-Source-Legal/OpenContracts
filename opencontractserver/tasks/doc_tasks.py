@@ -66,6 +66,9 @@ from opencontractserver.pipeline.utils import (
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization.annotations import export_rows
 from opencontractserver.shared.services.authorization.ethical_walls import walled
+from opencontractserver.shared.services.authorization.imports import (
+    may_still_annotate,
+)
 from opencontractserver.shared.services.authorization.labels import can_ensure_label
 from opencontractserver.shared.services.authorization.standard import (
     readable_but_for_walls,
@@ -112,6 +115,7 @@ class TaskStates(str, enum.Enum):
 
 
 TEMP_DIR = "./tmp"
+IMPORT_REFUSED = "The importer may not add annotations to this corpus any more."
 
 
 def _processing_refusal(document: Document, user_id: int) -> str:
@@ -1554,7 +1558,7 @@ def remap_pending_annotations(
     # corpus) so the rare multi-corpus batch is still correct.
     label_cache: dict[Any, tuple[dict[str, Any], dict[str, Any]]] = {}
     per_row = [
-        _remap_one_pending_row(pending, doc, label_cache) for pending in pending_rows
+        _remap_for_importer(pending, doc, label_cache) for pending in pending_rows
     ]
 
     # Relationship fan-in trigger (reingest-import mode). Collect the distinct
@@ -1723,6 +1727,26 @@ def _wire_pending_relationships(
     return len(importable), dropped
 
 
+def _remap_for_importer(
+    pending: PendingDocumentAnnotations, doc: Document, label_cache: dict[Any, Any]
+) -> dict[str, Any]:
+    """The importer may be a worker, whose token has to be good for it still."""
+    from opencontractserver.worker_uploads.auth import TokenRefused, resuming
+
+    statuses = PendingDocumentAnnotations.Status
+    try:
+        with resuming(
+            (pending.payload or {}).get("access_token_id"), pending.corpus_id
+        ):
+            return _remap_one_pending_row(pending, doc, label_cache)
+    except TokenRefused:
+        rows = PendingDocumentAnnotations.objects.filter(pk=pending.pk)
+        rows.filter(status=statuses.PENDING).update(
+            status=statuses.FAILED, report=[{"error": IMPORT_REFUSED}]
+        )
+        return {"doc_id": doc.pk, "failed": IMPORT_REFUSED}
+
+
 def _remap_one_pending_row(
     pending: PendingDocumentAnnotations,
     doc: Document,
@@ -1846,6 +1870,11 @@ def _remap_one_pending_row(
                 doc_id,
             )
             return {"doc_id": doc_id, "skipped": "claimed by concurrent run"}
+        if corpus is not None and not may_still_annotate(pending.creator, corpus.pk):
+            locked.status = PendingDocumentAnnotations.Status.FAILED
+            locked.report = [{"error": IMPORT_REFUSED}]
+            locked.save(update_fields=["status", "report"])
+            return {"doc_id": doc_id, "failed": IMPORT_REFUSED}
 
         # Creates one Annotation per anchored item whose label resolves (and wires
         # parent relationships + dispatches embeddings as a side effect). The
@@ -2076,6 +2105,11 @@ def finalize_corpus_import_relationships(run_id: str) -> dict[str, Any]:
                 PendingCorpusImport.Status.FAILED,
             ):
                 return {"run_id": run_id, "skipped": "already finalized"}
+            if not may_still_annotate(locked.creator, locked.corpus_id):
+                locked.status = PendingCorpusImport.Status.FAILED
+                locked.report = {"error": IMPORT_REFUSED}
+                locked.save(update_fields=["status", "report", "updated_at"])
+                return {"run_id": run_id, "failed": IMPORT_REFUSED}
             locked.status = PendingCorpusImport.Status.FINALIZING
             locked.save(update_fields=["status", "updated_at"])
 

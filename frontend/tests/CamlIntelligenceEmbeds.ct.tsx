@@ -110,6 +110,7 @@ const setupStatusSilentMock = {
       corpusIntelligenceSetupStatus: {
         referenceAvailable: true,
         referenceActionInstalled: true,
+        referenceActionMissing: false,
         installedTemplateNames: [],
         missingTemplateNames: [],
         isFullySetUp: true,

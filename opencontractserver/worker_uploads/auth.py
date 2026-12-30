@@ -10,12 +10,14 @@ shown once at creation and never persisted.
 """
 
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any, Optional
 
-from django.utils import timezone
 from rest_framework import authentication, exceptions, permissions
 from rest_framework.views import APIView
 
+from opencontractserver.shared.audit_actor import acting_with
 from opencontractserver.shared.services.authorization.imports import worker_may
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.worker_uploads.models import CorpusAccessToken, hash_token
@@ -70,7 +72,7 @@ class WorkerTokenAuthentication(authentication.BaseAuthentication):
         key_prefix = plaintext_key[:8]
         try:
             token = CorpusAccessToken.objects.select_related(
-                "worker_account", "worker_account__user", "issued_by"
+                "worker_account", "worker_account__user", "issued_by", "corpus"
             ).get(key=key_hash)
         except CorpusAccessToken.DoesNotExist:
             logger.warning(
@@ -78,33 +80,24 @@ class WorkerTokenAuthentication(authentication.BaseAuthentication):
             )
             raise exceptions.AuthenticationFailed("Invalid worker token.")
 
-        if not token.is_active:
+        refusal = token.why_invalid()
+        if refusal:
             logger.warning(
-                "WorkerToken auth failed: revoked token (prefix=%s)", key_prefix
-            )
-            raise exceptions.AuthenticationFailed("Token has been revoked.")
-
-        if (
-            not token.worker_account.is_active
-            or not token.worker_account.user.is_active
-        ):
-            logger.warning(
-                "WorkerToken auth failed: inactive account %s (prefix=%s)",
+                "WorkerToken auth failed: %s account=%s (prefix=%s)",
+                refusal,
                 token.worker_account.name,
                 key_prefix,
             )
-            raise exceptions.AuthenticationFailed("Worker account is inactive.")
-
-        if token.expires_at and timezone.now() >= token.expires_at:
-            logger.warning(
-                "WorkerToken auth failed: expired token (prefix=%s)", key_prefix
-            )
-            raise exceptions.AuthenticationFailed("Token has expired.")
+            raise exceptions.AuthenticationFailed(refusal)
 
         return (token.worker_account.user, token)
 
     def authenticate_header(self, request: Any) -> str:
         return f'{WORKER_AUTH_PREFIX} realm="api"'
+
+
+class TokenRefused(ValueError):
+    """Why staged work of a worker cannot go on."""
 
 
 def require_live_token(
@@ -120,34 +113,52 @@ def require_live_token(
     What a worker uploads belongs to the creator of the corpus, so there has to be one.
     """
     if token is None:
-        raise ValueError(
+        raise TokenRefused(
             "Corpus access token was deleted before this batch drained; "
             "re-push under a live token."
         )
     if not token.is_valid:
-        raise ValueError(
+        raise TokenRefused(
             "Corpus access token was revoked or expired before this "
             "batch drained; re-push under a live token."
         )
     if token.corpus_id != corpus_id:
-        raise ValueError(
+        raise TokenRefused(
             "Corpus access token no longer grants access to the staged corpus."
         )
     if authority_sections and not token.can_push_authority_sections:
-        raise ValueError(
+        raise TokenRefused(
             "Corpus access token no longer carries the "
             "authority-section push capability; re-push under a token "
             "minted with --allow-authority-sections."
         )
     owner = token.corpus.creator
     if owner is None or not owner.is_active:
-        raise ValueError(
+        raise TokenRefused(
             f"Corpus {corpus_id} has no creator, or an inactive one; "
             "cannot process this upload."
         )
     if not worker_may(token, PermissionTypes.UPDATE):
-        raise ValueError(WORKER_REFUSED)
+        raise TokenRefused(WORKER_REFUSED)
     return token
+
+
+@contextmanager
+def resuming(token_id: Any, corpus_id: Any) -> Iterator[None]:
+    """Around a job that goes on with an import, which may be one of a worker.
+
+    ``token_id`` is ``None`` for the import of a person. ``TokenRefused`` if the token is no
+    longer good for the corpus (``require_live_token``).
+    """
+    if token_id is None:
+        yield
+        return
+    tokens = CorpusAccessToken.objects.select_related(
+        "worker_account__user", "issued_by", "corpus__creator"
+    )
+    token = require_live_token(tokens.filter(pk=token_id).first(), corpus_id)
+    with acting_with(token):
+        yield
 
 
 class IsValidWorkerToken(permissions.BasePermission):

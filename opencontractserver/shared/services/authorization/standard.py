@@ -152,13 +152,22 @@ def can_access(
     instance: Model,
     permission: P,
 ) -> bool:
-    """Evaluate a loaded object without losing the query-free creator and public paths."""
+    """``authorized`` for a loaded row."""
     user = resolve_user_for_user_can(user_val)
     if user is None or is_deactivated(user):
         return False
     # A wall beats the public flag, authorship and every grant.
     if ethical_walls.walled(user, instance, permission):
         return False
+    return holds(user, instance, permission)
+
+
+def holds(user, instance, permission: P) -> bool:
+    """What the row itself gives to ``user``: authorship, a grant, the public flag.
+
+    ``can_access`` without the walls, for ``policies``, which has asked about them. The
+    creator and the public flag take no query.
+    """
     public = getattr(instance, "is_public", False)
     if permission == P.READ and public:
         return True
@@ -197,6 +206,37 @@ def get_users_permissions_for_obj(user, instance):
     if user.id is not None and getattr(instance, "creator_id", None) == user.id:
         return {f"{verb}_{name}" for verb in ("create", "read", "update", "remove")}
     return public
+
+
+def granted_to_groups(row, users) -> Q:
+    """``Q`` on ``users`` matching those with READ on ``row`` through a group."""
+    grants = grant_table(type(row), groups=True).objects.filter(
+        content_object=row,
+        permission__codename=f"{VERBS[P.READ]}_{row._meta.model_name}",
+    )
+    members = users.model.groups.through.objects.filter(
+        group_id__in=grants.values("group_id")
+    )
+    return Q(pk__in=members.values("user_id"))
+
+
+def readers_among(users, row):
+    """``readable`` the other way around: those of ``users`` who can read ``row``.
+
+    ``users`` is a query for active accounts, and ``row`` of a model with grants. The
+    labels that a public corpus shows are left out.
+    """
+    if not row.is_public:
+        direct = grant_table(type(row)).objects.filter(
+            content_object=row,
+            permission__codename=f"{VERBS[P.READ]}_{row._meta.model_name}",
+        )
+        users = users.filter(
+            Q(pk=row.creator_id)
+            | Q(pk__in=direct.values("user_id"))
+            | granted_to_groups(row, users)
+        )
+    return users.exclude(ethical_walls.walled_people(row))
 
 
 def is_locked_by_other(user, instance):

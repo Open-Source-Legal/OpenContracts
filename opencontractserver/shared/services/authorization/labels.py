@@ -16,6 +16,8 @@ the set.
 An ethical wall around the corpus or the label set still applies to both.
 """
 
+from typing import Any
+
 from django.db.models import Exists, F, OuterRef, Q
 
 from opencontractserver.annotations.models import (
@@ -35,12 +37,12 @@ from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
 from opencontractserver.types.enums import LabelType
 from opencontractserver.types.enums import PermissionTypes as P
 
-from . import MALFORMED_KEY, log_denial, log_unseen, may
+from . import MALFORMED_KEY, may, refused, went_without
 from .actions import VERBS
+from .annotation_rights import may_change
 from .annotations import copies_outside
 from .ethical_walls import fence, walled, walled_rows
-from .sources import source_visible
-from .standard import authorized, authorized_rows, can_access, readable
+from .standard import authorized, authorized_rows, can_access, holds, readable
 
 FOLLOWS_CORPUS = (P.READ, P.UPDATE, P.EDIT)
 
@@ -102,15 +104,15 @@ def label_sets(user, action):
     return allowed
 
 
-def can_access_label_set(user, label_set, action):
-    """The same rule for one loaded row."""
-    if can_access(user, label_set, action):
+def can_change_label_set(user, label_set, action):
+    """The same for one loaded row, and any action but READ. A wall around the set itself
+    is up to ``policies``."""
+    if holds(user, label_set, action):
         return True
     return (
         action in FOLLOWS_CORPUS
         and label_set.corpus is not None
         and label_set.corpus.label_set_id == label_set.pk
-        and not walled(user, label_set, action)
         and label_set.corpus.user_can(user, action)
     )
 
@@ -191,13 +193,13 @@ def unavailable_labels(user_val, corpus, wanted):
     if missing and can_extend_labels(user, corpus):
         missing = set()
     if known and walled(user, corpus.label_set, P.READ):
-        log_denial(user, corpus.label_set, P.UPDATE)
+        refused(user, corpus.label_set, P.UPDATE)
         return missing | set(known)
     behind_a_wall = walled_rows(AnnotationLabel, user).filter(
         pk__in=[label.pk for label in known.values()]
     )
     hidden = set(behind_a_wall.values_list("pk", flat=True))
-    log_unseen(user, AnnotationLabel, hidden)
+    went_without(user, AnnotationLabel, hidden)
     return missing | {pair for pair, label in known.items() if label.pk in hidden}
 
 
@@ -217,7 +219,7 @@ def can_use_label(user, corpus, label_pk):
     except MALFORMED_KEY:
         return False
     if not found:
-        log_unseen(user, AnnotationLabel, [label_pk])
+        went_without(user, AnnotationLabel, [label_pk])
     return found
 
 
@@ -237,8 +239,7 @@ def label_reaches_beyond(user, label, action):
     corpuses = authorized_rows(Corpus, user, action)
     in_corpus = Q(corpus__in=corpuses.without_tree_fields())
     in_scope = in_corpus | Q(corpus__isnull=True)
-    own = in_scope & Q(structural=False, document__in=documents)
-    own &= source_visible(user, action)
+    own: Any = may_change(user, action)
     own_links = in_scope & Q(source_document__in=documents)
     own_links &= Q(target_document__in=documents)
     if action == P.UPDATE:

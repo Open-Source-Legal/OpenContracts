@@ -9,6 +9,7 @@ from django.db import models
 from django.utils import timezone
 
 from opencontractserver.shared.utils import calc_oc_file_path
+from opencontractserver.types.enums import PermissionTypes
 
 User = get_user_model()
 
@@ -270,23 +271,39 @@ class CorpusAccessToken(models.Model):
         )
         return 0 < self.rate_limit_per_minute <= recent.count()
 
+    REVOKED = "Token has been revoked."
+    ACCOUNT_INACTIVE = "Worker account is inactive."
+    EXPIRED = "Token has expired."
+    ISSUER_LEFT = "Token is no longer valid."
+
+    def why_invalid(self) -> str:
+        """Why this token opens nothing at the moment, or ``""``.
+
+        It works for as long as whoever issued it could issue it: the owner of the corpus,
+        or a superuser. Tokens from before the issuer was kept have none to ask about.
+        A legal hold makes no difference here, because reading goes on. ``worker_may``
+        asks about holds, and about walls around the worker.
+
+        Reads ``worker_account__user``, ``issued_by`` and ``corpus``. Select them along
+        with the token.
+        """
+        from opencontractserver.shared.services.authorization.roles import owns
+
+        if not self.is_active:
+            return self.REVOKED
+        if not self.worker_account.is_active or not self.worker_account.user.is_active:
+            return self.ACCOUNT_INACTIVE
+        if self.expires_at and timezone.now() >= self.expires_at:
+            return self.EXPIRED
+        if self.issued_by is not None and not owns(
+            self.issued_by, self.corpus, PermissionTypes.READ, admins=True
+        ):
+            return self.ISSUER_LEFT
+        return ""
+
     @property
     def is_valid(self) -> bool:
-        """
-        Check if token is currently valid (active, not expired, account active).
-
-        Note: accesses worker_account and its linked user. The auth backend
-        (WorkerTokenAuthentication) uses select_related("worker_account__user") so
-        this is already cached on the request path. If calling is_valid outside
-        the auth flow, ensure worker_account is prefetched to avoid an extra query.
-        """
-        if not self.is_active:
-            return False
-        if not self.worker_account.is_active or not self.worker_account.user.is_active:
-            return False
-        if self.expires_at and timezone.now() >= self.expires_at:
-            return False
-        return True
+        return not self.why_invalid()
 
 
 class UploadStatus(models.TextChoices):

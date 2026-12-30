@@ -27,7 +27,9 @@ from django.db.models import QuerySet
 
 from opencontractserver.corpuses.services.paths import CorpusPathService
 from opencontractserver.shared.services.authorization import corpuses as access
+from opencontractserver.shared.services.authorization.ethical_walls import walled_rows
 from opencontractserver.shared.services.base import BaseService
+from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
     from opencontractserver.corpuses.models import Corpus, CorpusFolder
@@ -96,7 +98,7 @@ class FolderCRUDService(BaseService):
         # Build optimized query
         # Note: Don't use order_by("tree_path") as tree_path is a CTE annotation
         # that requires special handling. Frontend reconstructs tree from parentId.
-        qs = CorpusFolder.objects.filter(corpus_id=corpus_id).select_related(
+        qs = access.folders_in(user, corpus_id).select_related(
             "corpus", "creator", "parent"
         )
 
@@ -156,6 +158,7 @@ class FolderCRUDService(BaseService):
         """
         from django.db.models import Count
 
+        from opencontractserver.corpuses.models import CorpusFolder
         from opencontractserver.documents.models import DocumentPath
 
         folders = list(cls.get_visible_folders(user, corpus_id))
@@ -171,10 +174,18 @@ class FolderCRUDService(BaseService):
         }
 
         # Adjacency map (parent_id -> children) for the in-memory roll-up.
+        # The counts are those of the corpus, so folders behind a wall take part.
         folder_by_id: dict[int, CorpusFolder] = {f.id: f for f in folders}
-        children_by_parent_id: dict[int | None, list[CorpusFolder]] = {}
+        hidden = walled_rows(CorpusFolder, user).filter(corpus_id=corpus_id)
+        children_by_parent_id: dict[int | None, list[int]] = {}
+        for pk, parent_id in (
+            *((folder.id, folder.parent_id) for folder in folders),
+            *hidden.values_list("pk", "parent_id"),
+        ):
+            children_by_parent_id.setdefault(parent_id, []).append(pk)
         for folder in folders:
-            children_by_parent_id.setdefault(folder.parent_id, []).append(folder)
+            if folder.parent_id is not None and folder.parent_id not in folder_by_id:
+                folder.parent = None  # Behind a wall, so this one shows at the top.
 
         # Path resolution by walking parent_id chains iteratively; if a
         # parent isn't in the visible set we stop walking (fallback to the
@@ -224,12 +235,12 @@ class FolderCRUDService(BaseService):
                 if not post:
                     stack.append((folder_id, True))
                     for child in children_by_parent_id.get(folder_id, []):
-                        if child.id not in descendant_count_cache:
-                            stack.append((child.id, False))
+                        if child not in descendant_count_cache:
+                            stack.append((child, False))
                 else:
                     total = direct_counts_by_folder_id.get(folder_id, 0)
                     for child in children_by_parent_id.get(folder_id, []):
-                        total += descendant_count_cache.get(child.id, 0)
+                        total += descendant_count_cache.get(child, 0)
                     descendant_count_cache[folder_id] = total
             return descendant_count_cache[root_folder_id]
 
@@ -268,8 +279,7 @@ class FolderCRUDService(BaseService):
         except CorpusFolder.DoesNotExist:
             return None
 
-        # Check corpus permission (folders inherit from corpus)
-        if not access.can_read_contents(user, folder.corpus):
+        if not access.can_access_folder(user, folder, PermissionTypes.READ):
             return None
 
         return folder
@@ -407,7 +417,7 @@ class FolderCRUDService(BaseService):
         from opencontractserver.corpuses.models import CorpusFolder
 
         # Permission check
-        if not access.can_change_contents(user, folder.corpus):
+        if not access.can_access_folder(user, folder, PermissionTypes.UPDATE):
             return False, WRITE_DENIED
 
         # Validate name uniqueness if changing
@@ -515,7 +525,7 @@ class FolderCRUDService(BaseService):
         from opencontractserver.corpuses.models import CorpusFolder
 
         # Permission check
-        if not access.can_change_contents(user, folder.corpus):
+        if not access.can_access_folder(user, folder, PermissionTypes.UPDATE):
             return False, WRITE_DENIED
 
         # Cannot move to itself
@@ -643,11 +653,18 @@ class FolderCRUDService(BaseService):
             Requires corpus DELETE permission
         """
         # Permission check
-        if not access.can_delete_contents(user, folder.corpus):
+        if not access.can_access_folder(user, folder, PermissionTypes.DELETE):
             return (
                 False,
                 "Permission denied: You do not have delete access to this corpus",
             )
+        below, wanted = (
+            (folder.children.all(), PermissionTypes.UPDATE)
+            if move_children_to_parent
+            else (folder.descendants(), PermissionTypes.DELETE)
+        )
+        if access.folder_that_has_to_stay(user, below, wanted):
+            return False, "Cannot delete folder: a folder in it has to be kept."
 
         try:
             with transaction.atomic():
@@ -800,27 +817,6 @@ class FolderCRUDService(BaseService):
         return DocumentLifecycleService.bulk_soft_delete_documents(
             corpus, doc_ids, user
         )
-
-    @classmethod
-    def get_folder_path(
-        cls,
-        user: User,
-        folder: CorpusFolder,
-    ) -> str | None:
-        """
-        Get the full path string for a folder.
-
-        Args:
-            user: Requesting user
-            folder: Folder to get path for
-
-        Returns:
-            Path string like "/Legal/Contracts/2024", None if no access
-        """
-        if not access.can_read_contents(user, folder.corpus):
-            return None
-
-        return "/" + folder.get_path()
 
     @classmethod
     def folder_at(

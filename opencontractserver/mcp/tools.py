@@ -415,12 +415,13 @@ def search_corpus(
     Returns:
         Dict with query and a ranked ``results`` list, each tagged ``type``.
     """
-    from opencontractserver.annotations.services import AnnotationService
+    from opencontractserver.annotations.models import Annotation
     from opencontractserver.corpuses.services import (
         CorpusDocumentService,
         CorpusService,
     )
     from opencontractserver.documents.models import Document
+    from opencontractserver.shared.services.base import BaseService
 
     from .formatters import format_search_block, format_search_passage
 
@@ -443,14 +444,17 @@ def search_corpus(
 
     # --- passage half (annotations) ---
     if granularity in ("passage", "both"):
-        ann_qs = AnnotationService.get_corpus_annotations(
-            corpus.id, user, structural=structural
+        # Without DISTINCT, so that the vector index can order the rows.
+        ann_qs = BaseService.filter_retrievable(
+            Annotation, user, corpus_id=corpus.id
         ).select_related("document", "annotation_label")
+        if structural is not None:
+            ann_qs = ann_qs.filter(structural=structural)
         passages: list = []
         if query_vector:
             try:
                 passages = list(
-                    ann_qs.search_by_embedding(  # type: ignore[attr-defined]
+                    ann_qs.search_by_embedding(
                         query_vector, embedder_path, top_k=candidate_k
                     )
                 )

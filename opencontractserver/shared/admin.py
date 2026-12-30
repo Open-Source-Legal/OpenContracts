@@ -27,12 +27,7 @@ class SuperusersOnly:
 
 class _ObjectPermissionsForm(BaseObjectPermissionsForm):
     def save_obj_perms(self):
-        user_id = (
-            self.user.pk if isinstance(self, AdminUserObjectPermissionsForm) else None
-        )
-        with permission_grant_change(
-            self.obj, user_id, groups=isinstance(self, AdminGroupObjectPermissionsForm)
-        ):
+        with permission_grant_change(self.obj):
             super().save_obj_perms()
 
 

@@ -49,8 +49,8 @@ from opencontractserver.corpuses.services import (
     FolderDocumentService,
 )
 from opencontractserver.documents.models import Document
-from opencontractserver.shared.services.authorization import log_unseen, one_of
-from opencontractserver.shared.services.authorization.standard import readable_rows
+from opencontractserver.shared.services.authorization import one_of, went_without
+from opencontractserver.shared.services.authorization.corpuses import folders_in
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id
@@ -61,10 +61,9 @@ logger = logging.getLogger(__name__)
 
 def _folder_to_change(user, folder_id, action):
     """A folder of a corpus that the user can read. Raises ``DoesNotExist``."""
+    folders = BaseService.filter_visible(CorpusFolder, user).without_tree_fields()
     return one_of(
-        CorpusFolder.objects.select_related("corpus").filter(
-            corpus__in=readable_rows(Corpus, user)
-        ),
+        folders.select_related("corpus"),
         int(from_global_id(folder_id)[1]),
         user,
         action,
@@ -76,9 +75,9 @@ def _folder_in(corpus, folder_id, user):
     """A folder of this corpus to put something in. Raises ``DoesNotExist``."""
     folder_pk = from_global_id(folder_id)[1]
     try:
-        return CorpusFolder.objects.get(pk=folder_pk, corpus=corpus)
+        return folders_in(user, corpus.pk).get(pk=folder_pk)
     except CorpusFolder.DoesNotExist:
-        log_unseen(user, CorpusFolder, [folder_pk])
+        went_without(user, CorpusFolder, [folder_pk])
         raise
 
 

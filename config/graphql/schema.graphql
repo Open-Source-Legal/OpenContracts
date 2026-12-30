@@ -2969,8 +2969,10 @@ type CorpusMemories {
   """Whether agents on this corpus use and add to these memories."""
   enabled: Boolean!
 
-  """The memory every agent on the corpus uses."""
-  shared: CorpusMemory!
+  """
+  The memory every agent on the corpus uses. Null if the user asking cannot read it.
+  """
+  shared: CorpusMemory
 
   """
   The private memory of the user asking. Null for visitors without an account.
@@ -3529,6 +3531,11 @@ type CorpusIntelligenceSetupStatusType {
   """The reference-enrichment analyzer is registered on this deployment."""
   referenceAvailable: Boolean!
   referenceActionInstalled: Boolean!
+
+  """
+  The reference action can be installed and is not there yet. Ask this before installing it.
+  """
+  referenceActionMissing: Boolean!
   installedTemplateNames: [String!]!
   missingTemplateNames: [String!]!
 

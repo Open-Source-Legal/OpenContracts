@@ -53,7 +53,7 @@ from opencontractserver.shared.db_utils import in_event_loop, without_tree_walk
 from opencontractserver.types.enums import PermissionTypes
 
 logger = logging.getLogger(__name__)
-# Where ``log_denial`` has always written its line.
+# Where ``authorization.refused`` has always written its line.
 _access_log = logging.getLogger("opencontractserver.shared.services.authorization")
 
 

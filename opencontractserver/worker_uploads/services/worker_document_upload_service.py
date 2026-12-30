@@ -56,7 +56,7 @@ class WorkerDocumentUploadService(BaseService):
         from opencontractserver.worker_uploads.models import WorkerDocumentUpload
 
         corpora = owned_rows(Corpus.objects.all(), user, admins=True)
-        corpus = corpora.filter(id=corpus_id).first()
+        corpus = cls.find(corpora, corpus_id, user)
         if corpus is None:
             return ServiceResult.failure("Not found or permission denied.")
 

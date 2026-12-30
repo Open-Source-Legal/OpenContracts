@@ -4,7 +4,6 @@ from django.db.models import Exists, OuterRef, Q
 
 from opencontractserver.annotations.models import Annotation, Note
 from opencontractserver.documents.models import Document
-from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
 from opencontractserver.types.enums import PermissionTypes as P
 
 from . import ethical_walls
@@ -29,11 +28,7 @@ def note_revisions(rows, user):
 
 
 def can_access_note(user, note, action):
-    user = resolve_user_for_user_can(user)
-    if user is None:
-        return False
-    if ethical_walls.walled(user, note, action):
-        return False
+    """A wall around the note itself is up to ``policies``."""
     if user.is_authenticated and is_creator(user, note):
         # A legal hold on the document or corpus leaves READ, and nothing else.
         return not ethical_walls.scope_walled(user, note, action, **PARENTS)

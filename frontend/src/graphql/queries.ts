@@ -941,6 +941,8 @@ export interface GetCorpusStatsOutputType {
 export interface CorpusIntelligenceSetupStatus {
   referenceAvailable: boolean;
   referenceActionInstalled: boolean;
+  /** It can be installed and is not there yet. */
+  referenceActionMissing: boolean;
   installedTemplateNames: string[];
   missingTemplateNames: string[];
   isFullySetUp: boolean;
@@ -961,6 +963,7 @@ export const GET_CORPUS_INTELLIGENCE_SETUP_STATUS = gql`
     corpusIntelligenceSetupStatus(corpusId: $corpusId) {
       referenceAvailable
       referenceActionInstalled
+      referenceActionMissing
       installedTemplateNames
       missingTemplateNames
       isFullySetUp

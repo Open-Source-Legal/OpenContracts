@@ -6,21 +6,21 @@ and from the analysis or extract that made it. ``annotations.py`` has the same f
 
 from typing import NamedTuple
 
-from django.db import transaction
 from django.db.models import BooleanField, Case, Q, Value, When
 
+from opencontractserver.annotations.models import Annotation
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.shared.db_utils import without_tree_walk
-from opencontractserver.shared.grant_cache import GrantSnapshot, grant_revision
 from opencontractserver.shared.request_memo import deciding, request_memo
 from opencontractserver.types.enums import PermissionTypes as P
 
 from . import ethical_walls, not_found
-from .actions import INHERITED, allows
+from .actions import INHERITED, allows, components
 from .corpuses import active_paths, covered_paths
 from .roles import site_admin
 from .sources import source_visible
+from .standard import authorized_rows, readable_rows
 
 # Lookups from an annotation, relationship or note to what it belongs to.
 PARENTS = {"corpus": "corpus", "document": "document"}
@@ -90,14 +90,6 @@ def parents_for_request(rows, field):
     return [cache[pk] for pk in wanted]
 
 
-def view_refused(user, document_id, corpus_id=None):
-    """For a view of a document, in a corpus or by itself, that asked ``parent_rights``
-    and got no READ. The audit trail finds out which of the two they cannot read."""
-    not_found(user, Document, document_id)
-    if corpus_id is not None:
-        not_found(user, Corpus, corpus_id)
-
-
 @deciding()
 def parent_rights(
     user,
@@ -133,35 +125,58 @@ def parent_rights(
             return Rights(read=paths.exists())
         walled = ethical_walls.walled(user, document, P.READ)
         return Rights(read=filed and not walled)
+    read = corpus is None or can(corpus, P.READ)
     if user.is_anonymous:
-        return Rights(read=corpus is None or corpus.is_public)
+        return Rights(read=read)
 
     def both(action):
         return can(document, action) and (corpus is None or can(corpus, action))
 
-    def compute():
-        read = corpus is None or can(corpus, P.READ)
-        comment = read if corpus and corpus.allow_comments else both(P.COMMENT)
-        return Rights(read, both(P.CREATE), both(P.UPDATE), both(P.DELETE), comment)
+    comment = read if corpus and corpus.allow_comments else both(P.COMMENT)
+    return Rights(read, both(P.CREATE), both(P.UPDATE), both(P.DELETE), comment)
 
-    key = (user.pk, document_id, corpus_id)
-    cache = request_memo("annotation rights")
-    connection = transaction.get_connection(document._state.db)
-    if key in cache:
-        snapshots, rights = cache[key]
-        if all(snapshot.valid(connection) for snapshot in snapshots):
-            return rights
-    snapshots = [
-        GrantSnapshot(connection, grant_revision(obj, user.pk), user_id=user.pk)
-        for obj in (document, corpus)
-        if obj is not None
-    ]
-    rights = compute()
-    cache[key] = snapshots, rights
+
+def view_rights(user, document_id, corpus_id=None):
+    """``parent_rights`` for a view of a document that somebody asks for by ID, in a corpus
+    or by itself. The audit trail finds out which of the two they cannot read."""
+    rights = parent_rights(user, document_id, corpus_id)
+    if not rights.read:
+        not_found(user, Document, document_id)
+        not_found(user, Corpus, corpus_id)
     return rights
 
 
-def project_rights(user, read, create, update, delete, comment, *, live=True):
+def may_change(user, action) -> Q:
+    """The rows people made to which ``user`` may do ``action``, which is not READ.
+
+    ``can_change_row`` for many of them. Walls around the rows themselves are up to
+    ``policies``.
+    """
+    in_corpus = Q(corpus__in=authorized_rows(Corpus, user, action))
+    parents = Q(document__in=authorized_rows(Document, user, action)) & (
+        Q(corpus__isnull=True) | in_corpus
+    )
+    if action == P.COMMENT:
+        open_to_comments = readable_rows(Corpus, user).filter(allow_comments=True)
+        parents |= Q(
+            document__in=readable_rows(Document, user), corpus__in=open_to_comments
+        )
+    return Q(structural=False) & parents & source_visible(user, action)
+
+
+def changeable(rows, user, action):
+    """``can_change_row`` for ``rows`` that ``user`` can read, as a query."""
+    wanted = components(action, all_actions=INHERITED)
+    if not user.is_authenticated or not wanted <= INHERITED:
+        return rows.none()
+    for each in wanted - {P.READ}:
+        rows = rows.filter(repairable(user, each) | may_change(user, each))
+    return rows
+
+
+def project_rights(
+    user, read, create, update, delete, comment, *, live=True, model=Annotation
+):
     """Legacy GraphQL flags on document-scoped annotation and relationship rows.
 
     They say what ``policies.can`` does, except CREATE, which is about the document
@@ -175,7 +190,9 @@ def project_rights(user, read, create, update, delete, comment, *, live=True):
         # The same row can be readable but locked by its analysis or extract.
         # Compute the flags with subqueries, without issuing a check per row.
         allowed = source_visible(user, action) if parents_allow else Value(False)
+        fence = ethical_walls.fence(model, user, action)
         return Case(
+            *([When(~fence, then=Value(False))] if fence else []),
             When(repairable(user, action), then=Value(True)),
             When(structural=True, then=Value(False)),
             default=allowed,
@@ -211,14 +228,14 @@ def row_rights(row, user):
         parents = parents._replace(read=True)
     if not (parents.read and shows_now):
         return Rights(read=parents.read)
-    if row.structural or row.created_by_analysis_id or row.created_by_extract_id:
-        changes = {
-            verb: can_change_row(user, row, action)
-            for verb, action in _ROW_ACTIONS.items()
-            if row.structural or getattr(parents, verb)
-        }
-        return parents._replace(**changes)
-    return parents
+    asks_more = row.created_by_analysis_id or row.created_by_extract_id
+    changes = {}
+    for verb, action in _ROW_ACTIONS.items():
+        held = getattr(parents, verb)
+        if row.structural or (held and asks_more):
+            held = can_change_row(user, row, action)
+        changes[verb] = held and not ethical_walls.walled(user, row, action)
+    return parents._replace(**changes)
 
 
 # The actions whose answer depends on the row, and not on its parents alone.
@@ -300,16 +317,16 @@ def can_change_row(user, row, action):
 
     Authors remain subject to parent permissions, including after revocation.
     """
-    if not user.is_authenticated:
+    wanted = components(action, all_actions=INHERITED)
+    if not user.is_authenticated or not wanted <= INHERITED:
         return False
     if row.structural:
         return repairs_structure(user, row, action)
-    if row.creator_id != user.pk or action in (P.PUBLISH, P.PERMISSION):
-        for field in ("created_by_analysis", "created_by_extract"):
-            if getattr(row, field + "_id") is None:
-                continue
-            if not getattr(row, field).user_can(user, action):
-                return False
+    # As in ``source_visible``, an author has a say in the results of an analysis only.
+    analysis = None if row.creator_id == user.pk else row.created_by_analysis
+    for source in (analysis, row.created_by_extract):
+        if source and not all(source.user_can(user, x) for x in wanted):
+            return False
     # Membership in the corpus supplies READ only, so nobody needs to look it up.
     document = document_for_request(row.document_id)
     if document is None or not document.user_can(user, P.READ):

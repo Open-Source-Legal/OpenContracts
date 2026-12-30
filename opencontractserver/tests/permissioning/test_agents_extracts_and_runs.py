@@ -43,7 +43,9 @@ class GlobalAgentTests(NamesTestCase):
 
     def setUp(self):
         self.maker = User.objects.create_superuser("maker", password="x")
-        self.admin = User.objects.create_superuser("admin", password="x")
+        # Not "admin": the migrations make that account, and it is there for as long as no
+        # other test has emptied the database.
+        self.admin = User.objects.create_superuser("root", password="x")
         self.agent = AgentConfiguration.objects.create(
             name="House style",
             scope="GLOBAL",

@@ -4,6 +4,7 @@ from django.contrib.auth import get_user_model
 from django.db.models import Exists, OuterRef, Q
 
 from opencontractserver.analyzer.models import Analysis
+from opencontractserver.badges.models import Badge
 from opencontractserver.conversations.models import Conversation
 from opencontractserver.corpuses.models import Corpus, CorpusUserObjectPermission
 from opencontractserver.documents.models import Document
@@ -167,9 +168,12 @@ def reputations(rows, user):
 
 
 def awards(rows, user):
-    """Shown like a score, and a badge that belongs to a corpus with that corpus too."""
+    """Shown like a score, and a badge that belongs to a corpus with that corpus too. An
+    award names its badge, so a wall around the badge hides it."""
     return reputations(rows, user).filter(
-        Q(badge__corpus__isnull=True) | Q(badge__corpus__in=readable_rows(Corpus, user))
+        Q(badge__corpus__isnull=True)
+        | Q(badge__corpus__in=readable_rows(Corpus, user)),
+        ~Q(badge__in=walled_rows(Badge, user)),
     )
 
 

@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 from django.db.models import Q, QuerySet
 
 from opencontractserver.shared.services.authorization import corpuses as access
-from opencontractserver.shared.services.authorization import ethical_walls, log_unseen
+from opencontractserver.shared.services.authorization import ethical_walls, went_without
 from opencontractserver.shared.services.authorization.roles import is_creator
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
@@ -481,9 +481,9 @@ class CorpusDocumentService(BaseService):
         # filter. Closes the N+1 the previous per-doc shim loop introduced.
         documents = list(cls.filter_visible(Document, user).filter(pk__in=document_ids))
         left_out = set(document_ids) - {doc.pk for doc in documents}
-        log_unseen(user, Document, left_out)
+        went_without(user, Document, left_out)
         covered = access.covered_documents(user)
-        log_unseen(user, Document, left_out, PermissionTypes.CREATE, among=covered)
+        went_without(user, Document, left_out, PermissionTypes.CREATE, among=covered)
 
         added_count = 0
         added_ids = []
@@ -568,35 +568,34 @@ class CorpusDocumentService(BaseService):
             corpus: Corpus to remove from
 
         Returns:
-            (removed_count, error_message)
+            (removed_count, error_message). All of them are removed, or none.
 
         Permissions:
             Requires corpus DELETE permission. A document behind a wall is
             skipped like one that is not in the corpus.
         """
+        from opencontractserver.corpuses.services.lifecycle import (
+            DocumentLifecycleService,
+        )
         from opencontractserver.documents.models import Document
 
         if not access.can_delete_contents(user, corpus):
             return 0, "Permission denied: You do not have delete access to this corpus"
 
-        corpus_docs = list(
-            cls.get_corpus_documents(user, corpus).filter(pk__in=document_ids)
-        )
-        log_unseen(user, Document, set(document_ids) - {doc.pk for doc in corpus_docs})
-
-        removed_count = 0
-        errors = []
-
-        for doc in corpus_docs:
-            success, error = cls.remove_document_from_corpus(
-                user=user,
-                document=doc,
-                corpus=corpus,
+        shown = cls.get_corpus_documents(user, corpus).filter(pk__in=document_ids)
+        found = set(shown.order_by().values_list("pk", flat=True))
+        went_without(user, Document, set(document_ids) - found)
+        try:
+            removed = DocumentLifecycleService.bulk_soft_delete_documents(
+                corpus, found, user
             )
-            if success:
-                removed_count += 1
-            elif error:
-                errors.append(f"Doc {doc.id}: {error}")
-
-        error_msg = "; ".join(errors) if errors else ""
-        return removed_count, error_msg
+        except Exception as e:
+            logger.exception("Error removing documents from corpus %s", corpus.pk)
+            return 0, f"Error removing documents from corpus: {e}"
+        logger.info(
+            "Removed %s documents from corpus %s by user %s",
+            removed,
+            corpus.pk,
+            user.pk,
+        )
+        return removed, ""

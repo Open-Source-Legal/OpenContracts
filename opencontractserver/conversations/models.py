@@ -427,13 +427,16 @@ class Conversation(BaseOCModel, HasEmbeddingMixin):
                     "document-in-corpus discussions."
                 )
 
-    def can_moderate(self, user, action: str | None = None) -> bool:
-        """Check a moderation action, or membership for read-only history."""
+    def can_moderate(self, user, action: str | None = None, message=None) -> bool:
+        """Check a moderation action, or membership for read-only history.
+
+        ``message`` is the one that the action is about, if it is about one.
+        """
         from opencontractserver.shared.services.authorization.discussions import (
             can_moderate,
         )
 
-        return can_moderate(self, user, action)
+        return can_moderate(self, user, action, message)
 
     def lock(self, moderator, reason: str = "") -> "ModerationAction":
         """
@@ -712,7 +715,7 @@ class ChatMessage(BaseOCModel, HasEmbeddingMixin):
         Returns:
             ModerationAction: The created moderation action record.
         """
-        if not self.conversation.can_moderate(moderator, "soft_delete_message"):
+        if not self.conversation.can_moderate(moderator, "soft_delete_message", self):
             raise PermissionError(
                 f"User {moderator.username} does not have permission to delete this message"
             )
@@ -733,7 +736,7 @@ class ChatMessage(BaseOCModel, HasEmbeddingMixin):
         Returns:
             ModerationAction: The created moderation action record.
         """
-        if not self.conversation.can_moderate(moderator, "restore_message"):
+        if not self.conversation.can_moderate(moderator, "restore_message", self):
             raise PermissionError(
                 f"User {moderator.username} does not have permission to restore this message"
             )

@@ -552,7 +552,7 @@ class AuthorityFrontierService(BaseService):
     @classmethod
     def _get_admin_row(cls, user, pk) -> AuthorityFrontier | None:
         """Fetch a frontier row for an authority-admin (else None — opaque)."""
-        return cls.get_or_none(AuthorityFrontier, pk, user)
+        return cls.get_or_none(AuthorityFrontier, pk, user, PermissionTypes.UPDATE)
 
     @staticmethod
     def _reject_if_in_progress(row) -> FrontierActionResult | None:

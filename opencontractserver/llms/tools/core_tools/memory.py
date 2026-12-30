@@ -57,7 +57,9 @@ async def aget_corpus_memory(
     if not corpus.memory_enabled:
         return "Memory is not enabled for this corpus."
 
-    content = await read_memory_content(corpus)
+    content = ""
+    if await _db_sync_to_async(CorpusMemoryService.can_read_shared)(user, corpus):
+        content = await read_memory_content(corpus)
     if not content:
         return "No memory document exists for this corpus yet."
 

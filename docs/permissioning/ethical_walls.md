@@ -27,7 +27,12 @@ covers how OpenContracts applies them.
   `update_*` and `remove_*` permissions is a **legal hold**: the objects stay
   readable but nobody can change or delete them. That goes for the author of a note too.
   The hold can be around the document or corpus, and name `annotations.update_note` or the
-  permissions of the document or corpus itself.
+  permissions of the document or corpus itself. It can also be around one row of any model
+  that has permissions, such as a folder, a badge or an annotation.
+- A hold on a **discussion** names `conversations.update_conversation` (locking, pinning,
+  restoring), `remove_conversation` (deleting), `update_chatmessage` (the text of a message)
+  or `remove_chatmessage`. Around a corpus or document it covers the threads about it. It
+  stops authors, moderators and superusers alike. People can still write new messages.
 - A wall can have a start and an expiry, and can be switched off without being
   deleted.
 
@@ -60,9 +65,10 @@ filed in it, including documents filed later, the trash and earlier versions
 Annotations, relationships, notes and discussion threads follow, because their
 visibility is derived from corpus and document READ.
 
-Protect corpuses and documents, not what hangs off them. An annotation is
-reached through its corpus and document, so a wall around the annotation
-itself does not hide it. A wall around a thread does.
+Protect corpuses and documents, not what hangs off them. A wall around a single
+annotation, folder or thread hides that row wherever it is listed or searched, and says
+nothing about the text of the document or about the rows next to it. A folder still shows
+in the address of each document that is filed in it.
 
 **When the corpus is deleted**, its documents stay. Every wall around the corpus is put
 around them first, trash and earlier versions included, and around the extracts, analyses,
@@ -116,14 +122,17 @@ be restored.
 
 ## How it is enforced
 
-Two functions decide almost all access, and both consult walls:
+`shared/services/authorization/policies.py` asks about the wall around the row itself, for
+every model and every action. Two functions decide what creators, grants and the public flag
+give, and both consult walls too, because rules ask them about parents:
 
 - `shared/services/authorization/standard.py::authorized` builds the queryset
   predicate behind `Model.objects.visible_to_user(user)`.
 - `shared/services/authorization/standard.py::can_access` answers
   `obj.user_can(user, permission)`.
 
-A rule that lets someone in for any other reason applies the wall itself:
+A rule that lets someone in for any other reason applies the walls around what the row belongs
+to:
 
 | The rule says | Use |
 | --- | --- |
@@ -186,9 +195,6 @@ condition. The expected behaviour of each surface is in
   (`tasks/doc_tasks.py::_processing_refusal`). The run
   of an analyzer acts for whoever started it, so a wall ends it or leaves out the document
   (`AnalysisLifecycleService.still_allowed` and `documents_to_run`).
-- **Relationships between the annotations of a ZIP that a worker uploads.** They are made
-  after parsing, when nobody knows about the worker any more. If a wall keeps the owner from
-  the label set, they are left out, and the report of the import says so.
 - **Votes.** They say nothing about its content.
 - **Feedback on a structural annotation.** Only superusers can leave it, and the
   annotation can be shared by copies of a file in several matters.
@@ -213,21 +219,25 @@ around a test corpus and check each surface your users rely on.
 
 What a worker uploads belongs to the owner of the corpus, but it is the worker that comes in.
 So the walls around the account of the **worker** count, on every way in, and those around
-the owner do not (`ethical_walls.py::_whose`):
+the owner do not (`ethical_walls.py::_whose`). A token also needs somebody who could still
+issue it (`CorpusAccessToken.why_invalid`), so it stops with a wall around **whoever issued
+it**. That person may know the key.
 
 | | Uploads |
 | --- | --- |
-| The owner is screened | go in. The owner sees nothing of them. |
+| The owner is screened, and somebody else issued the token | go in. The owner sees nothing of them. |
+| Whoever issued the token is screened | are refused. A superuser can issue a new token. |
 | The worker account is screened | are refused, and so are its status requests |
 | The corpus is on hold | are refused. The worker can still ask for the status. |
-| The corpus is restricted | go in if the worker account is one of the parties |
+| The corpus is restricted | go in if the worker account and the issuer are parties |
 
 `WorkerTokenAuthentication` asks at the door, and `require_live_token` once more when a
-staged upload is processed. What an upload sets off, such as an action of the corpus, acts for
-whoever made that action, and their own walls count.
+staged upload is processed and when the annotations of a ZIP are added. What an upload sets
+off, such as an action of the corpus, acts for whoever made that action, and their own walls
+count.
 
-**When you screen somebody, revoke the tokens that they made or know.** A key works for
-whoever has it. The audit trail names who made each one.
+A token from before the issuer was kept has none to ask about. When you screen somebody,
+revoke those that they made or know.
 
 ## Cost
 
@@ -346,15 +356,15 @@ token it came with (`token_id`, and `token` for the start of the key) and who ma
 (`issued_by`, `issued_by_id`). Tokens from before that was kept have no issuer. For those,
 look for the `credential_changed` entry of the token.
 
-Code that refuses a write asks one of these, which end in `log_denial`, `log_attempt` or
-`log_unseen` in `shared/services/authorization/__init__.py`:
+Code that refuses a write asks one of these, which end in `refused` or `went_without` in
+`shared/services/authorization/__init__.py`:
 
 | To check | Use |
 | --- | --- |
 | a row at hand | `BaseService.require_permission` |
 | for one row among those the person may change | `one_of` |
 | what stays with site administrators or authors | `roles.py::administers`, `authored`, `own_row` |
-| what a batch leaves out because the person cannot read it | `log_unseen` |
+| what a batch leaves out because the person cannot read it | `went_without` |
 
 Code that looks for one row to read uses one of these. The same lookup written out leaves no
 entry. `tests/architecture/test_unseen_lookups.py` finds the usual form, one chain such as
@@ -379,7 +389,7 @@ entry. `tests/architecture/test_unseen_lookups.py` finds the usual form, one cha
   read. A lookup for the change itself names the change, whether or not the person can read
   the row: `removeAnnotation` leaves `remove_annotation`.
 - A batch that leaves such rows out records them as refused writes although it succeeds
-  (`log_unseen`). The answer stays the same, so it does not tell whether they exist.
+  (`went_without`). The answer stays the same, so it does not tell whether they exist.
 - An ID or address that belongs to no row leaves nothing. The exception is somebody who may
   change no row of the kind, such as a worker account: that entry names no object.
 - Somebody who reads a document through its corpus can read it, and is refused no read. If a

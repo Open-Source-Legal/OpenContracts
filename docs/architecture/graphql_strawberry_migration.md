@@ -62,7 +62,7 @@ Reproduces graphene / graphene-django behaviours on top of strawberry:
   resolvers (port of the graphene `AnnotatePermissionsForReadMixin`), with the
   same per-request memoisation the old `PermissionAnnotatingMiddleware` provided —
   now lazy, no middleware (`opencontractserver/shared/request_memo.py`).
-- `core/auth.py` — `login_required` / `superuser_required` / `user_passes_test`
+- `core/auth.py` — `login_required` / `user_passes_test`
   resolver decorators with graphql_jwt-compatible error messages.
 - `core/mutations.py` — `drf_mutation` / `drf_deletion` (ports of the graphene
   `DRFMutation` / `DRFDeletion` serializer-backed bases).

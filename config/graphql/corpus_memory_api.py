@@ -34,8 +34,8 @@ class CorpusMemories:
     enabled: bool = strawberry.field(
         description="Whether agents on this corpus use and add to these memories."
     )
-    shared: CorpusMemory = strawberry.field(
-        description="The memory every agent on the corpus uses."
+    shared: CorpusMemory | None = strawberry.field(
+        description="The memory every agent on the corpus uses. Null if the user asking cannot read it."
     )
     personal: CorpusMemory | None = strawberry.field(
         description="The private memory of the user asking. Null for visitors without an account."
@@ -96,11 +96,12 @@ def q_corpus_memory(
         )
         for is_personal in (False, True)
     )
-    if shared is None:
+    known = shared or personal
+    if known is None:
         return None
     return CorpusMemories(
-        enabled=shared.corpus.memory_enabled,
-        shared=_memory(shared),
+        enabled=known.corpus.memory_enabled,
+        shared=_memory(shared) if shared else None,
         personal=_memory(personal) if personal else None,
     )
 
