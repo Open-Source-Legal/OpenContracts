@@ -268,6 +268,10 @@ LITE_FRONTEND_DIR = Path(
 # Frontend feature flag (REACT_APP_ALLOW_IMPORTS): show the corpus import UI.
 LITE_FRONTEND_ALLOW_IMPORTS = env.bool("LITE_FRONTEND_ALLOW_IMPORTS", default=True)
 
+# Draw maps on OpenStreetMap's tiles. Fetching them tells OpenStreetMap which area
+# a map shows; without them its places are on an empty background.
+LITE_MAP_TILES = env.bool("LITE_MAP_TILES", default=True)
+
 # TELEMETRY
 # ------------------------------------------------------------------------------
 # Off unless asked for: people keep confidential documents on their own machine.
@@ -294,10 +298,9 @@ _csp["connect-src"] = list(_csp.get("connect-src", ["'self'"])) + [
 ]
 # The Word viewer (docxodus) is WebAssembly. This allows that, and not eval().
 _csp["script-src"] = list(_csp["script-src"]) + ["'wasm-unsafe-eval'"]
-# The map's tiles (MAP_TILE_URL_TEMPLATE in the frontend's constants.ts). They
-# are fetched only while a map is open, and tell OpenStreetMap which area it
-# shows (docs/configuration/lite_profile.md). Offline, the places are still shown.
-_csp["img-src"] = list(_csp["img-src"]) + ["https://*.tile.openstreetmap.org"]
+# The map's tiles: MAP_TILE_URL_TEMPLATE in the frontend's constants.ts.
+if LITE_MAP_TILES:
+    _csp["img-src"] = list(_csp["img-src"]) + ["https://*.tile.openstreetmap.org"]
 # The frontend's index.html loads its typefaces from Google Fonts. Behind the
 # frontend container that page is not subject to Django's CSP; here it is.
 # Offline, the request simply fails and the UI falls back to system fonts.

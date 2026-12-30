@@ -34,6 +34,7 @@ def lite_environment(data_dir: Path, **env: str) -> dict[str, str]:
     for inherited in (
         "DATABASE_URL",
         "DJANGO_SECRET_KEY",
+        "LITE_MAP_TILES",
         "LITE_TASK_MODE",
         "OC_LITE_DATABASE",
         "TELEMETRY_ENABLED",
@@ -76,6 +77,29 @@ class LiteTelemetryTests(SimpleTestCase):
                 )
                 self.assertEqual(completed.returncode, 0, completed.stderr)
                 self.assertEqual(completed.stdout.splitlines()[-1], expected)
+
+
+class LiteMapTilesTests(SimpleTestCase):
+    def test_the_policy_names_openstreetmap_only_while_tiles_are_on(self):
+        """So that nothing in the page can fetch them once they are off."""
+        chosen: dict[str, str]
+        for chosen, expected in (({}, True), ({"LITE_MAP_TILES": "false"}, False)):
+            with self.subTest(chosen), tempfile.TemporaryDirectory() as data_dir:
+                completed = subprocess.run(
+                    [
+                        sys.executable,
+                        "-c",
+                        "from config.settings import lite; "
+                        "print('openstreetmap' in str(lite.SECURE_CSP_DIRECTIVES))",
+                    ],
+                    cwd=REPO_ROOT,
+                    env=lite_environment(Path(data_dir), **chosen),
+                    capture_output=True,
+                    text=True,
+                    timeout=_BOOTSTRAP_TIMEOUT_SECONDS,
+                )
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assertEqual(completed.stdout.splitlines()[-1], str(expected))
 
 
 class LitePathSettingsTests(SimpleTestCase):

@@ -90,6 +90,14 @@ describe("getRuntimeEnv", () => {
     expect(getRuntimeEnv().REACT_APP_USAGE_STATISTICS).toBe(true);
   });
 
+  it("draws map tiles unless the server turns them off", () => {
+    Object.assign(window, { _env_: {} });
+    expect(getRuntimeEnv().REACT_APP_MAP_TILES).toBe(true);
+
+    Object.assign(window, { _env_: { REACT_APP_MAP_TILES: false } });
+    expect(getRuntimeEnv().REACT_APP_MAP_TILES).toBe(false);
+  });
+
   it("coerces non-string values to strings", () => {
     (window as any)._env_ = {
       REACT_APP_APPLICATION_CLIENT_ID: 12345,

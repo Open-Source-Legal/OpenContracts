@@ -38,4 +38,6 @@ services:
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
       # Usage statistics: passed on when set; off otherwise (config/settings/lite.py).
       - TELEMETRY_ENABLED
+      # Map backgrounds from OpenStreetMap: on unless set to false.
+      - LITE_MAP_TILES
     restart: unless-stopped

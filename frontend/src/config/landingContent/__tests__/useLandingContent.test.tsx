@@ -38,6 +38,7 @@ const envWith = (variant: string) =>
     REACT_APP_LANDING_VARIANT: variant,
     REACT_APP_LOCAL_INSTALL: false,
     REACT_APP_USAGE_STATISTICS: false,
+    REACT_APP_MAP_TILES: true,
   }) as const;
 
 describe("useLandingContent", () => {
