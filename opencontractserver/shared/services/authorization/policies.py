@@ -71,6 +71,8 @@ class Policy(NamedTuple):
     change: Callable[..., bool] = _nobody
     # The fields whose rights ``change`` asks about. A page loads them at once.
     asks: tuple[str, ...] = ()
+    # (rows) -> anything. Loads at once what else ``change`` looks up for each row.
+    prepare: Callable[..., Any] | None = None
     # (user, row) -> READ on a loaded row, where that takes no look at the list.
     read: Callable[..., bool] | None = None
     # (rows, user, action) -> ``change`` for all ``rows`` that the user can read, as a
@@ -467,9 +469,10 @@ POLICIES: dict[str, Policy] = {
         "Read with its extract and with READ on the document itself. Correcting it takes "
         "UPDATE on the extract, and anything else rights of its own. A metadata value "
         "is read and changed with the corpus, and changing it also takes READ on the "
-        "document itself.",
+        "document itself, for as long as the corpus has it.",
         sources.datacell_details,
         change=sources.can_change_datacell,
+        prepare=sources.look_up_filed,
         changeable=sources.changeable_datacells,
         asks=("document", "extract", "column"),
         parents=("document", "extract"),
@@ -747,3 +750,5 @@ def load_for_checks(rows, user, actions):
         if parents:
             _look_up_listed(parents, user)
             load_for_checks(parents, user, wanted)
+    if policy.prepare is not None:
+        policy.prepare(rows)
