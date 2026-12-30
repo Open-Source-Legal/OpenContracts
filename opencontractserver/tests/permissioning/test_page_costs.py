@@ -207,6 +207,21 @@ class SchemaPageTests(PageCase):
                 name="Terms", corpus=self.corpus, fieldset=schema, creator=self.owner
             )
 
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_the_count_by_itself(self):
+        """It does not load the columns, and leaves out the same ones."""
+        self.add(1)
+        schema = Fieldset.objects.get()
+
+        def count():
+            query = "query ($id: ID!) { fieldset(id: $id) { columnCount } }"
+            return self.ask(query, id=gid(schema))[0]["fieldset"]["columnCount"]
+
+        self.assertEqual(count(), 2)
+        hidden = Column.objects.get(name="Rent")
+        barriers.screen("Not theirs", [self.owner], [hidden])
+        self.assertEqual(count(), 1)
+
     def test_two_extracts_of_one_schema(self):
         self.add(1)
         extract = Extract.objects.get()

@@ -484,6 +484,51 @@ test.describe("GovernanceGraphLive", () => {
     });
   }
 
+  test("bootstrap tries to install the action when the status is unknown", async ({
+    mount,
+    page,
+  }) => {
+    // The server has no status. There is no createCorpusActionMock either, so the
+    // attempt fails, and the toast shows that there was one.
+    const { request } = setupStatusMock(true);
+    const component = await mount(
+      <MemoryRouter>
+        <MockedProvider
+          mocks={[
+            makeGraphMock(null),
+            makeGraphMock(null),
+            makeGraphMock(null),
+            makeGraphMock(null),
+            analyzersMock(ENRICHMENT_ANALYZER_TASK_NAME),
+            startAnalysisMock,
+            {
+              request,
+              result: { data: { corpusIntelligenceSetupStatus: null } },
+            },
+          ]}
+          addTypename={false}
+        >
+          <>
+            <ToastContainer />
+            <GovernanceGraphLive corpusId={CORPUS_ID} />
+          </>
+        </MockedProvider>
+      </MemoryRouter>
+    );
+
+    await page
+      .locator('[data-testid="governance-graph-live-bootstrap"]')
+      .click();
+    await expect(
+      page.getByText(/keep-it-updated action couldn't be installed/i)
+    ).toBeVisible({ timeout: 10000 });
+    await expect(
+      page.locator('[data-testid="governance-graph-live-weaving"]')
+    ).toBeVisible();
+
+    await component.unmount();
+  });
+
   test("bootstrap surfaces an error when enrichment is unavailable", async ({
     mount,
     page,

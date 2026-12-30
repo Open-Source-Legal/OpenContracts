@@ -1,5 +1,7 @@
 """Source privacy is independent of access to the source's detail view."""
 
+from typing import Any
+
 from django.contrib.auth.models import AnonymousUser
 from django.db.models import Exists, OuterRef, Q
 
@@ -7,10 +9,11 @@ from opencontractserver.analyzer.models import Analysis
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
+from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.types.enums import PermissionTypes as P
 
 from .actions import components
-from .corpuses import covered_paths
+from .corpuses import active_paths, covered_paths
 from .ethical_walls import fence, walled, walled_rows
 from .roles import is_creator
 from .standard import (
@@ -164,20 +167,42 @@ def datacell_details(rows, user):
     )
 
 
+def look_up_filed(cells) -> dict[tuple[Any, Any], bool]:
+    """Whether the corpus of each metadata value still has its document, by the two IDs.
+
+    For flags, so a request may remember it. The mutations ask again
+    (``corpuses.py::document_record_error``).
+    """
+    memo = request_memo("metadata on filed documents")
+    pairs = {
+        (cell.document_id, cell.column.fieldset.corpus_id)
+        for cell in cells
+        if cell.extract_id is None and cell.column.fieldset.corpus_id is not None
+    } - memo.keys()
+    if pairs:
+        documents, corpora = ({pair[side] for pair in pairs} for side in (0, 1))
+        paths = active_paths(corpora).filter(document_id__in=documents)
+        filed = set(paths.values_list("document_id", "corpus_id"))
+        memo.update({pair: pair in filed for pair in pairs})
+    return memo
+
+
 def can_change_datacell(user, cell, action):
     """Correcting or approving a cell takes UPDATE on its extract, whoever ran that, and a
     metadata value changes with its corpus. Anything else takes rights on the cell itself.
 
     ``can`` asks for READ besides, and so for the document. A metadata value is read with
-    its corpus, but changing it takes the document itself.
+    its corpus, but changing it takes the document itself, and that the corpus has it.
     """
     if cell.extract is None:
         corpus = cell.column.fieldset.corpus
         if corpus is None:
             return holds(user, cell, action)
-        return corpus.user_can(user, action) and (
-            cell.document.user_can(user, P.READ)
+        return (
+            corpus.user_can(user, action)
+            and cell.document.user_can(user, P.READ)
             and not walled(user, cell.document, action)
+            and look_up_filed([cell])[cell.document_id, corpus.pk]
         )
     wanted = components(action)
     if P.UPDATE in wanted and not cell.extract.user_can(user, P.UPDATE):
@@ -195,7 +220,11 @@ def changeable_datacells(rows, user, action):
             if each == P.UPDATE
             else Q(extract__isnull=False) & own
         )
+        filed = active_paths(OuterRef(f"{corpus}_id")).filter(
+            document_id=OuterRef("document_id")
+        )
         with_corpus = Q(
+            Exists(filed),
             extract__isnull=True,
             document__in=authorized_rows(Document, user, P.READ).filter(
                 fence(Document, user, each)

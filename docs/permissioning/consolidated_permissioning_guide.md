@@ -319,7 +319,8 @@ cannot delete one with values that they could not delete by themselves or along 
 extract (`deletion.py::column_reaches_beyond`).
 
 **Metadata and the summary** of a document belong to the corpus and are read with it.
-Changing them takes READ on the document itself and UPDATE (or DELETE) on the corpus,
+Changing them takes a document that the corpus still has, READ on the document itself, and
+UPDATE (or DELETE) on the corpus,
 through GraphQL and through an agent (`corpuses.py::document_record_error`). A legal hold
 on the document covers them. Who wrote
 the earlier versions of a summary makes no difference. Each version names its author.
