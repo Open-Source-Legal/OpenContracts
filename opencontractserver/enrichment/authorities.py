@@ -561,6 +561,8 @@ class AuthorityCorpusBootstrapper:
         created = updated = skipped = restamped = metadata_updated = 0
         document_ids: list[int] = []
         refused_keys: list[str] = []
+        # Of documents that the user may not replace, whether or not the section changed.
+        kept_keys: set[str] = set()
         relationship_batches: dict[str, list[SourceRelationship]] = {}
         managed_relationship_origin = relationship_origin or pack_origin or "provider"
         relationships_are_baseline = (
@@ -586,6 +588,8 @@ class AuthorityCorpusBootstrapper:
                     refused_keys.append(sec.key)
                 else:
                     skipped += 1
+                if status in ("refused", "kept"):
+                    kept_keys.add(sec.key)
                 document_ids.append(document_id)
                 continue
 
@@ -601,6 +605,8 @@ class AuthorityCorpusBootstrapper:
                 titled, replaceable = self._find(user, corpus, title=sec.heading)
                 existing = titled if replaceable else None
             if existing is not None:
+                if not replaceable:
+                    kept_keys.add(sec.key)
                 try:
                     current = read_field_file_text(existing.txt_extract_file)
                 except (OSError, ValueError, AttributeError):
@@ -610,14 +616,10 @@ class AuthorityCorpusBootstrapper:
                     current = None
                 if current == sec.text:
                     meta = existing.custom_meta or {}
-                    expected_meta = self._section_metadata(sec, aliases)
-                    explicit_metadata_changed = any(
-                        meta.get(key) != value for key, value in expected_meta.items()
-                    )
-                    default_metadata_missing = any(
-                        key not in meta for key in sec.metadata_defaults
-                    )
-                    if not (explicit_metadata_changed or default_metadata_missing):
+                    if (
+                        existing.title == sec.heading
+                        and meta == self._stamped_metadata(meta, sec, aliases)
+                    ):
                         skipped += 1
                         document_ids.append(existing.id)
                         continue
@@ -666,7 +668,7 @@ class AuthorityCorpusBootstrapper:
                     author_id=creator_id,
                     description=description,
                 )
-            self._stamp_key(out["document_id"], sec, aliases, title=sec.heading)
+            self._stamp_key(out["document_id"], sec, aliases)
             document_ids.append(out["document_id"])
             if out["status"] == "created":
                 created += 1
@@ -688,8 +690,8 @@ class AuthorityCorpusBootstrapper:
         # ``bootstrap()`` for baseline relationships without a subsequent
         # ``load_declarations()`` call would silently accumulate stale edges.
         for source_key, relationships in relationship_batches.items():
-            if source_key in refused_keys:
-                continue  # They belong to the text that was not taken over.
+            if source_key in kept_keys:
+                continue  # Whoever may replace the document decides about these too.
             self._sync_relationships(
                 source_key=source_key,
                 relationships=tuple(relationships),
@@ -756,7 +758,7 @@ class AuthorityCorpusBootstrapper:
             # The metadata has a hash of the content. The time of the fetch is no change.
             merged_meta["retrieved_at"] = existing_meta.get("retrieved_at")
             if existing.title == record.title and existing_meta == merged_meta:
-                return "unchanged", existing.pk
+                return "kept", existing.pk
             self._refuse(user, existing, record.canonical_key)
             return "refused", existing.pk
         current_path = self._live_path(existing, corpus) if existing else None
@@ -1228,26 +1230,35 @@ class AuthorityCorpusBootstrapper:
         paths = active_paths(corpus.pk).filter(document=document).order_by("id")
         return paths.values_list("path", flat=True).first()
 
-    @staticmethod
+    @classmethod
+    def _stamped_metadata(
+        cls,
+        meta: Mapping[str, object],
+        sec: AuthoritySection,
+        aliases: list[str] | None,
+    ) -> dict[str, object]:
+        """What ``meta`` of a document is once ``sec`` has been stamped on it."""
+        stamped = {**sec.metadata_defaults, **meta}
+        # A section without relationships has no such entry, so the old one has to go.
+        stamped.pop("relationships", None)
+        return {**stamped, **cls._section_metadata(sec, aliases)}
+
+    @classmethod
     def _stamp_key(
+        cls,
         document_id: int,
         sec: AuthoritySection,
         aliases: list[str] | None = None,
-        title: str | None = None,
     ) -> None:
         doc = Document.objects.get(pk=document_id)
-        meta = dict(doc.custom_meta or {})
-        for key, value in sec.metadata_defaults.items():
-            meta.setdefault(key, value)
-        meta.update(AuthorityCorpusBootstrapper._section_metadata(sec, aliases))
-        doc.custom_meta = meta
+        doc.custom_meta = cls._stamped_metadata(doc.custom_meta or {}, sec, aliases)
         fields = ["custom_meta", "modified"]
         # A version-up is routed at the existing document's path (see the call
         # site), so a renamed section keeps that path and needs its title
         # updated here. The path stays on the original slug deliberately:
         # correcting the key-to-document mapping matters, and re-pathing a
         # document would break the very versioning continuity this preserves.
-        if title is not None and title != doc.title:
-            doc.title = title
+        if sec.heading != doc.title:
+            doc.title = sec.heading
             fields.append("title")
         doc.save(update_fields=fields)

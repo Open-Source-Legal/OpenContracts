@@ -278,25 +278,73 @@ class ReplaceTests(ReplacementCase):
         self.assertEqual((document.custom_meta or {})["status"], "CURRENT")
 
     def test_a_refused_section_keeps_its_relationships(self):
-        def refresh(user, text, *targets):
-            links = tuple(
-                SourceRelationship(target, RelationshipType.AMENDS)
-                for target in targets
-            )
-            AuthorityCorpusBootstrapper().bootstrap(
-                creator_id=user.pk,
-                corpus_title="",
-                corpus_id=self.corpus.pk,
-                sections=[
-                    AuthoritySection("dgcl:145", "DGCL 145", text, relationships=links)
-                ],
-            )
-            found = AuthorityRelationship.objects.filter(source_key="dgcl:145")
-            return set(found.values_list("target_key", flat=True))
+        first, second = "dgcl:1", "dgcl:2"
+        for user, text, targets, refused, kept in (
+            (self.editor, "Old", [first], [], {first}),
+            (self.owner, "New", [second], ["dgcl:145"], {first}),
+            (self.owner, "Old", [second], ["dgcl:145"], {first}),
+            (self.owner, "Old", [], ["dgcl:145"], {first}),
+            (self.owner, "Old", [first], [], {first}),
+            (self.editor, "Old", [], [], set()),
+        ):
+            with self.subTest(user=user.username, text=text, targets=targets):
+                result = self.import_section(user, text, targets=targets)
+                self.assertEqual(result["refused_keys"], refused)
+                self.assertEqual(self.targets(), kept)
+        # Nothing is left to do.
+        result = self.import_section(self.editor, "Old")
+        self.assertEqual(result["documents_skipped"], 1)
 
-        self.assertEqual(refresh(self.editor, "Old", "dgcl:1"), {"dgcl:1"})
-        self.assertEqual(refresh(self.owner, "New", "dgcl:2"), {"dgcl:1"})
-        self.assertEqual(refresh(self.editor, "New", "dgcl:2"), {"dgcl:2"})
+    def test_relationships_from_elsewhere_stay_with_what_is_unchanged(self):
+        def record(user, text):
+            return self.import_record(user, 145, text)
+
+        for bring_in in (self.import_section, record):
+            with self.subTest(bring_in=bring_in.__name__):
+                bring_in(self.editor, "Law")
+                AuthorityRelationship.objects.create(
+                    source_key="dgcl:145",
+                    relationship_type=RelationshipType.AMENDS,
+                    target_key="dgcl:1",
+                    source="provider",
+                    origin="provider",
+                )
+                result = bring_in(self.owner, "Law")
+                self.assertEqual(result["refused_keys"], [])
+                self.assertEqual(self.targets(), {"dgcl:1"})
+                bring_in(self.editor, "Law")
+                self.assertEqual(self.targets(), set())
+
+    def test_a_new_heading_is_a_change(self):
+        (pk,) = self.import_section(self.editor, "Law")["document_ids"]
+        document = Document.objects.get(pk=pk)
+        for user, refused, title in (
+            (self.owner, ["dgcl:145"], "DGCL 145"),
+            (self.editor, [], "Indemnification"),
+            (self.owner, [], "Indemnification"),
+        ):
+            with self.subTest(user=user.username, refused=refused):
+                result = self.import_section(user, "Law", heading="Indemnification")
+                self.assertEqual(result["refused_keys"], refused)
+                self.assertEqual(result["document_ids"], [pk])
+                document.refresh_from_db()
+                self.assertEqual(document.title, title)
+
+    def import_section(self, user, text, heading="DGCL 145", targets=()):
+        links = tuple(
+            SourceRelationship(target, RelationshipType.AMENDS) for target in targets
+        )
+        return AuthorityCorpusBootstrapper().bootstrap(
+            creator_id=user.pk,
+            corpus_title="",
+            corpus_id=self.corpus.pk,
+            sections=[AuthoritySection("dgcl:145", heading, text, relationships=links)],
+        )
+
+    @staticmethod
+    def targets():
+        found = AuthorityRelationship.objects.filter(source_key="dgcl:145")
+        return set(found.values_list("target_key", flat=True))
 
     def import_record(self, user, number, text, **fields):
         given: dict[str, Any] = {
