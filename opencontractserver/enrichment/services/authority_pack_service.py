@@ -183,6 +183,11 @@ class AuthorityPackInstallResult:
             "corpora": len(self.corpus_summaries),
             "documents_created": created,
             "documents_updated": updated,
+            "refused_keys": [
+                key
+                for summary in self.corpus_summaries
+                for key in summary.get("refused_keys", [])
+            ],
             "relationships": dict(self.relationship_summary),
             "relink": self.relink_summary,
             "warnings": list(self.post_commit_warnings),

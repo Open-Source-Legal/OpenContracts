@@ -150,18 +150,55 @@ class ReplaceTests(ReplacementCase):
         document = self.current("Readme.CAML").document
         self.assertTrue(document.user_can(self.owner, P.CRUD))
 
-    def test_an_authority_refresh_replaces_a_section_someone_else_imported(self):
-        for user, text in ((self.editor, "Old law"), (self.owner, "New law")):
+    def test_an_authority_refresh_leaves_a_section_that_the_user_may_not_replace(self):
+        """It says so, and goes on with the next one."""
+
+        def refresh(user, text):
+            return AuthorityCorpusBootstrapper().bootstrap(
+                creator_id=user.pk,
+                corpus_title="",
+                corpus_id=self.corpus.pk,
+                sections=[
+                    AuthoritySection(
+                        "dgcl:145", "DGCL 145", text, metadata={"n": text}
+                    ),
+                    AuthoritySection(f"dgcl:{user.pk}", f"DGCL {user.pk}", text),
+                ],
+            )
+
+        section, _ = refresh(self.editor, "Old law")["document_ids"]
+        result = refresh(self.owner, "New law")
+        self.assertEqual(
+            (result["documents_created"], result["documents_updated"]), (1, 0)
+        )
+        self.assertEqual(result["refused_keys"], ["dgcl:145"])
+        self.assertEqual(result["document_ids"][0], section)
+        document = self.current("/documents/DGCL_145").document
+        self.assertEqual(document.pk, section)
+        self.assertEqual(document.txt_extract_file.read(), b"Old law")
+        self.assertEqual((document.custom_meta or {})["n"], "Old law")
+
+        self.share(self.owner, document)
+        result = refresh(self.owner, "New law")
+        self.assertEqual(result["refused_keys"], [])
+        document = self.current("/documents/DGCL_145").document
+        self.assertEqual(document.txt_extract_file.read(), b"New law")
+
+    def test_an_unchanged_section_of_someone_else_is_not_refused(self):
+        for user in (self.editor, self.owner):
             result = AuthorityCorpusBootstrapper().bootstrap(
                 creator_id=user.pk,
                 corpus_title="",
                 corpus_id=self.corpus.pk,
-                sections=[AuthoritySection("dgcl:145", "DGCL 145", text)],
+                sections=[AuthoritySection("dgcl:145", "DGCL 145", "Law")],
             )
-        self.assertEqual(result["documents_updated"], 1)
-        document = self.current("/documents/DGCL_145").document
-        self.assertEqual(document.txt_extract_file.read(), b"New law")
-        self.assertEqual(len(self.paths()), 2)
+        self.assertEqual(result["documents_skipped"], 1)
+        self.assertEqual(result["refused_keys"], [])
+
+        for user in (self.editor, self.owner):
+            result = self.import_record(user, 146, "Law")
+        self.assertEqual(result["documents_skipped"], 1)
+        self.assertEqual(result["refused_keys"], [])
 
     def refresh(self, user, text, title="Lease.txt"):
         result = AuthorityCorpusBootstrapper().bootstrap(
@@ -192,10 +229,33 @@ class ReplaceTests(ReplacementCase):
         Document.objects.filter(pk=section).update(custom_meta={})
         self.assertEqual(self.refresh(self.editor, "Law", "DGCL 145"), section)
         document = Document.objects.get(pk=section)
-        self.assertEqual(document.custom_meta["canonical_key"], "dgcl:145")
+        self.assertEqual((document.custom_meta or {})["canonical_key"], "dgcl:145")
 
-    def file_record(self, user, number, text):
-        """Import one rich record. Returns what was done and the path of the document."""
+    def test_a_markdown_source_is_found_by_its_key(self):
+        """A second document with the key would leave citations with the old text."""
+        markdown = {"mime_type": "text/markdown"}
+        (source,) = self.import_record(self.editor, 145, "Old", **markdown)[
+            "document_ids"
+        ]
+        result = self.import_record(self.owner, 145, "New", **markdown)
+        self.assertEqual(result["refused_keys"], ["dgcl:145"])
+        self.assertEqual(result["document_ids"], [source])
+
+        result = self.import_record(self.editor, 145, "New", **markdown)
+        self.assertEqual(result["documents_updated"], 1)
+        keyed = DocumentPath.objects.live(corpus=self.corpus).filter(
+            document__custom_meta__canonical_key="dgcl:145"
+        )
+        self.assertEqual(keyed.get().document_id, result["document_ids"][0])
+
+    def test_the_article_of_a_corpus_is_no_source(self):
+        title = "Readme.CAML"
+        CorpusService.update_description(self.owner, self.corpus, "Welcome")
+        article = self.current(title).document_id
+        self.assertNotEqual(self.refresh(self.owner, "Law", title), article)
+        self.assertEqual(self.current(title).document_id, article)
+
+    def import_record(self, user, number, text, mime_type="text/plain"):
         record = AuthoritySourceRecord(
             canonical_key=f"dgcl:{number}",
             title=f"DGCL {number}",
@@ -213,15 +273,19 @@ class ReplaceTests(ReplacementCase):
             parent_key=None,
             version_label=None,
             content=text.encode(),
-            mime_type="text/plain",
+            mime_type=mime_type,
             corpus_slug="deals",
         )
-        result = AuthorityCorpusBootstrapper().bootstrap(
+        return AuthorityCorpusBootstrapper().bootstrap(
             creator_id=user.pk,
             corpus_title="",
             corpus_id=self.corpus.pk,
             sections=[record],
         )
+
+    def file_record(self, user, number, text):
+        """Import one rich record. Returns what was done and the path of the document."""
+        result = self.import_record(user, number, text)
         (pk,) = result["document_ids"]
         path = DocumentPath.objects.live(corpus=self.corpus, document=pk).get().path
         return result["documents_created"], result["documents_updated"], path
@@ -231,9 +295,15 @@ class ReplaceTests(ReplacementCase):
         filed = self.write(self.owner, "Draft", path)[0]
         beside = "/documents/authorities/dgcl_145--145_1.txt"
         self.assertEqual(self.file_record(self.editor, 145, "Law"), (1, 0, beside))
-        # After that it is found by its key, whoever imports it.
-        for user, text in ((self.editor, "New law"), (self.owner, "Newer law")):
-            self.assertEqual(self.file_record(user, 145, text), (0, 1, beside))
+        # After that it is found by its key.
+        self.assertEqual(self.file_record(self.editor, 145, "New law"), (0, 1, beside))
+        self.assertEqual(self.file_record(self.owner, 145, "Newer law"), (0, 0, beside))
+        self.assertEqual(
+            self.import_record(self.owner, 145, "Newer law")["refused_keys"],
+            ["dgcl:145"],
+        )
+        document = self.current(beside).document
+        self.assertEqual(document.txt_extract_file.read(), b"New law")
         self.assertEqual(self.current(path).document, filed)
         self.assertEqual(filed.txt_extract_file.read(), b"Draft")
 

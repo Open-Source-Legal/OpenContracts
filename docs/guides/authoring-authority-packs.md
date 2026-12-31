@@ -631,6 +631,8 @@ docker compose -f local.yml run --rm django python manage.py load_authority_pack
 the corpus material and the installation's review policy permit publication;
 the flag controls corpus visibility, not copyright or legal approval. A successful
 install refreshes provider discovery and the host allowlist in running processes.
+Replacing a document takes UPDATE on it, or having added its first version. A changed
+section of someone else stays as it is, and the command prints its key.
 
 Authority source syncs compare the SHA-256 hash of the original source bytes
 while holding the existing active-path versioning lock. Changed bytes create a

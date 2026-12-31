@@ -680,6 +680,11 @@ class AuthorityDiscoveryService(BaseService):
                             for group_result in bootstrap_results
                             for document_id in group_result.get("document_ids", [])
                         ],
+                        "refused_keys": [
+                            key
+                            for group_result in bootstrap_results
+                            for key in group_result.get("refused_keys", [])
+                        ],
                         "bootstrap_results": bootstrap_results,
                     }
                 )

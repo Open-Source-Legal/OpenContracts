@@ -131,6 +131,13 @@ class Command(AuthorityPackService, BaseCommand):
                     f"{summary['documents_restamped']} restamped."
                 )
             )
+            if summary["refused_keys"]:
+                self.stdout.write(
+                    self.style.WARNING(
+                        "Left as they are, because the creator may not replace the "
+                        f"documents: {', '.join(summary['refused_keys'])}."
+                    )
+                )
 
         self.stdout.write(
             self.style.SUCCESS(
