@@ -106,6 +106,11 @@ _CHANGES_MESSAGE = {
 }
 
 
+def changed_by(action: str) -> P:
+    """What ``action`` does to the thread or message, for ``refused``."""
+    return {**_CHANGES_THREAD, **_CHANGES_MESSAGE}[action]
+
+
 def _has_to_stay(user, conversation, action: str | None, message) -> bool:
     """Whether a wall, such as a legal hold, stops what ``action`` does to the row."""
     if action in _CHANGES_THREAD:
@@ -316,7 +321,10 @@ def open_to_every_reader(corpus):
     ``conversations`` and ``messages`` decide for one person. A thread that is about a
     document as well takes READ on that, which the corpus does not give.
     """
-    closed = ethical_walls.closed_to_some
+
+    def closed(model):
+        return ethical_walls.closed_to_some_readers(corpus, model)
+
     documents = Document._base_manager.filter(closed(Document))
     threads = Conversation.objects.filter(
         Q(is_public=True)
@@ -327,8 +335,6 @@ def open_to_every_reader(corpus):
         conversation_type=Kind.THREAD,
         deleted_at__isnull=True,
     ).exclude(chat_with_document__in=documents)
-    if Corpus._base_manager.filter(closed(Corpus, inside=True), pk=corpus.pk).exists():
-        threads = threads.none()
     messages = ChatMessage.objects.filter(
         ~closed(ChatMessage), conversation__in=threads, deleted_at__isnull=True
     )

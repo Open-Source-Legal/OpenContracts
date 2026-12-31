@@ -190,11 +190,11 @@ The engagement metrics system provides aggregated statistics about corpus partic
 
 #### update_corpus_engagement_metrics
 
-**Source**: [`opencontractserver/tasks/corpus_tasks.py`](../../opencontractserver/tasks/corpus_tasks.py) — Calculates and updates metrics for a single corpus: threads, messages, contributors and upvotes. Every reader of the corpus sees the same numbers, so they count what all of its readers can open (`discussions.py::open_to_every_reader`). A thread that is also about a document counts if it or the document is public. Threads and messages with an ethical wall of their own are left out. Idempotent and safe to run multiple times.
+**Source**: [`opencontractserver/tasks/corpus_tasks.py`](../../opencontractserver/tasks/corpus_tasks.py) — Calculates and updates metrics for a single corpus: threads, messages, contributors and upvotes. Every reader of the corpus sees the same numbers, so they count what all of its readers can open (`discussions.py::open_to_every_reader`). A thread that is also about a document counts if it or the document is public. What an ethical wall keeps one of them from is left out, whatever the wall is around, and a legal hold changes nothing (`ethical_walls.py::closed_to_some_readers`). Idempotent and safe to run multiple times.
 
 #### update_all_corpus_engagement_metrics
 
-**Source**: [`opencontractserver/tasks/corpus_tasks.py`](../../opencontractserver/tasks/corpus_tasks.py) — Batch update that queues individual `update_corpus_engagement_metrics` tasks for all corpuses. No beat schedule runs it, so call it or schedule it to keep the numbers current.
+**Source**: [`opencontractserver/tasks/corpus_tasks.py`](../../opencontractserver/tasks/corpus_tasks.py) — Batch update that queues individual `update_corpus_engagement_metrics` tasks for all corpuses. It returns before they have run. No beat schedule runs it, so call it or schedule it to keep the numbers current.
 
 ### GraphQL Integration
 

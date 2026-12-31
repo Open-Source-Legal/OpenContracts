@@ -213,31 +213,41 @@ def walled_rows(model: type[Model], user: Any, action: P = P.READ) -> QuerySet:
     return without_tree_walk(model._base_manager.filter(closed))
 
 
-def closed_to_some(model: type[Model], *, inside: bool = False) -> Q:
-    """``Q`` matching the ``model`` rows with a wall of their own that keeps somebody out.
+def closed_to_some_readers(corpus: Corpus, model: type[Model]) -> Q:
+    """``Q`` matching the ``model`` rows that a wall keeps a reader of ``corpus`` from.
 
-    For what is shown to everyone alike, such as a count. A wall around its corpus does
-    not count as one of a row: whoever is behind that sees no numbers of the corpus.
-    With ``inside``, the rows that stay open while a wall around them closes something
-    in them, such as a corpus whose conversations are closed to somebody.
+    For what all of its readers are shown alike, such as a count. A wall that closes the
+    corpus itself does not count: whoever is behind it is shown nothing of the corpus.
     """
     if not barriers.enforced_for(None):
         return Q(pk__in=[])
-    read = f"{VERBS[P.READ]}_"
-    itself = Q(permissions__isnull=True) | Q(
-        permissions__codename=f"{read}{model._meta.model_name}"
-    )
-    contents = Q(permissions__codename__startswith=read)
-    walls = Wall.objects.in_force()
-    walls = (
-        walls.filter(contents).exclude(pk__in=walls.filter(itself).values("pk"))
-        if inside
-        else walls.filter(itself | contents)
-    )
     around = WallObject.objects.filter(
-        wall__in=walls.values("pk"), content_type=get_content_type(model)
+        wall__in=_walls_on_reading(Corpus).values("pk"),
+        content_type=get_content_type(Corpus),
+        object_pk=str(corpus.pk),
     )
-    return Q(pk__in=list(around.values_list("object_pk", flat=True)))
+    walls = _walls_on_reading(model).exclude(pk__in=around.values("wall_id"))
+    return _behind(list(walls.values_list("pk", flat=True)), model)
+
+
+def _walls_on_reading(model: type[Model]) -> QuerySet:
+    """The walls in force that take READ on ``model`` rows from somebody."""
+    read = f"{VERBS[P.READ]}_{model._meta.model_name}"
+    named = Q(permissions__isnull=True) | Q(permissions__codename=read)
+    return Wall.objects.in_force().filter(named)
+
+
+def _behind(walls: list[int], model: type[Model]) -> Q:
+    """``Q`` matching the ``model`` rows that ``walls`` are around, or around a parent."""
+    around = WallObject.objects.filter(
+        wall__in=walls, content_type=get_content_type(model)
+    )
+    closed = Q(pk__in=list(around.values_list("object_pk", flat=True)))
+    for parent, via in barriers.cascades_for(model) if walls else ():
+        rows = parent._base_manager.filter(_behind(walls, parent))
+        pks = without_tree_walk(rows).values("pk")
+        closed |= via(pks) if callable(via) else Q(**{f"{via}__in": pks})
+    return closed
 
 
 # What has no rights of its own and answers for its corpus and document, with the lookups

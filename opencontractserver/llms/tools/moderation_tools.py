@@ -42,6 +42,7 @@ from typing import Any
 from asgiref.sync import sync_to_async
 
 from opencontractserver.shared.services.authorization import refused
+from opencontractserver.shared.services.authorization.discussions import changed_by
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 
@@ -259,7 +260,7 @@ def _to_moderate(model: Any, pk: int, action: str, moderator_id: int) -> tuple:
     if thread is not None:
         if thread.can_moderate(moderator, action, message):
             return row, moderator
-        refused(moderator, row, PermissionTypes.UPDATE)
+        refused(moderator, row, changed_by(action))
     if row is None or not BaseService.user_has(row, moderator, PermissionTypes.READ):
         kind = "Message" if model.__name__ == "ChatMessage" else "Thread"
         raise ValueError(f"{kind} with id={pk} does not exist.")

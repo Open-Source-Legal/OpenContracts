@@ -166,6 +166,25 @@ class EngagementCountTests(NamesTestCase):
         self.assertTrue(self.corpus.user_can(self.colleague, P.READ))
         self.assertEqual(self.assert_counts_are_what_is_visible_to(self.colleague), 0)
 
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_a_wall_closes_what_it_names(self):
+        """Wherever it stands, the thread or the messages in it."""
+        for around, name, threads in (
+            (self.corpus, "annotations.read_note", 2),
+            (self.corpus, "conversations.read_chatmessage", 2),
+            (self.corpus, "documents.read_document", 1),
+            (self.opened, "annotations.read_note", 2),
+            (self.opened, "conversations.read_chatmessage", 2),
+            (self.opened, "conversations.read_conversation", 1),
+            (self.about_open, "conversations.read_chatmessage", 2),
+        ):
+            with self.subTest(around=around, name=name):
+                wall = barriers.screen("Deal", [self.colleague], [around], [name])
+                self.assertEqual(
+                    self.assert_counts_are_what_is_visible_to(self.colleague), threads
+                )
+                wall.delete()
+
     def test_an_upgrade_drops_the_numbers_of_corpuses_with_threads_about_documents(
         self,
     ):

@@ -21,6 +21,7 @@ from opencontractserver.shared.services.authorization.discussions import (
     can_edit_message,
     can_remove,
     can_undo,
+    changed_by,
     conversations,
     postable,
     readers,
@@ -318,7 +319,7 @@ class ConversationService(BaseService):
             if conversation is None:
                 return ServiceResult.failure(cls.NOT_FOUND)
             if not conversation.can_moderate(user, action):
-                refused(user, conversation, PermissionTypes.UPDATE)
+                refused(user, conversation, changed_by(action))
                 return ServiceResult.failure(cls.NOT_FOUND)
             # Asked of ``all_objects`` so a removed or restored thread still counts.
             readable = conversations(
