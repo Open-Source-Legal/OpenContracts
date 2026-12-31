@@ -183,11 +183,6 @@ class AuthorityPackInstallResult:
             "corpora": len(self.corpus_summaries),
             "documents_created": created,
             "documents_updated": updated,
-            "refused_keys": [
-                key
-                for summary in self.corpus_summaries
-                for key in summary.get("refused_keys", [])
-            ],
             "relationships": dict(self.relationship_summary),
             "relink": self.relink_summary,
             "warnings": list(self.post_commit_warnings),
@@ -630,6 +625,12 @@ class AuthorityPackService:
                     make_public=make_public,
                     relink=False,
                 )
+                if out["refused_keys"]:
+                    raise CommandError(
+                        f"Nothing was installed. {creator.username} may not replace "
+                        f"the documents of {', '.join(out['refused_keys'])} in the "
+                        f"corpus {corpus_spec.title!r}. A legal hold can be the reason."
+                    )
                 service._bind_corpus_authority_prefixes(
                     corpus_id=out["corpus_id"],
                     prefixes=corpus_spec.authority_prefixes,

@@ -2,6 +2,8 @@
 
 import io
 import zipfile
+from datetime import datetime, timedelta, timezone
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -10,6 +12,7 @@ from django.core.files.base import ContentFile
 from django.test import TestCase, override_settings
 from walls.shortcuts import assign_perm
 
+from opencontractserver.annotations.models import AuthorityRelationship
 from opencontractserver.corpuses.models import Corpus, TemporaryFileHandle
 from opencontractserver.corpuses.services import CorpusService
 from opencontractserver.document_imports.services import (
@@ -26,6 +29,8 @@ from opencontractserver.enrichment.authority_sources import (
     AuthoritySourceRecord,
     AuthorityWeight,
     InstrumentType,
+    RelationshipType,
+    SourceRelationship,
     SourceStatus,
 )
 from opencontractserver.llms.tools.core_tools.text_document_import import (
@@ -255,27 +260,67 @@ class ReplaceTests(ReplacementCase):
         self.assertNotEqual(self.refresh(self.owner, "Law", title), article)
         self.assertEqual(self.current(title).document_id, article)
 
-    def import_record(self, user, number, text, mime_type="text/plain"):
-        record = AuthoritySourceRecord(
-            canonical_key=f"dgcl:{number}",
-            title=f"DGCL {number}",
-            source_url=f"https://example.gov/{number}",
-            source_identifier=str(number),
-            publisher="Example Authority",
-            jurisdiction="us-test",
-            authority_type="regulation",
-            instrument_type=InstrumentType.REGULATION,
-            issued_date=None,
-            effective_from=None,
-            effective_until=None,
-            status=SourceStatus.CURRENT,
-            authority_weight=AuthorityWeight.CONTROLLING,
-            parent_key=None,
-            version_label=None,
-            content=text.encode(),
-            mime_type=mime_type,
-            corpus_slug="deals",
-        )
+    def test_a_source_that_says_something_else_about_the_same_text_is_refused(self):
+        """When it was fetched is no change."""
+        fetched = datetime(2026, 1, 5, tzinfo=timezone.utc)
+        self.import_record(self.editor, 145, "Law", retrieved_at=fetched)
+        for changed, refused in (
+            ({"retrieved_at": fetched + timedelta(days=1)}, []),
+            ({"status": SourceStatus.SUPERSEDED}, ["dgcl:145"]),
+            ({"title": "DGCL 145 (repealed)"}, ["dgcl:145"]),
+        ):
+            with self.subTest(changed=changed):
+                record = {"retrieved_at": fetched, **changed}
+                result = self.import_record(self.owner, 145, "Law", **record)
+                self.assertEqual(result["refused_keys"], refused)
+                self.assertEqual(result["documents_skipped"], int(not refused))
+        document = Document.objects.get(pk=result["document_ids"][0])
+        self.assertEqual((document.custom_meta or {})["status"], "CURRENT")
+
+    def test_a_refused_section_keeps_its_relationships(self):
+        def refresh(user, text, *targets):
+            links = tuple(
+                SourceRelationship(target, RelationshipType.AMENDS)
+                for target in targets
+            )
+            AuthorityCorpusBootstrapper().bootstrap(
+                creator_id=user.pk,
+                corpus_title="",
+                corpus_id=self.corpus.pk,
+                sections=[
+                    AuthoritySection("dgcl:145", "DGCL 145", text, relationships=links)
+                ],
+            )
+            found = AuthorityRelationship.objects.filter(source_key="dgcl:145")
+            return set(found.values_list("target_key", flat=True))
+
+        self.assertEqual(refresh(self.editor, "Old", "dgcl:1"), {"dgcl:1"})
+        self.assertEqual(refresh(self.owner, "New", "dgcl:2"), {"dgcl:1"})
+        self.assertEqual(refresh(self.editor, "New", "dgcl:2"), {"dgcl:2"})
+
+    def import_record(self, user, number, text, **fields):
+        given: dict[str, Any] = {
+            "canonical_key": f"dgcl:{number}",
+            "title": f"DGCL {number}",
+            "source_url": f"https://example.gov/{number}",
+            "source_identifier": str(number),
+            "publisher": "Example Authority",
+            "jurisdiction": "us-test",
+            "authority_type": "regulation",
+            "instrument_type": InstrumentType.REGULATION,
+            "issued_date": None,
+            "effective_from": None,
+            "effective_until": None,
+            "status": SourceStatus.CURRENT,
+            "authority_weight": AuthorityWeight.CONTROLLING,
+            "parent_key": None,
+            "version_label": None,
+            "content": text.encode(),
+            "mime_type": "text/plain",
+            "corpus_slug": "deals",
+            **fields,
+        }
+        record = AuthoritySourceRecord(**given)
         return AuthorityCorpusBootstrapper().bootstrap(
             creator_id=user.pk,
             corpus_title="",

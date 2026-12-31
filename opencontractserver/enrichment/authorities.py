@@ -688,6 +688,8 @@ class AuthorityCorpusBootstrapper:
         # ``bootstrap()`` for baseline relationships without a subsequent
         # ``load_declarations()`` call would silently accumulate stale edges.
         for source_key, relationships in relationship_batches.items():
+            if source_key in refused_keys:
+                continue  # They belong to the text that was not taken over.
             self._sync_relationships(
                 source_key=source_key,
                 relationships=tuple(relationships),
@@ -742,8 +744,18 @@ class AuthorityCorpusBootstrapper:
             include_caml=True,
             custom_meta__canonical_key=record.canonical_key,
         )
+        existing_meta = dict(existing.custom_meta or {}) if existing else {}
+        source_meta = record.as_document_metadata()
+        merged_meta = self._merge_source_metadata(
+            existing_meta=existing_meta,
+            source_meta=source_meta,
+            canonical_key=record.canonical_key,
+            aliases=aliases,
+        )
         if existing is not None and not replaceable:
-            if (existing.custom_meta or {}).get("content_hash") == record.content_hash:
+            # The metadata has a hash of the content. The time of the fetch is no change.
+            merged_meta["retrieved_at"] = existing_meta.get("retrieved_at")
+            if existing.title == record.title and existing_meta == merged_meta:
                 return "unchanged", existing.pk
             self._refuse(user, existing, record.canonical_key)
             return "refused", existing.pk
@@ -770,15 +782,6 @@ class AuthorityCorpusBootstrapper:
         # Next to a document that has the path already and is not the user's to replace.
         path = current_path or CorpusPathService.resolve_default_import_path(
             corpus, f"authorities/{stable_name}", user, record.title
-        )
-
-        existing_meta = dict(existing.custom_meta or {}) if existing else {}
-        source_meta = record.as_document_metadata()
-        merged_meta = self._merge_source_metadata(
-            existing_meta=existing_meta,
-            source_meta=source_meta,
-            canonical_key=record.canonical_key,
-            aliases=aliases,
         )
 
         source_name = f"authority:{pack_origin or record.authority_family or record.canonical_key.split(':', 1)[0]}"
