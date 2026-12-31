@@ -50,6 +50,17 @@ class MetadataService(BaseService):
         """
         return Datacell.objects.filter(extract__isnull=True, **lookups)
 
+    @classmethod
+    def _shown(cls, user, schema, manual_only=True, **lookups) -> QuerySet[Datacell]:
+        """The values in ``schema`` that no wall closes to ``user``.
+
+        The caller has asked whether they can open the documents.
+        """
+        rows = cls.values(column__fieldset=schema, **lookups)
+        if manual_only:
+            rows = rows.filter(column__is_manual_entry=True)
+        return rows.filter(unwalled_cells(user))
+
     @staticmethod
     def is_used_by_extract(column) -> bool:
         """Whether an extract has cells for this field, which would go with it."""
@@ -135,15 +146,9 @@ class MetadataService(BaseService):
             if not hasattr(corpus, "metadata_schema") or not corpus.metadata_schema:
                 return Datacell.objects.none()
 
-            qs = cls.values(
-                document_id=document_id,
-                column__fieldset=corpus.metadata_schema,
-            ).filter(unwalled_cells(user))
-
-            if manual_only:
-                qs = qs.filter(column__is_manual_entry=True)
-
-            return qs.select_related("column", "creator")
+            return cls._shown(
+                user, corpus.metadata_schema, manual_only, document_id=document_id
+            ).select_related("column", "creator")
 
         except Corpus.DoesNotExist:
             return Datacell.objects.none()
@@ -203,13 +208,7 @@ class MetadataService(BaseService):
             result[doc_id] = []
 
         # Single query for all datacells with related data
-        qs = cls.values(
-            document_id__in=readable_doc_ids,
-            column__fieldset=schema,
-        ).filter(unwalled_cells(user))
-
-        if manual_only:
-            qs = qs.filter(column__is_manual_entry=True)
+        qs = cls._shown(user, schema, manual_only, document_id__in=readable_doc_ids)
 
         # Optimize with select_related for efficient joins
         datacells = qs.select_related("column", "document", "creator")
@@ -268,12 +267,8 @@ class MetadataService(BaseService):
                 "missing_required": [],
             }
 
-        # Get column IDs for filtering
-        column_ids = [c.id for c in columns]
-
-        # Get filled datacells - use column_ids to avoid passing queryset
-        filled_datacells = cls.values(
-            document_id=document_id, column_id__in=column_ids
+        filled_datacells = cls._shown(
+            user, corpus.metadata_schema, document_id=document_id
         ).exclude(data__value__isnull=True)
 
         filled_count = filled_datacells.count()
