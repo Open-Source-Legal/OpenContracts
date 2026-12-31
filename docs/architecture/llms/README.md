@@ -2372,6 +2372,8 @@ The framework includes a set of moderation tools for threaded discussion managem
 - `unpin_thread` / `aunpin_thread` — Unpin a pinned thread
 - `delete_message` / `adelete_message` — Soft-delete a message with a reason
 
+A thread or message that the acting user can neither read nor moderate "does not exist" (`ValueError`). A reader who does not moderate it gets `PermissionError`.
+
 **Posting Tools**:
 - `add_thread_message` / `aadd_thread_message` — Post a new message to a thread
 
