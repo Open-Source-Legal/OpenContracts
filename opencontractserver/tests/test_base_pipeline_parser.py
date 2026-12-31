@@ -574,3 +574,103 @@ class MockParser(BaseParser):
 
         self.assertTrue(ctx.exception.is_transient)
         self.assertIn("returned None", str(ctx.exception))
+
+    def test_save_parsed_data_does_not_reattach_superseded_document(self):
+        """A document replaced at its corpus path mid-parse must not be re-added."""
+        from opencontractserver.documents.models import DocumentPath
+        from opencontractserver.pipeline.base.parser import BaseParser
+
+        set_permissions_for_obj_to_user(
+            self.user, self.corpus, [PermissionTypes.CRUD]
+        )
+
+        doc_v1, status_v1, _ = self.corpus.import_content(
+            user=self.user,
+            path="/docs/report.txt",
+            content=b"version 1",
+            file_type="text/plain",
+            title="Report",
+        )
+        self.assertEqual(status_v1, "created")
+
+        doc_v2, status_v2, _ = self.corpus.import_content(
+            user=self.user,
+            path="/docs/report.txt",
+            content=b"version 2",
+            file_type="text/plain",
+            title="Report",
+        )
+        self.assertEqual(status_v2, "updated")
+
+        class LocalParser(BaseParser):
+            title = "LocalParser"
+
+            def _parse_document_impl(self, user_id, doc_id, **kwargs):
+                return None
+
+        parsed_data: OpenContractDocExport = {
+            "title": "Report",
+            "content": "version 1 parsed",
+            "description": "",
+            "pawls_file_content": [],
+            "page_count": 1,
+            "doc_labels": [],
+            "labelled_text": [],
+        }
+
+        LocalParser().save_parsed_data(
+            user_id=self.user.id,
+            doc_id=doc_v1.id,
+            open_contracts_data=parsed_data,
+            corpus_id=self.corpus.id,
+        )
+
+        live_paths = list(DocumentPath.objects.live(corpus=self.corpus))
+        self.assertEqual(len(live_paths), 1)
+        self.assertEqual(live_paths[0].document_id, doc_v2.id)
+
+    def test_save_parsed_data_does_not_reattach_removed_document(self):
+        """A document removed from its corpus mid-parse must not be re-added."""
+        from opencontractserver.documents.models import DocumentPath
+        from opencontractserver.pipeline.base.parser import BaseParser
+
+        set_permissions_for_obj_to_user(
+            self.user, self.corpus, [PermissionTypes.CRUD]
+        )
+
+        doc_v1, status_v1, _ = self.corpus.import_content(
+            user=self.user,
+            path="/docs/removed.txt",
+            content=b"initial content",
+            file_type="text/plain",
+            title="Removed",
+        )
+        self.assertEqual(status_v1, "created")
+
+        self.corpus.remove_document(document=doc_v1, user=self.user)
+        self.assertEqual(DocumentPath.objects.live(corpus=self.corpus).count(), 0)
+
+        class LocalParser(BaseParser):
+            title = "LocalParser"
+
+            def _parse_document_impl(self, user_id, doc_id, **kwargs):
+                return None
+
+        parsed_data: OpenContractDocExport = {
+            "title": "Removed",
+            "content": "parsed after removal",
+            "description": "",
+            "pawls_file_content": [],
+            "page_count": 1,
+            "doc_labels": [],
+            "labelled_text": [],
+        }
+
+        LocalParser().save_parsed_data(
+            user_id=self.user.id,
+            doc_id=doc_v1.id,
+            open_contracts_data=parsed_data,
+            corpus_id=self.corpus.id,
+        )
+
+        self.assertEqual(DocumentPath.objects.live(corpus=self.corpus).count(), 0)

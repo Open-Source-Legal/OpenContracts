@@ -189,6 +189,18 @@ class BaseParser(PipelineComponentBase, ABC):
                     f"Document {doc_id} already in corpus {corpus_obj.title} "
                     f"via DocumentPath {existing_path.id}, skipping add_document"
                 )
+            elif (
+                historical_path := DocumentPath.objects.filter(
+                    document=document, corpus=corpus_obj
+                ).first()
+            ):
+                # Document was previously in this corpus and has since been
+                # replaced (is_current=False) or removed (is_deleted=True).
+                # Do not re-attach it as a new corpus document.
+                logger.info(
+                    f"Document {doc_id} is no longer live in corpus {corpus_obj.title} "
+                    f"(historical DocumentPath {historical_path.id}), skipping add_document"
+                )
             else:
                 # Document not yet in corpus - use add_document for corpus isolation
                 document, status, _ = corpus_obj.add_document(
