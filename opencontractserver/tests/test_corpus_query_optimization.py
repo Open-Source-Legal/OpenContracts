@@ -8,14 +8,21 @@ Tests cover:
 4. Query uses annotations rather than N+1 queries
 """
 
+from django.contrib.auth.models import AnonymousUser
+from django.db import connection
 from django.http import HttpRequest
 from django.test import RequestFactory, TestCase
+from django.test.utils import CaptureQueriesContext
 
 from config.graphql.schema import schema
 from config.graphql.testing import Client
 from opencontractserver.annotations.models import Annotation, AnnotationLabel, LabelSet
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.shared.services.authorization.annotations import (
+    attached_corpus_annotations,
+    count_attached,
+)
 from opencontractserver.users.models import User
 from opencontractserver.utils.ids import to_global_id
 
@@ -777,3 +784,111 @@ class TestCorpusQueryEfficiency(TestCase):
             # Each corpus should have 3 documents and 6 annotations (3 docs * 2 annots)
             self.assertEqual(edge["node"]["documentCount"], 3)
             self.assertEqual(edge["node"]["annotationCount"], 6)
+
+
+class TestCorpusListCounts(TestCase):
+    """Counts of a corpus list: only those asked for, and the rows the badges show."""
+
+    owner: User
+    reader: User
+    corpus: Corpus
+    other: Corpus
+    empty: Corpus
+    shared: Document
+    private: Document
+    removed: Document
+    elsewhere: Document
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.owner = User.objects.create_user(username="counts_owner")
+        cls.reader = User.objects.create_user(username="counts_reader")
+        cls.corpus, cls.other, cls.empty = (
+            Corpus.objects.create(title=title, creator=cls.owner, is_public=True)
+            for title in ("Counted", "Other", "Empty")
+        )
+        cls.shared, cls.private, cls.removed, cls.elsewhere = (
+            Document.objects.create(title=title, creator=cls.owner, is_public=public)
+            for title, public in (
+                ("a", True),
+                ("b", False),
+                ("c", True),
+                ("d", True),
+            )
+        )
+        cls.path(cls.shared, "/a.pdf")
+        cls.path(cls.shared, "/folder/a.pdf")  # Two places, one document
+        cls.path(cls.elsewhere, "/d.pdf", corpus=cls.other)
+        cls.path(cls.private, "/b.pdf")
+        cls.path(cls.removed, "/c.pdf", is_deleted=True)
+
+        for document in (cls.shared, cls.private, cls.removed, cls.elsewhere):
+            for corpus in (cls.corpus, cls.other, None):
+                for structural in (True, False):
+                    Annotation.objects.create(
+                        document=document,
+                        corpus=corpus,
+                        structural=structural,
+                        creator=cls.owner,
+                    )
+
+    @classmethod
+    def path(cls, document, path, corpus=None, is_deleted=False):
+        DocumentPath.objects.create(
+            document=document,
+            corpus=corpus or cls.corpus,
+            path=path,
+            version_number=1,
+            is_current=True,
+            is_deleted=is_deleted,
+            creator=cls.owner,
+        )
+
+    def listed(self, user, fields):
+        request = RequestFactory().get("/graphql")
+        request.user = user
+        with CaptureQueriesContext(connection) as queries:
+            result = Client(schema, context_value=request).execute(
+                "query { corpuses { edges { node { id %s } } } }" % fields
+            )
+        self.assertIsNone(result.get("errors"))
+        nodes = {
+            e["node"]["id"]: e["node"] for e in result["data"]["corpuses"]["edges"]
+        }
+        return nodes, " ".join(query["sql"] for query in queries)
+
+    def test_the_count_is_of_the_rows_that_the_badges_show(self):
+        expected = {
+            self.owner: {self.corpus: 8, self.other: 4, self.empty: 0},
+            self.reader: {self.corpus: 7, self.other: 4, self.empty: 0},
+            AnonymousUser(): {self.corpus: 7, self.other: 4, self.empty: 0},
+        }
+        for user, counts in expected.items():
+            nodes, _ = self.listed(user, "annotationCount")
+            for corpus, count in counts.items():
+                with self.subTest(user=str(user), corpus=corpus.title):
+                    shown = attached_corpus_annotations(user, corpus.pk).distinct()
+                    self.assertEqual(shown.count(), count)
+                    self.assertEqual(count_attached(user, corpus.pk), count)
+                    node = nodes[to_global_id("CorpusType", corpus.pk)]
+                    self.assertEqual(node["annotationCount"], count)
+
+    def test_nothing_is_counted_that_was_not_asked_for(self):
+        tables = {
+            "annotationCount": "annotations_annotation",
+            "documentCount": "documents_documentpath",
+            "labelSet { id }": "annotations_labelset_annotation_labels",
+        }
+        for asked in ("title", *tables):
+            _, sql = self.listed(self.owner, asked)
+            for field, table in tables.items():
+                if (asked, field) == ("annotationCount", "documentCount"):
+                    continue  # It looks up the documents of the corpus too.
+                with self.subTest(asked=asked, field=field):
+                    self.assertEqual(f'"{table}"' in sql, field == asked)
+
+    def test_a_count_in_a_fragment_or_under_another_name_is_asked_for(self):
+        fields = "... on CorpusType { marks: annotationCount files: documentCount }"
+        nodes, _ = self.listed(self.owner, fields)
+        node = nodes[to_global_id("CorpusType", self.corpus.pk)]
+        self.assertEqual((node["marks"], node["files"]), (8, 2))

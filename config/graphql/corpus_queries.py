@@ -53,6 +53,7 @@ from config.graphql.corpus_types import (
     CorpusStatsType,
     LabelDistributionEntryType,
 )
+from config.graphql.custom_resolvers import requested_node_fields
 from config.graphql.filters import (
     CorpusCategoryFilter,
     CorpusFilter,
@@ -86,6 +87,9 @@ def _corpus_count_subqueries(user=None) -> tuple[Any, Any]:
 
     from opencontractserver.corpuses.models import CAML_ARTICLE_DOCUMENT_PATH_Q
     from opencontractserver.documents.models import DocumentPath
+    from opencontractserver.shared.services.authorization.annotations import (
+        attached_count,
+    )
 
     document_count_sq = (
         DocumentPath.objects.live(corpus_id=OuterRef("id"))
@@ -96,17 +100,7 @@ def _corpus_count_subqueries(user=None) -> tuple[Any, Any]:
         .annotate(count=Count("document_id", distinct=True))
         .values("count")
     )
-    from opencontractserver.shared.services.authorization.annotations import (
-        attached_corpus_annotations,
-    )
-
-    annotation_count_sq = (
-        attached_corpus_annotations(user, OuterRef("id"))
-        .values("document__path_records__corpus_id")
-        .annotate(count=Count("id", distinct=True))
-        .values("count")
-    )
-    return document_count_sq, annotation_count_sq
+    return document_count_sq, attached_count(user)
 
 
 def _artifact_to_type(a: Any) -> ArtifactType:
@@ -135,14 +129,12 @@ def _resolve_Query_corpuses(root, info, **kwargs):
     """
     from opencontractserver.annotations.models import AnnotationLabel
 
-    doc_sq, annot_sq = _corpus_count_subqueries(info.context.user)
-
     # Subqueries for label counts (via corpus.label_set_id)
     # Note: 'included_in_labelset' is the related_query_name for filtering
-    def label_count_subquery(label_type: str) -> Any:
+    def label_count(label_type: str) -> Any:
         from django.db.models import OuterRef
 
-        return (
+        labels = (
             AnnotationLabel.objects.filter(
                 included_in_labelset=OuterRef("label_set_id"),
                 label_type=label_type,
@@ -151,6 +143,22 @@ def _resolve_Query_corpuses(root, info, **kwargs):
             .annotate(count=Count("id"))
             .values("count")
         )
+        return Coalesce(Subquery(labels), 0)
+
+    # PostgreSQL works out each of these for each corpus, asked for or not.
+    requested = requested_node_fields(info)
+    documents, annotations = _corpus_count_subqueries(info.context.user)
+    counts = {}
+    if "documentCount" in requested:
+        counts["_document_count"] = Coalesce(Subquery(documents), 0)
+    if "annotationCount" in requested:
+        counts["_annotation_count"] = annotations
+    if "labelSet" in requested:
+        counts |= {
+            "_label_doc_count": label_count("DOC_TYPE_LABEL"),
+            "_label_span_count": label_count("SPAN_LABEL"),
+            "_label_token_count": label_count("TOKEN_LABEL"),
+        }
 
     return (
         CorpusDocumentService.with_readme_caml_doc(
@@ -158,17 +166,7 @@ def _resolve_Query_corpuses(root, info, **kwargs):
         )
         .select_related("creator", "engagement_metrics", "label_set", "parent")
         .prefetch_related("categories")
-        .annotate(
-            _document_count=Coalesce(Subquery(doc_sq), 0),
-            _annotation_count=Coalesce(Subquery(annot_sq), 0),
-            _label_doc_count=Coalesce(
-                Subquery(label_count_subquery("DOC_TYPE_LABEL")), 0
-            ),
-            _label_span_count=Coalesce(Subquery(label_count_subquery("SPAN_LABEL")), 0),
-            _label_token_count=Coalesce(
-                Subquery(label_count_subquery("TOKEN_LABEL")), 0
-            ),
-        )
+        .annotate(**counts)
     )
 
 
