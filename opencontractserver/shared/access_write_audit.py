@@ -83,10 +83,16 @@ def _writes_rows(call: ast.Call) -> bool:
 
 
 def _sets_the_flag(call: ast.Call) -> bool:
-    """``create(is_public=…)``, also in ``defaults={…}`` or ``**{…}``."""
+    """``create(is_public=…)``, also in ``defaults={…}`` or ``**dict(…)``."""
     values = [keyword.value for keyword in call.keywords]
-    given = [call, *(value for value in values if isinstance(value, ast.Dict))]
+    given = [call, *(value for value in values if _is_a_dict(value))]
     return any(name == _FLAG for node in given for name, _ in _named_values(node))
+
+
+def _is_a_dict(node: ast.expr) -> bool:
+    return isinstance(node, ast.Dict) or (
+        isinstance(node, ast.Call) and _called(node) == "dict"
+    )
 
 
 def _names_the_flag(node: ast.AST) -> bool:
@@ -145,6 +151,15 @@ def _query_of_cells(node: ast.AST) -> tuple[str | None, list[ast.AST]]:
     return None, way
 
 
+def _names_given(node: ast.AST) -> Iterator[str]:
+    """The names of the arguments in ``node``, without those of a query inside it."""
+    for name, _ in _named_values(node):
+        yield name
+    for inner in ast.iter_child_nodes(node):
+        if _query_of_cells(inner)[0] is None:
+            yield from _names_given(inner)
+
+
 def cells_of_any_kind(source: str) -> Found:
     """Yield ``(lineno, function, how)`` for each query of cells that ignores ``extract``.
 
@@ -160,12 +175,7 @@ def cells_of_any_kind(source: str) -> Found:
             continue
         seen.update(way)
         calls = [part for part in way if isinstance(part, ast.Call)]
-        names = {
-            name
-            for call in calls
-            for inner in ast.walk(call)
-            for name, _ in _named_values(inner)
-        }
+        names = {name for call in calls for name in _names_given(call)}
         if not any(_called(call) == "none" for call in calls) and not any(
             name.partition("__")[0] in {"extract", "extract_id"} for name in names
         ):

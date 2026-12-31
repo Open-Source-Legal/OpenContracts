@@ -153,9 +153,9 @@ def bootstrap_authority_corpus(
     Each section dict needs ``key`` (canonical key, e.g. "dgcl:145"),
     ``heading`` (document title) and ``text`` (full section text);
     ``source_url`` is optional. Idempotent: unchanged sections are skipped,
-    changed text version-ups the existing document. A changed section whose
-    document the user may not replace stays as it is, and its key is in
-    ``refused_keys`` of the result. After the bootstrap,
+    changed text version-ups the existing document. If the user may
+    not replace the document that has the key of a changed section, it stays as it is,
+    and ``refused_keys`` of the result has the key. After the bootstrap,
     EXTERNAL law references across all corpora citing these keys are
     upgraded to RESOLVED links (each corpus under its own creator's
     visibility).

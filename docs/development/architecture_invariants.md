@@ -233,7 +233,7 @@ left out on purpose, with the reason. It covers all of `config/` and `opencontra
 | Found | Do this instead |
 |---|---|
 | `require_update` or `whoever_wrote_it` with a value that may waive the check in `corpuses.py::can_replace_document` | Leave the argument out |
-| `is_public` set by hand: an assignment, `create`, `update`, `get_or_create`, `bulk_update`, a constructor | `access_events.py::set_public`. Where that does not fit: `record_publication` after the write, which then goes into `SETS_THE_FLAG` with who may do it |
+| `is_public` set by hand: an assignment, `create`, `update`, `get_or_create`, `bulk_update`, a constructor | `access_events.py::set_public`. Where that does not fit: `record_publication` after the write and in its transaction. The write then goes into `SETS_THE_FLAG` with who may do it |
 | A `Datacell` query that does not mention `extract` | Filter on the extract, or on `extract__isnull=True` for metadata |
 
 The scanners are in `opencontractserver/shared/access_write_audit.py`. They read one

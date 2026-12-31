@@ -146,6 +146,9 @@ def test_cells_are_asked_for_with_or_without_an_extract():
     )
 
 
+CELLS = ["Datacell"]
+
+
 def found(scan, source):
     return [what for *_, what in scan(source)]
 
@@ -179,6 +182,7 @@ def test_the_guard_sees_waivers(source, expected):
         ("Corpus(is_public=flag)", ["Corpus"]),
         ("rows.get_or_create(pk=1, defaults={'is_public': True})", ["get_or_create"]),
         ("Corpus.objects.create(**{'is_public': True})", ["create"]),
+        ("rows.update(**dict(is_public=True))", ["update"]),
         ("Corpus.objects.bulk_update(rows, ['is_public'])", ["bulk_update"]),
         ("Corpus.objects.bulk_update(rows, fields=['is_public'])", ["bulk_update"]),
         ("if corpus.is_public: pass", []),
@@ -210,6 +214,9 @@ def test_the_guard_sees_flag_writes(source, expected):
         ("show(document.extracted_datacells)", ["extracted_datacells"]),
         ("getattr(self, 'extracted_datacells', None)", ["extracted_datacells"]),
         ("getattr(self, 'approved_cells').all().first()", ["approved_cells"]),
+        # What the second query asks says nothing about the first.
+        ("Datacell.objects.all().union(Datacell.objects.filter(extract=1))", CELLS),
+        ("Datacell.objects.filter(extract=1).union(Datacell.objects.all())", CELLS),
         ("Datacell.objects.filter(document=document, extract=extract)", []),
         ("Datacell.objects.filter(column=column).filter(extract_id=pk)", []),
         ("Datacell.objects.filter(extract__isnull=True, **lookups)", []),

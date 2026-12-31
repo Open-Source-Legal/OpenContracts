@@ -562,9 +562,9 @@ AVAILABLE_TOOLS: tuple[ToolDefinition, ...] = (
             "statute/regulation section, keyed by canonical key such as "
             "'dgcl:145'), then automatically re-link every corpus citing "
             "those keys so EXTERNAL law references become clickable RESOLVED "
-            "links. Idempotent. A changed section whose document the user may "
-            "not replace stays as it is, and its key is in 'refused_keys' of "
-            "the result. Optionally publish the corpus so the "
+            "links. Idempotent. If the user may not replace the document that "
+            "has the key of a changed section, it stays as it is, and "
+            "'refused_keys' of the result has the key. Optionally publish the corpus so the "
             "authority resolves citations for all users."
         ),
         category=ToolCategory.CORPUS,
