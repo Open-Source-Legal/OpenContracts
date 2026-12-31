@@ -14,6 +14,9 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
+from django.db import transaction
+
+from opencontractserver.shared.access_events import record_publication
 from opencontractserver.shared.services.authorization.roles import administers
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
@@ -194,22 +197,25 @@ class AgentConfigurationService(BaseService):
         from django.core.exceptions import ValidationError as DjangoValidationError
 
         try:
-            agent = AgentConfiguration.objects.create(
-                name=name,
-                slug=slug or "",  # empty triggers auto-generation in ``save()``
-                description=description,
-                system_instructions=system_instructions,
-                available_tools=available_tools or [],
-                permission_required_tools=permission_required_tools or [],
-                badge_config=badge_config or {},
-                avatar_url=avatar_url,
-                scope=scope,
-                corpus=corpus,
-                creator=user,
-                is_public=is_public,
-                is_active=True,
-                preferred_llm=preferred_llm or None,
-            )
+            with transaction.atomic():
+                agent = AgentConfiguration.objects.create(
+                    name=name,
+                    slug=slug or "",  # empty triggers auto-generation in ``save()``
+                    description=description,
+                    system_instructions=system_instructions,
+                    available_tools=available_tools or [],
+                    permission_required_tools=permission_required_tools or [],
+                    badge_config=badge_config or {},
+                    avatar_url=avatar_url,
+                    scope=scope,
+                    corpus=corpus,
+                    creator=user,
+                    is_public=is_public,
+                    is_active=True,
+                    preferred_llm=preferred_llm or None,
+                )
+                if is_public:
+                    record_publication(agent)
         except DjangoValidationError as exc:
             message_dict = getattr(exc, "message_dict", None)
             if message_dict and "preferred_llm" in message_dict:
@@ -277,6 +283,7 @@ class AgentConfigurationService(BaseService):
             agent.avatar_url = avatar_url
         if is_active is not None:
             agent.is_active = is_active
+        changes_access = is_public is not None and is_public != agent.is_public
         if is_public is not None:
             agent.is_public = is_public
         # preferred_llm has explicit None semantics: ``None`` (the
@@ -292,7 +299,10 @@ class AgentConfigurationService(BaseService):
         from django.core.exceptions import ValidationError as DjangoValidationError
 
         try:
-            agent.save()
+            with transaction.atomic():
+                agent.save()
+                if changes_access:
+                    record_publication(agent)
         except DjangoValidationError as exc:
             message_dict = getattr(exc, "message_dict", None)
             if message_dict and "preferred_llm" in message_dict:
