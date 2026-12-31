@@ -213,6 +213,33 @@ def walled_rows(model: type[Model], user: Any, action: P = P.READ) -> QuerySet:
     return without_tree_walk(model._base_manager.filter(closed))
 
 
+def closed_to_some(model: type[Model], *, inside: bool = False) -> Q:
+    """``Q`` matching the ``model`` rows with a wall of their own that keeps somebody out.
+
+    For what is shown to everyone alike, such as a count. A wall around its corpus does
+    not count as one of a row: whoever is behind that sees no numbers of the corpus.
+    With ``inside``, the rows that stay open while a wall around them closes something
+    in them, such as a corpus whose conversations are closed to somebody.
+    """
+    if not barriers.enforced_for(None):
+        return Q(pk__in=[])
+    read = f"{VERBS[P.READ]}_"
+    itself = Q(permissions__isnull=True) | Q(
+        permissions__codename=f"{read}{model._meta.model_name}"
+    )
+    contents = Q(permissions__codename__startswith=read)
+    walls = Wall.objects.in_force()
+    walls = (
+        walls.filter(contents).exclude(pk__in=walls.filter(itself).values("pk"))
+        if inside
+        else walls.filter(itself | contents)
+    )
+    around = WallObject.objects.filter(
+        wall__in=walls.values("pk"), content_type=get_content_type(model)
+    )
+    return Q(pk__in=list(around.values_list("object_pk", flat=True)))
+
+
 # What has no rights of its own and answers for its corpus and document, with the lookups
 # from the row to what it answers for. The rules of these models ask about the walls around
 # all of it, also around the run that made the row.
