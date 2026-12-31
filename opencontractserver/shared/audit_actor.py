@@ -16,7 +16,7 @@ from contextvars import ContextVar
 from types import SimpleNamespace
 from typing import Any
 
-from celery.signals import before_task_publish, task_prerun
+from celery.signals import before_task_publish, task_postrun, task_prerun
 from django.contrib.auth import get_user_model
 from django.utils.functional import cached_property
 from walls import audit
@@ -55,6 +55,11 @@ def acting_as(user: Any) -> Any:
     return acting_for(SimpleNamespace(user=user))
 
 
+def acting_with(token: Any) -> Any:
+    """``with acting_with(token):``, for a worker and its ``CorpusAccessToken``."""
+    return acting_for(SimpleNamespace(user=token.worker_account.user, auth=token))
+
+
 @contextmanager
 def coming_by(kind: str, name: Any) -> Iterator[None]:
     """``with coming_by("mcp", tool):``. The innermost one counts."""
@@ -73,6 +78,9 @@ def upload_token() -> Any:
     """The ``CorpusAccessToken`` that a worker came with, if one did.
 
     Many people share the account of a worker, and each of them has a token of their own.
+    The upload belongs to the owner of the corpus, but the ethical walls around the worker
+    count (``ethical_walls.py::_whose``). Tasks that the upload starts, such as an action of
+    the corpus, act for somebody else. So the token is not passed on to them.
     """
     token = getattr(_source.get(), "auth", None)
     return token if hasattr(token, "audit_detail") else None
@@ -103,8 +111,21 @@ def _send_actor(headers: Any = None, **kwargs: Any) -> None:
 
 @task_prerun.connect
 def _receive_actor(task: Any = None, **kwargs: Any) -> None:
-    """Applies until the next task. An eager task runs in the context of its caller."""
-    if not task.request.is_eager:
+    """Applies until the next task. An eager task runs in the context of its caller, but
+    without the token of an upload, like any other task."""
+    if task.request.is_eager:
+        token = upload_token()
+        if token is not None:
+            source = SimpleNamespace(user=token.worker_account.user)
+            task.request.actor_scope = _source.set(source)
+    else:
         user_id = (task.request.headers or {}).get(ACTOR_HEADER)
         _source.set(None if user_id is None else _Sender(user_id))
         _way_in.set(f"task {task.name}"[:MAX_WAY_IN_LENGTH])
+
+
+@task_postrun.connect
+def _return_to_caller(task: Any = None, **kwargs: Any) -> None:
+    scope = getattr(task.request, "actor_scope", None)
+    if scope is not None:
+        _source.reset(scope)

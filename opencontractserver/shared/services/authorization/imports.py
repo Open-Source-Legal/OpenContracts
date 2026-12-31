@@ -2,9 +2,11 @@
 
 from opencontractserver.annotations.models import DOC_TYPE_LABEL, TOKEN_LABEL
 from opencontractserver.corpuses.models import Corpus
+from opencontractserver.shared.audit_actor import acting_with
 from opencontractserver.types.enums import PermissionTypes
 
 from . import may, one_of, refused
+from .ethical_walls import applies, walled
 from .labels import unavailable_labels
 from .standard import authorized
 
@@ -61,3 +63,18 @@ def annotated_import_target(user, corpus_id, data):
         for name, label in data.get(key, {}).items()
     }
     return None if unavailable_labels(user, corpus, wanted) else corpus
+
+
+def worker_may(token, action):
+    """Whether a worker may use its ``CorpusAccessToken`` for ``action`` in the corpus.
+
+    The token is all it needs. But a wall around the corpus stops the account of the
+    worker like any other, and a legal hold stops everyone. Walls around the owner of the
+    corpus do not count (``ethical_walls.py::_whose``).
+    """
+    worker = token.worker_account.user
+    if not applies(worker, Corpus, action) or not walled(worker, token.corpus, action):
+        return True
+    with acting_with(token):
+        refused(worker, token.corpus, action)
+    return False

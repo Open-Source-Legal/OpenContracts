@@ -18,9 +18,8 @@ from opencontractserver.shared.services.authorization import not_found
 from opencontractserver.shared.services.authorization.corpuses import covered_paths_of
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
-from opencontractserver.worker_uploads.auth import WorkerTokenAuthentication
+from opencontractserver.worker_uploads.auth import WorkerView
 from opencontractserver.worker_uploads.upload_recovery import receipts_for_token
-from opencontractserver.worker_uploads.views import IsValidWorkerToken
 
 
 def require_access(request, obj, permission):
@@ -104,9 +103,7 @@ class CorpusReadinessView(APIView):
         return corpus_page(request, documents, corpus)
 
 
-class WorkerReadinessView(APIView):
-    authentication_classes = [WorkerTokenAuthentication]
-    permission_classes = [IsValidWorkerToken]
+class WorkerReadinessView(WorkerView):
 
     def _document(self, request, upload_id):
         upload = get_object_or_404(
@@ -144,9 +141,7 @@ class WorkerReadinessView(APIView):
         return Response(result, status=202)
 
 
-class WorkerCorpusReadinessView(APIView):
-    authentication_classes = [WorkerTokenAuthentication]
-    permission_classes = [IsValidWorkerToken]
+class WorkerCorpusReadinessView(WorkerView):
 
     def get(self, request):
         # Match receipt status/lookup ownership across token rotation.

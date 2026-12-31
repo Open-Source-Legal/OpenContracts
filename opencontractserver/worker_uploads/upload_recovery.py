@@ -2,7 +2,6 @@
 
 import hashlib
 import re
-from datetime import timedelta
 from uuid import UUID
 
 from django.db import connection, transaction
@@ -109,13 +108,8 @@ def stage_upload(token, file, metadata, client_key=None):
         # Replays resolve under the key lock before spending any new-upload
         # budget. Distinct keys retain the best-effort count-then-create limit;
         # strict request/throughput limits belong at the reverse proxy.
-        if token.rate_limit_per_minute > 0:
-            recent_count = WorkerDocumentUpload.objects.filter(
-                corpus_access_token=token,
-                created__gte=timezone.now() - timedelta(minutes=1),
-            ).count()
-            if recent_count >= token.rate_limit_per_minute:
-                raise UploadRateLimited()
+        if token.has_spent(WorkerDocumentUpload.objects.all()):
+            raise UploadRateLimited()
         upload = WorkerDocumentUpload.objects.create(
             ingestion_run=run,
             corpus_access_token=token,

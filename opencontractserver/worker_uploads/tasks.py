@@ -37,16 +37,13 @@ from opencontractserver.constants.document_processing import (
     MAX_UPLOAD_ERROR_MESSAGE_LENGTH,
 )
 from opencontractserver.constants.search import DIM_TO_FIELD_MAP
-from opencontractserver.corpuses.models import CorpusFolder
+from opencontractserver.corpuses.services.folders import FolderCRUDService
 from opencontractserver.corpuses.services.labels import CorpusLabelService
-from opencontractserver.documents.models import (
-    Document,
-    DocumentPath,
-    DocumentProcessingStatus,
-)
+from opencontractserver.documents.models import Document, DocumentProcessingStatus
 from opencontractserver.extracts.services.metadata import MetadataService
-from opencontractserver.shared.audit_actor import acting_for
+from opencontractserver.shared.audit_actor import acting_for, acting_with
 from opencontractserver.shared.refusals import stored_separately
+from opencontractserver.shared.services.authorization.imports import worker_may
 from opencontractserver.types import dicts
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.compact_pawls import compact_pawls_pages
@@ -57,8 +54,8 @@ from opencontractserver.utils.importing import (
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 from opencontractserver.utils.structural_sets import create_structural_annotation_set
 from opencontractserver.utils.subtree_groups import build_subtree_groups_for_document
+from opencontractserver.worker_uploads.auth import WORKER_REFUSED, require_live_token
 from opencontractserver.worker_uploads.models import (
-    CorpusAccessToken,
     UploadStatus,
     WorkerAuthoritySectionBatch,
     WorkerDocumentUpload,
@@ -246,41 +243,6 @@ def recover_stalled_uploads() -> dict[str, int]:
     return {"recovered": count, "recovered_section_batches": batch_count}
 
 
-def _require_staged_worker_token(
-    token: CorpusAccessToken | None,
-    corpus_id: int,
-    *,
-    authority_sections: bool = False,
-) -> CorpusAccessToken:
-    """Return a live token for the staged corpus and requested capability.
-
-    Callers load the token, worker account and linked user afresh. This check
-    performs no writes and promises no cancellation after execution begins.
-    Corpus-creator attribution is a separate caller responsibility.
-    """
-    if token is None:
-        raise ValueError(
-            "Corpus access token was deleted before this batch drained; "
-            "re-push under a live token."
-        )
-    if not token.is_valid:
-        raise ValueError(
-            "Corpus access token was revoked or expired before this "
-            "batch drained; re-push under a live token."
-        )
-    if token.corpus_id != corpus_id:
-        raise ValueError(
-            "Corpus access token no longer grants access to the staged corpus."
-        )
-    if authority_sections and not token.can_push_authority_sections:
-        raise ValueError(
-            "Corpus access token no longer carries the "
-            "authority-section push capability; re-push under a token "
-            "minted with --allow-authority-sections."
-        )
-    return token
-
-
 def _process_single_upload(
     upload_id: UUID, processing_token: UUID | None = None
 ) -> bool:
@@ -305,9 +267,7 @@ def _import_upload(
     upload = (
         WorkerDocumentUpload.objects.select_for_update(of=("self",))
         .select_related(
-            "corpus",
-            "corpus__creator",
-            "corpus_access_token",
+            "corpus_access_token__corpus__creator",
             "corpus_access_token__worker_account__user",
             "corpus_access_token__issued_by",
         )
@@ -317,7 +277,7 @@ def _import_upload(
         processing_token is not None and upload.processing_token != processing_token
     ):
         return False
-    token = _require_staged_worker_token(upload.corpus_access_token, upload.corpus_id)
+    token = require_live_token(upload.corpus_access_token, upload.corpus_id)
     worker.user, worker.auth = token.worker_account.user, token
 
     if upload.ingestion_run_id:
@@ -353,7 +313,7 @@ def _import_upload(
 
     # Keep the original receipt intact. Label keys are local to this upload.
     metadata = dicts.normalize_worker_upload(upload.metadata)
-    corpus = upload.corpus
+    corpus = token.corpus
 
     # Defensive re-check of required fields. The serializer validates these at
     # upload time, but metadata lives in a JSONField and could theoretically be
@@ -363,19 +323,15 @@ def _import_upload(
     if missing:
         raise ValueError(f"Missing required metadata fields: {', '.join(missing)}")
 
-    # Documents uploaded via workers are owned by the corpus creator,
-    # not the service account, so they inherit the correct permissions
-    # and appear naturally in the corpus owner's workspace.
+    # As in ``import_destinations``. ZIP archives are asked about when they are opened.
+    annotated = any(
+        metadata.get(key) for key in ("labelled_text", "doc_labels", "relationships")
+    )
+    if annotated and not worker_may(token, PermissionTypes.CREATE):
+        raise ValueError(WORKER_REFUSED)
+
+    # The documents belong to the owner of the corpus and appear in their workspace.
     user = corpus.creator
-    if user is None:
-        raise ValueError(
-            f"Corpus {corpus.id} has no creator; cannot process worker upload."
-        )
-    if not user.is_active:
-        raise ValueError(
-            f"Corpus {corpus.id} creator (user {user.id}) is inactive; "
-            f"cannot process worker upload."
-        )
 
     # Walls permission writes use the default DB connection, so they
     # participate in the same transaction.atomic() block and roll back on failure.
@@ -453,7 +409,7 @@ def _import_upload(
         # labels, relationships, and embeddings must reference corpus_doc so
         # queries filtering by (document, corpus) resolve correctly.
         target_path = metadata.get("target_path")
-        corpus_doc, _status, _doc_path = corpus.add_document(
+        corpus_doc, _status, doc_path = corpus.add_document(
             document=doc,
             user=user,
             path=target_path,
@@ -554,7 +510,12 @@ def _import_upload(
         # 8. Place in target folder if specified
         target_folder_path = metadata.get("target_folder_path")
         if target_folder_path:
-            _assign_to_folder(corpus, corpus_doc, target_folder_path, user)
+            names = map(str.strip, target_folder_path.split("/"))
+            folder, error = FolderCRUDService.folder_at(user, corpus, "/".join(names))
+            if error:
+                raise ValueError(error)
+            doc_path.folder = folder
+            doc_path.save(update_fields=["folder"])
 
         # 9. Unlock the original document
         doc.backend_lock = False
@@ -765,42 +726,6 @@ def _delete_staging_file(upload):
             )
 
 
-def _assign_to_folder(
-    corpus: Any, corpus_doc: Any, folder_path: str, user: Any
-) -> None:
-    """
-    Assign a document to a folder within the corpus, creating the folder
-    hierarchy if needed.
-    """
-    # Build folder hierarchy from path components
-    parts = [p.strip() for p in folder_path.strip("/").split("/") if p.strip()]
-    if not parts:
-        return
-
-    parent = None
-    for part_name in parts:
-        folder, _created = CorpusFolder.objects.get_or_create(
-            corpus=corpus,
-            name=part_name,
-            parent=parent,
-            defaults={
-                "creator": user,
-            },
-        )
-        parent = folder
-
-    # Update the DocumentPath to point to this folder
-    doc_path = DocumentPath.objects.filter(
-        corpus=corpus,
-        document=corpus_doc,
-        is_current=True,
-    ).first()
-
-    if doc_path and parent:
-        doc_path.folder = parent
-        doc_path.save(update_fields=["folder"])
-
-
 def _json_safe_bootstrap_report(result: dict[str, Any]) -> dict[str, Any]:
     """Strip the bootstrap result down to JSON-safe report fields.
 
@@ -860,7 +785,7 @@ def process_pending_section_batches(self: Any) -> dict[str, int]:
                 .select_related(
                     "corpus_access_token__worker_account__user",
                     "corpus_access_token__issued_by",
-                    "corpus__creator",
+                    "corpus_access_token__corpus__creator",
                 )
                 .filter(status=UploadStatus.PENDING)
                 .order_by("created")
@@ -873,23 +798,16 @@ def process_pending_section_batches(self: Any) -> dict[str, int]:
             batch.save(update_fields=["status", "processing_started"])
         claimed += 1
         try:
-            token = _require_staged_worker_token(
+            token = require_live_token(
                 batch.corpus_access_token, batch.corpus_id, authority_sections=True
             )
-            creator = batch.corpus.creator
-            if creator is None or not creator.is_active:
-                raise ValueError(
-                    f"Corpus {batch.corpus_id} has no active creator; cannot "
-                    "bootstrap authority sections."
-                )
             sections, aliases = parse_section_spec(
                 batch.payload, label=f"batch {batch.id}"
             )
-            worker = SimpleNamespace(user=token.worker_account.user, auth=token)
-            with stored_separately(), acting_for(worker):
+            with stored_separately(), acting_with(token):
                 result = bootstrap_authority_corpus(
-                    creator_id=creator.id,
-                    corpus_title=batch.corpus.title,
+                    creator_id=token.corpus.creator_id,
+                    corpus_title=token.corpus.title,
                     corpus_id=batch.corpus_id,
                     sections=sections,
                     aliases=aliases,

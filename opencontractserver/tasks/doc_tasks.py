@@ -1558,7 +1558,7 @@ def remap_pending_annotations(
     # corpus) so the rare multi-corpus batch is still correct.
     label_cache: dict[Any, tuple[dict[str, Any], dict[str, Any]]] = {}
     per_row = [
-        _remap_one_pending_row(pending, doc, label_cache) for pending in pending_rows
+        _remap_for_importer(pending, doc, label_cache) for pending in pending_rows
     ]
 
     # Relationship fan-in trigger (reingest-import mode). Collect the distinct
@@ -1725,6 +1725,26 @@ def _wire_pending_relationships(
         )
 
     return len(importable), dropped
+
+
+def _remap_for_importer(
+    pending: PendingDocumentAnnotations, doc: Document, label_cache: dict[Any, Any]
+) -> dict[str, Any]:
+    """The importer may be a worker, whose token has to be good for it still."""
+    from opencontractserver.worker_uploads.auth import TokenRefused, resuming
+
+    statuses = PendingDocumentAnnotations.Status
+    try:
+        with resuming(
+            (pending.payload or {}).get("access_token_id"), pending.corpus_id
+        ):
+            return _remap_one_pending_row(pending, doc, label_cache)
+    except TokenRefused:
+        rows = PendingDocumentAnnotations.objects.filter(pk=pending.pk)
+        rows.filter(status=statuses.PENDING).update(
+            status=statuses.FAILED, report=[{"error": IMPORT_REFUSED}]
+        )
+        return {"doc_id": doc.pk, "failed": IMPORT_REFUSED}
 
 
 def _remap_one_pending_row(

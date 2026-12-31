@@ -64,10 +64,7 @@ from opencontractserver.shared.services.authorization.corpuses import folders_in
 from opencontractserver.shared.services.authorization.imports import (
     personal_destination,
 )
-from opencontractserver.shared.services.authorization.roles import (
-    is_creator,
-    site_admin,
-)
+from opencontractserver.shared.services.authorization.roles import site_admin
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.tasks import (
@@ -100,6 +97,9 @@ CORPUS_NOT_FOUND_MSG = (
 )
 
 
+NOT_A_ZIP_MSG = "Uploaded file does not appear to be a valid ZIP archive"
+
+
 class DocumentImportPermissionError(PermissionError):
     """PermissionError raised by the import service layer.
 
@@ -118,6 +118,10 @@ class DocumentImportPermissionError(PermissionError):
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
+
+
+class ImportRefused(Exception):
+    """Why a request cannot be imported, in words for whoever sent it."""
 
 
 @dataclass
@@ -230,35 +234,46 @@ def _publication_error(
     return CorpusVisibilityService.publish_error(user, corpus) or None
 
 
-def _resolve_corpus_for_access_token(
-    access_token, requested_corpus_id: Any
-) -> tuple[Corpus | None, str | None]:
-    """
-    Authorize a worker-token import. The corpus is taken from the token's
-    binding (non-spoofable); ``requested_corpus_id`` is only checked for
-    agreement so a token scoped to one corpus cannot write to another.
+def _import_target(
+    user, corpus_ref: Any, make_public: bool, access_token=None, *, or_personal=False
+) -> tuple[Corpus, Any]:
+    """The corpus to import into, and whose the documents will be.
 
-    Mirrors the worker-upload trust model (``worker_uploads/views.py``): the
-    token IS the authorization, so no ``visible_to_user`` / EDIT gate and no
-    usage-cap check is applied here — minting a ``CorpusAccessToken`` already
-    requires superuser or the corpus creator. Returns ``(corpus, None)`` on a
-    match or ``(None, message)`` when the requested id disagrees with the
-    token's bound corpus.
+    A worker token is the authorization, so nothing asks for a grant or a usage cap.
+    ``corpus_ref`` can only confirm the corpus that the token is for, and the documents
+    belong to its owner. ``WorkerTokenAuthentication`` has asked about ethical walls.
+
+    Raises ``ImportRefused``, or ``DocumentImportPermissionError`` for a token that is for
+    another corpus.
     """
-    if requested_corpus_id is not None:
-        requested_pk = _resolve_pk(requested_corpus_id)
-        if str(requested_pk) != str(access_token.corpus_id):
+    owner = user
+    if access_token is not None:
+        requested = _resolve_pk(
+            access_token.corpus_id if corpus_ref is None else corpus_ref
+        )
+        if str(requested) != str(access_token.corpus_id):
             worker = access_token.worker_account.user_id
-            refused(worker, Corpus, PermissionTypes.UPDATE, pk=requested_pk)
-            return None, CORPUS_NOT_FOUND_MSG
-    # ``corpus`` is a non-null CASCADE FK, so a live token always has one — this
-    # guard is defensive, but it keeps the documented ``(None, message)`` failure
-    # contract honest so callers that branch on the message alone (the chunked
-    # corpus gate) can never silently pass on a ``(None, None)``.
-    corpus = access_token.corpus
-    if corpus is None:
-        return None, CORPUS_NOT_FOUND_MSG
-    return corpus, None
+            refused(worker, Corpus, PermissionTypes.UPDATE, pk=requested)
+            raise DocumentImportPermissionError(
+                DocumentImportPermissionError.CORPUS_FORBIDDEN, CORPUS_NOT_FOUND_MSG
+            )
+        corpus = access_token.corpus
+        owner = corpus.creator
+        if owner is None or not owner.is_active:
+            raise ImportRefused("Target corpus has no active owner.")
+    elif corpus_ref is None and or_personal:
+        try:
+            corpus = personal_destination(user)
+        except Corpus.DoesNotExist:
+            raise ImportRefused(CORPUS_NOT_FOUND_MSG)
+    else:
+        found, error = _resolve_corpus_for_edit(user, corpus_ref)
+        if found is None:
+            raise ImportRefused(error)
+        corpus = found
+    if error := _publication_error(user, corpus, make_public, access_token):
+        raise ImportRefused(error)
+    return corpus, owner
 
 
 # Standard ZIP local-file-header signatures. ``PK\x03\x04`` is the normal
@@ -299,6 +314,28 @@ def _peek_zip_magic(zip_source: File | bytes) -> bool:
 # bytes), so a header this size yields the exact same verdict as sniffing the
 # whole file — while keeping peak memory negligible for a multi-GB upload.
 DOCUMENT_MIME_SNIFF_BYTES = 8192
+
+
+def _stage_archive(zip_source: File | bytes, name: str) -> TemporaryFileHandle:
+    """Keep the archive for the task. A file is not loaded into memory for that."""
+    if isinstance(zip_source, (bytes, bytearray)):
+        zip_source = ContentFile(bytes(zip_source))
+    with transaction.atomic():
+        handle = TemporaryFileHandle.objects.create()
+        handle.file.save(name, zip_source, save=True)
+    return handle
+
+
+def _new_job(owner) -> str:
+    """The ID of an import job. Only ``owner`` can ask for its status: without this entry
+    in the cache nobody can."""
+    job_id = str(uuid.uuid4())
+    cache.set(
+        f"{BULK_UPLOAD_OWNER_CACHE_PREFIX}{job_id}",
+        owner.id,
+        get_bulk_upload_owner_cache_ttl_seconds(),
+    )
+    return job_id
 
 
 def _read_stream_header(file_obj: File, num_bytes: int) -> bytes:
@@ -359,6 +396,15 @@ def check_usage_cap(user) -> None:
             f"Your usage is capped at {settings.USAGE_CAPPED_USER_DOC_CAP_COUNT} "
             f"documents. Try deleting an existing document first or contact "
             f"the admin for a higher limit.",
+        )
+
+
+def _check_bulk_upload_allowed(user, what: str = "bulk upload documents") -> None:
+    if user.is_usage_capped and not settings.USAGE_CAPPED_USER_CAN_IMPORT_CORPUS:
+        raise DocumentImportPermissionError(
+            DocumentImportPermissionError.BULK_UPLOAD_DENIED,
+            f"By default, usage-capped users cannot {what}. "
+            "Please contact the admin to authorize your account.",
         )
 
 
@@ -467,7 +513,7 @@ def import_document_for_user(
             error="Supply add_to_folder_path or add_to_folder_id, not both.",
         )
 
-    # A worker token is self-authorizing (see _resolve_corpus_for_access_token);
+    # A worker token is self-authorizing (see _import_target);
     # the per-user document cap does not apply to it, matching worker-uploads.
     if access_token is None:
         check_usage_cap(user)
@@ -496,73 +542,27 @@ def import_document_for_user(
     elif kind not in get_allowed_mime_types():
         return ImportResult(document=None, error=f"Unallowed filetype: {kind}")
 
-    # Corpus + folder resolution. A worker token is self-authorizing (corpus
-    # from its binding, no usage-cap / EDIT gate); the document is owned by the
-    # corpus creator, mirroring the /api/worker-uploads/ path.
-    folder = None
-    if access_token is not None:
-        corpus, corpus_error = _resolve_corpus_for_access_token(
-            access_token, add_to_corpus_id
+    try:
+        corpus, owner = _import_target(
+            user, add_to_corpus_id, make_public, access_token, or_personal=True
         )
-        if corpus is None:
-            raise DocumentImportPermissionError(
-                DocumentImportPermissionError.CORPUS_FORBIDDEN,
-                corpus_error or CORPUS_NOT_FOUND_MSG,
-            )
-        effective_user = corpus.creator
-        if effective_user is None or not effective_user.is_active:
-            return ImportResult(
-                document=None, error="Target corpus has no active owner."
-            )
-    elif add_to_corpus_id is not None:
-        corpus, corpus_error = _resolve_corpus_for_edit(user, add_to_corpus_id)
-        if corpus is None:
-            return ImportResult(document=None, error=corpus_error)
-        effective_user = user
-    else:
-        try:
-            corpus = personal_destination(user)
-        except Corpus.DoesNotExist:
-            return ImportResult(document=None, error=CORPUS_NOT_FOUND_MSG)
-        effective_user = user
+    except ImportRefused as refusal:
+        return ImportResult(document=None, error=str(refusal))
 
-    publication_error = _publication_error(user, corpus, make_public, access_token)
-    if publication_error:
-        return ImportResult(document=None, error=publication_error)
-
-    # Folder placement: a POSIX path (``add_to_folder_path``) creates/reuses the
-    # nested folder via the same helper the zip importer uses; otherwise an
-    # existing folder id (``add_to_folder_id``) is resolved as before.
-    folder_path_parts = [p for p in (add_to_folder_path or "").split("/") if p]
-    if folder_path_parts:
-        # Function-local import: reaching FolderCRUDService runs the
-        # ``corpuses.services`` package __init__, which eagerly imports many
-        # sibling services. Deferring it keeps ``document_imports.services``
-        # import-light and out of that import-time fan-out (it is only needed on
-        # the add_to_folder_path branch anyway).
+    folder = None
+    if add_to_folder_path:
+        # Deferred: the package of this service imports many others.
         from opencontractserver.corpuses.services.folders import FolderCRUDService
 
-        # create_folder_structure_from_paths needs every ancestor path, ordered
-        # parents-before-children (it resolves each path's parent by lookup).
-        folder_paths = [
-            "/".join(folder_path_parts[: i + 1]) for i in range(len(folder_path_parts))
-        ]
-        folder_map, _created, _reused, folder_error = (
-            FolderCRUDService.create_folder_structure_from_paths(
-                user=effective_user,
-                corpus=corpus,
-                folder_paths=folder_paths,
-            )
-        )
-        if folder_error:
-            return ImportResult(document=None, error=folder_error)
-        folder = folder_map.get(folder_paths[-1])
+        folder, error = FolderCRUDService.folder_at(owner, corpus, add_to_folder_path)
+        if error:
+            return ImportResult(document=None, error=error)
     elif add_to_folder_id is not None:
         folder_pk = _resolve_pk(add_to_folder_id)
         try:
-            folder = folders_in(effective_user, corpus.pk).get(pk=folder_pk)
+            folder = folders_in(owner, corpus.pk).get(pk=folder_pk)
         except (CorpusFolder.DoesNotExist, ValueError, TypeError):
-            went_without(effective_user, CorpusFolder, [folder_pk])
+            went_without(owner, CorpusFolder, [folder_pk])
             return ImportResult(
                 document=None,
                 error="Folder not found in the specified corpus",
@@ -577,7 +577,7 @@ def import_document_for_user(
             content=file_bytes,
             content_file=file_obj,
             path=path,
-            user=effective_user,
+            user=owner,
             filename=filename,
             folder=folder,
             file_type=kind,
@@ -599,9 +599,7 @@ def import_document_for_user(
 
     # A new version keeps the grants of the document it replaces.
     if status == "created":
-        set_permissions_for_obj_to_user(
-            effective_user, document, [PermissionTypes.CRUD]
-        )
+        set_permissions_for_obj_to_user(owner, document, [PermissionTypes.CRUD])
     logger.info(
         f"[IMPORT] Document {document.id} ({status}) imported into corpus {corpus.id}"
     )
@@ -635,59 +633,29 @@ def import_documents_zip_for_user(
         "documents_zip",
         {"add_to_corpus_id": add_to_corpus_id, "make_public": make_public},
     )
-    if user.is_usage_capped and not settings.USAGE_CAPPED_USER_CAN_IMPORT_CORPUS:
-        raise DocumentImportPermissionError(
-            DocumentImportPermissionError.BULK_UPLOAD_DENIED,
-            "By default, usage-capped users cannot bulk upload documents. "
-            "Please contact the admin to authorize your account.",
-        )
+    _check_bulk_upload_allowed(user)
 
     # Reject non-zip uploads up front: the downstream
     # ``process_documents_zip`` task will fail in confusing ways if handed
     # a PDF, so we'd rather surface an explicit error to the caller.
     if not _peek_zip_magic(zip_source):
-        return ZipImportResult(
-            job_id=None,
-            error="Uploaded file does not appear to be a valid ZIP archive",
-        )
-
-    job_id = str(uuid.uuid4())
+        return ZipImportResult(job_id=None, error=NOT_A_ZIP_MSG)
 
     # Validate corpus before we stage anything: avoids creating an orphan
     # TemporaryFileHandle row for a request we're going to reject anyway.
     corpus_id: int | None = None
     if add_to_corpus_id is not None:
-        corpus, corpus_error = _resolve_corpus_for_edit(user, add_to_corpus_id)
-        if corpus is None:
-            return ZipImportResult(job_id=None, error=corpus_error)
-        publication_error = _publication_error(user, corpus, make_public)
-        if publication_error:
-            return ZipImportResult(job_id=None, error=publication_error)
+        try:
+            corpus, _ = _import_target(user, add_to_corpus_id, make_public)
+        except ImportRefused as refusal:
+            return ZipImportResult(job_id=None, error=str(refusal))
         corpus_id = corpus.id
 
-    # IDOR protection: bind this job_id to the requesting user so the
-    # status resolver can refuse cross-user reads. Cache miss in the
-    # status resolver fails closed.
-    cache.set(
-        f"{BULK_UPLOAD_OWNER_CACHE_PREFIX}{job_id}",
-        user.id,
-        get_bulk_upload_owner_cache_ttl_seconds(),
-    )
-
+    job_id = _new_job(user)
     storage_filename = f"documents_zip_import_{job_id}.zip"
 
     try:
-        with transaction.atomic():
-            temporary_file = TemporaryFileHandle.objects.create()
-            if isinstance(zip_source, (bytes, bytearray)):
-                temporary_file.file = ContentFile(
-                    bytes(zip_source), name=storage_filename
-                )
-                temporary_file.save()
-            else:
-                # UploadedFile / File-like — write through Django storage
-                # without loading the full archive into memory.
-                temporary_file.file.save(storage_filename, zip_source, save=True)
+        temporary_file = _stage_archive(zip_source, storage_filename)
     except Exception as e:  # noqa: BLE001
         logger.error(f"[IMPORT-ZIP] Failed to stage zip: {e}")
         return ZipImportResult(job_id=None, error=f"Failed to stage zip: {e}")
@@ -743,74 +711,32 @@ def import_zip_to_corpus_for_user(
         user, "zip_to_corpus", {"corpus_id": corpus_id, "make_public": make_public}
     )
     if not _peek_zip_magic(zip_source):
-        return ZipImportResult(
-            job_id=None,
-            error="Uploaded file does not appear to be a valid ZIP archive",
-        )
+        return ZipImportResult(job_id=None, error=NOT_A_ZIP_MSG)
 
-    # Authorization + corpus resolution. A worker token is self-authorizing
-    # (corpus taken from its binding, no usage-cap / EDIT gate) and runs as the
-    # corpus owner so documents land in the owner's workspace — identical to the
-    # /api/worker-uploads/ path. The JWT path is unchanged.
-    if access_token is not None:
-        corpus, corpus_error = _resolve_corpus_for_access_token(access_token, corpus_id)
-        if corpus is None:
-            raise DocumentImportPermissionError(
-                DocumentImportPermissionError.CORPUS_FORBIDDEN,
-                corpus_error or CORPUS_NOT_FOUND_MSG,
-            )
-        effective_user = corpus.creator
-        if effective_user is None or not effective_user.is_active:
-            return ZipImportResult(
-                job_id=None, error="Target corpus has no active owner."
-            )
-    else:
-        if user.is_usage_capped and not settings.USAGE_CAPPED_USER_CAN_IMPORT_CORPUS:
-            raise DocumentImportPermissionError(
-                DocumentImportPermissionError.BULK_UPLOAD_DENIED,
-                "By default, usage-capped users cannot bulk import documents. "
-                "Please contact the admin to authorize your account.",
-            )
-        corpus, corpus_error = _resolve_corpus_for_edit(user, corpus_id)
-        if corpus is None:
-            return ZipImportResult(job_id=None, error=corpus_error)
-        effective_user = user
-
-    publication_error = _publication_error(user, corpus, make_public, access_token)
-    if publication_error:
-        return ZipImportResult(job_id=None, error=publication_error)
+    if access_token is None:
+        _check_bulk_upload_allowed(user, "bulk import documents")
+    try:
+        corpus, owner = _import_target(user, corpus_id, make_public, access_token)
+    except ImportRefused as refusal:
+        return ZipImportResult(job_id=None, error=str(refusal))
 
     target_folder_pk: int | None = None
     if target_folder_id is not None:
         folder_pk = _resolve_pk(target_folder_id)
         try:
-            folder = folders_in(effective_user, corpus.pk).get(pk=folder_pk)
+            folder = folders_in(owner, corpus.pk).get(pk=folder_pk)
         except (CorpusFolder.DoesNotExist, ValueError, TypeError):
-            went_without(effective_user, CorpusFolder, [folder_pk])
+            went_without(owner, CorpusFolder, [folder_pk])
             return ZipImportResult(
                 job_id=None,
                 error="Target folder not found or does not belong to this corpus",
             )
         target_folder_pk = folder.id
 
-    job_id = str(uuid.uuid4())
-    cache.set(
-        f"{BULK_UPLOAD_OWNER_CACHE_PREFIX}{job_id}",
-        effective_user.id,
-        get_bulk_upload_owner_cache_ttl_seconds(),
-    )
-
+    job_id = _new_job(owner)
     storage_filename = f"zip_import_{job_id}.zip"
     try:
-        with transaction.atomic():
-            temporary_file = TemporaryFileHandle.objects.create()
-            if isinstance(zip_source, (bytes, bytearray)):
-                temporary_file.file = ContentFile(
-                    bytes(zip_source), name=storage_filename
-                )
-                temporary_file.save()
-            else:
-                temporary_file.file.save(storage_filename, zip_source, save=True)
+        temporary_file = _stage_archive(zip_source, storage_filename)
     except Exception as e:  # noqa: BLE001
         logger.error(
             f"[IMPORT-ZIP-FOLDERS] Failed to stage zip for user {user.id}: {e}"
@@ -825,7 +751,7 @@ def import_zip_to_corpus_for_user(
 
     task_signature = import_zip_with_folder_structure.s(
         temporary_file.id,
-        effective_user.id,
+        owner.id,
         job_id,
         corpus.id,
         target_folder_pk,
@@ -835,6 +761,7 @@ def import_zip_to_corpus_for_user(
         # The task acts as the owner of the corpus. A token does not carry the
         # owner's right to publish, and a public corpus needs no flag.
         make_public and access_token is None,
+        access_token.pk if access_token else None,
     )
     _queue_import(task_signature, task_id=job_id)
 
@@ -884,18 +811,10 @@ def import_corpus_export_for_user(
     403 rather than a generic 400.
     """
     require_import(user, "corpus_export", {"corpus_id": corpus_id})
-    if user.is_usage_capped and not settings.USAGE_CAPPED_USER_CAN_IMPORT_CORPUS:
-        raise DocumentImportPermissionError(
-            DocumentImportPermissionError.BULK_UPLOAD_DENIED,
-            "By default, usage-capped users cannot import corpuses. "
-            "Please contact the admin to authorize your account.",
-        )
+    _check_bulk_upload_allowed(user, "import corpuses")
 
     if not _peek_zip_magic(zip_source):
-        return CorpusImportResult(
-            corpus=None,
-            error="Uploaded file does not appear to be a valid ZIP archive",
-        )
+        return CorpusImportResult(corpus=None, error=NOT_A_ZIP_MSG)
 
     corpus_obj: Corpus | None = None
     if corpus_id is not None:
@@ -923,14 +842,7 @@ def import_corpus_export_for_user(
                     user, corpus_obj, [PermissionTypes.CRUD]
                 )
 
-            temporary_file = TemporaryFileHandle.objects.create()
-            if isinstance(zip_source, (bytes, bytearray)):
-                temporary_file.file = ContentFile(
-                    bytes(zip_source), name=storage_filename
-                )
-                temporary_file.save()
-            else:
-                temporary_file.file.save(storage_filename, zip_source, save=True)
+            temporary_file = _stage_archive(zip_source, storage_filename)
     except Exception as e:  # noqa: BLE001
         logger.error(
             f"[IMPORT-CORPUS] Failed to stage corpus export for user {user.id}: {e}"
@@ -1055,16 +967,6 @@ def _session_info(session: ChunkedUploadSession) -> ChunkedSessionInfo:
     )
 
 
-def _check_bulk_upload_allowed(user) -> None:
-    """Mirror the usage-cap gate the zip import services apply."""
-    if user.is_usage_capped and not settings.USAGE_CAPPED_USER_CAN_IMPORT_CORPUS:
-        raise DocumentImportPermissionError(
-            DocumentImportPermissionError.BULK_UPLOAD_DENIED,
-            "By default, usage-capped users cannot bulk upload documents. "
-            "Please contact the admin to authorize your account.",
-        )
-
-
 def _gate_chunked_corpus(corpus_ref, *, user, access_token, make_public=False) -> None:
     """Fast-fail corpus permission gate for a chunked-upload ``start``.
 
@@ -1085,16 +987,10 @@ def _gate_chunked_corpus(corpus_ref, *, user, access_token, make_public=False) -
         # No requested corpus to gate (see docstring); resolution + binding are
         # enforced at complete time, not here.
         return
-    if access_token is not None:
-        corpus, corpus_error = _resolve_corpus_for_access_token(
-            access_token, corpus_ref
-        )
-    else:
-        corpus, corpus_error = _resolve_corpus_for_edit(user, corpus_ref)
-    if corpus is not None:
-        corpus_error = _publication_error(user, corpus, make_public, access_token)
-    if corpus_error is not None:
-        raise ChunkedUploadError(corpus_error, http_status=403)
+    try:
+        _import_target(user, corpus_ref, make_public, access_token)
+    except (ImportRefused, DocumentImportPermissionError) as refusal:
+        raise ChunkedUploadError(str(refusal), http_status=403)
 
 
 def _corpus_export_reingest_mode(metadata: dict) -> bool:
@@ -1486,27 +1382,6 @@ def complete_chunked_upload(
     session.refresh_from_db()
 
     md = session.metadata or {}
-
-    # Re-verify the worker-token binding at completion: the token must still
-    # match the session's target corpus, and the completing token's worker user
-    # must own the session (it does for the same token across start/parts/
-    # complete). Prevents a token swap between start and complete. Part uploads
-    # (``store_chunk``) are NOT corpus-checked per part — they gate on session
-    # ownership only — so this completion gate is where corpus binding is
-    # enforced for the assembled upload.
-    if access_token is not None:
-        # For a DOCUMENT session ``corpus_id`` is absent and ``add_to_corpus_id``
-        # may be too; ``_resolve_corpus_for_access_token(token, None)`` then
-        # returns the token's *bound* corpus (not None), so the guard passes —
-        # do not "simplify" this to require a non-None corpus_ref.
-        corpus_ref = md.get("corpus_id") or md.get("add_to_corpus_id")
-        bound, _bind_err = _resolve_corpus_for_access_token(access_token, corpus_ref)
-        # WorkerTokenAuthentication has already loaded the account and its user.
-        if bound is None or not is_creator(access_token.worker_account.user, session):
-            _mark_failed(session, "Permission denied")
-            raise DocumentImportPermissionError(
-                DocumentImportPermissionError.CORPUS_FORBIDDEN, CORPUS_NOT_FOUND_MSG
-            )
 
     tmp = _assemble_session_to_tempfile(session)
     try:

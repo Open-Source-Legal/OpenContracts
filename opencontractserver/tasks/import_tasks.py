@@ -40,6 +40,7 @@ from opencontractserver.documents.models import (
 )
 from opencontractserver.pipeline.registry import get_allowed_mime_types
 from opencontractserver.pipeline.utils import resolve_convertible_upload
+from opencontractserver.shared.audit_actor import upload_token
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization.imports import (
     annotated_import_target,
@@ -66,6 +67,7 @@ from opencontractserver.utils.importing import (
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 from opencontractserver.utils.validate_export import validate_dumb_anchor_sidecar
 from opencontractserver.utils.zip_security import read_zip_member_bounded
+from opencontractserver.worker_uploads.auth import TokenRefused, resuming
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.DEBUG)
@@ -685,6 +687,7 @@ def import_zip_with_folder_structure(
     description: str | None = None,
     custom_meta: dict[str, Any] | None = None,
     make_public: bool = False,
+    access_token_id: int | None = None,
 ) -> dict[str, Any]:
     """
     Process a zip file and import documents preserving folder structure.
@@ -722,6 +725,7 @@ def import_zip_with_folder_structure(
         description: Optional description to apply to all documents
         custom_meta: Optional metadata to apply to all documents
         make_public: Whether the documents should be public
+        access_token_id: The ``CorpusAccessToken`` of the worker that uploaded the zip
 
     Returns:
         Dictionary with comprehensive results including:
@@ -731,6 +735,39 @@ def import_zip_with_folder_structure(
         - Relationship statistics (created, skipped, errors)
         - Document IDs and error messages
     """
+    try:
+        with resuming(access_token_id, corpus_id):
+            return _import_zip(
+                temporary_file_handle_id,
+                user_id,
+                job_id,
+                corpus_id,
+                target_folder_id,
+                title_prefix,
+                description,
+                custom_meta,
+                make_public,
+            )
+    except TokenRefused as error:
+        return {
+            "job_id": job_id,
+            "success": False,
+            "completed": True,
+            "errors": [str(error)],
+        }
+
+
+def _import_zip(
+    temporary_file_handle_id: str | int,
+    user_id: int,
+    job_id: str,
+    corpus_id: int,
+    target_folder_id: int | None,
+    title_prefix: str | None,
+    description: str | None,
+    custom_meta: dict[str, Any] | None,
+    make_public: bool,
+) -> dict[str, Any]:
     from opencontractserver.constants.zip_import import get_zip_document_batch_size
     from opencontractserver.corpuses.models import Corpus, CorpusFolder
     from opencontractserver.corpuses.services import FolderCRUDService
@@ -1347,6 +1384,10 @@ def import_zip_with_folder_structure(
                                             ),
                                             "relationships": (
                                                 pending_relationships_list or []
+                                            ),
+                                            # For ``resuming``.
+                                            "access_token_id": getattr(
+                                                upload_token(), "pk", None
                                             ),
                                         },
                                         status=pending_status,

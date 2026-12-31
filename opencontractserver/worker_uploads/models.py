@@ -1,7 +1,7 @@
 import hashlib
 import secrets
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Optional
 
 from django.contrib.auth import get_user_model
@@ -264,6 +264,13 @@ class CorpusAccessToken(models.Model):
             detail["issued_by"] = str(self.issued_by)
         return detail
 
+    def has_spent(self, receipts: models.QuerySet[Any]) -> bool:
+        """Whether this token has made as many ``receipts`` in a minute as it may."""
+        recent = receipts.filter(
+            corpus_access_token=self, created__gte=timezone.now() - timedelta(minutes=1)
+        )
+        return 0 < self.rate_limit_per_minute <= recent.count()
+
     REVOKED = "Token has been revoked."
     ACCOUNT_INACTIVE = "Worker account is inactive."
     EXPIRED = "Token has expired."
@@ -273,8 +280,9 @@ class CorpusAccessToken(models.Model):
         """Why this token opens nothing at the moment, or ``""``.
 
         It works for as long as whoever issued it could issue it: the owner of the corpus,
-        or a superuser. A legal hold makes no difference, because it does not stop
-        uploads. Tokens from before the issuer was kept have none to ask about.
+        or a superuser. Tokens from before the issuer was kept have none to ask about.
+        A legal hold makes no difference here, because reading goes on. ``worker_may``
+        asks about holds, and about walls around the worker.
 
         Reads ``worker_account__user``, ``issued_by`` and ``corpus``. Select them along
         with the token.

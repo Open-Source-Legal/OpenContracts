@@ -215,6 +215,30 @@ condition. The expected behaviour of each surface is in
 Treat the first deployment with enforcement on as a rollout: put up a wall
 around a test corpus and check each surface your users rely on.
 
+## Uploads by a worker
+
+What a worker uploads belongs to the owner of the corpus, but it is the worker that comes in.
+So the walls around the account of the **worker** count, on every way in, and those around
+the owner do not (`ethical_walls.py::_whose`). A token also needs somebody who could still
+issue it (`CorpusAccessToken.why_invalid`), so it stops with a wall around **whoever issued
+it**. That person may know the key.
+
+| | Uploads |
+| --- | --- |
+| The owner is screened, and somebody else issued the token | go in. The owner sees nothing of them. |
+| Whoever issued the token is screened | are refused. A superuser can issue a new token. |
+| The worker account is screened | are refused, and so are its status requests |
+| The corpus is on hold | are refused. The worker can still ask for the status. |
+| The corpus is restricted | go in if the worker account and the issuer are parties |
+
+`WorkerTokenAuthentication` asks at the door, and `require_live_token` once more when a
+staged upload is processed and when the annotations of a ZIP are added. What an upload sets
+off, such as an action of the corpus, acts for whoever made that action, and their own walls
+count.
+
+A token from before the issuer was kept has none to ask about. When you screen somebody,
+revoke those that they made or know.
+
 ## Cost
 
 With enforcement **off**: none.

@@ -37,6 +37,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+WRITE_DENIED = "Permission denied: You do not have write access to this corpus"
+
 # Name of the ``CorpusFolder`` unique constraint (see ``CorpusFolder.Meta``).
 # Used to tell a genuine folder-name collision apart from an unrelated
 # ``IntegrityError`` raised inside the same ``transaction.atomic()`` block
@@ -331,10 +333,7 @@ class FolderCRUDService(BaseService):
 
         # Permission check
         if not access.can_change_contents(user, corpus):
-            return (
-                None,
-                "Permission denied: You do not have write access to this corpus",
-            )
+            return None, WRITE_DENIED
 
         # Validate parent belongs to same corpus
         if parent is not None and parent.corpus_id != corpus.id:
@@ -419,10 +418,7 @@ class FolderCRUDService(BaseService):
 
         # Permission check
         if not access.can_access_folder(user, folder, PermissionTypes.UPDATE):
-            return (
-                False,
-                "Permission denied: You do not have write access to this corpus",
-            )
+            return False, WRITE_DENIED
 
         # Validate name uniqueness if changing
         if name is not None and name != folder.name:
@@ -530,10 +526,7 @@ class FolderCRUDService(BaseService):
 
         # Permission check
         if not access.can_access_folder(user, folder, PermissionTypes.UPDATE):
-            return (
-                False,
-                "Permission denied: You do not have write access to this corpus",
-            )
+            return False, WRITE_DENIED
 
         # Cannot move to itself
         if new_parent is not None and new_parent.id == folder.id:
@@ -826,6 +819,27 @@ class FolderCRUDService(BaseService):
         )
 
     @classmethod
+    def folder_at(
+        cls, user: User, corpus: Corpus, path: str
+    ) -> tuple[CorpusFolder | None, str]:
+        """The folder at ``path``, made with its parents if need be, and an error or ""."""
+        from opencontractserver.corpuses.models import CorpusFolder
+
+        if not access.can_change_contents(user, corpus):
+            return None, WRITE_DENIED
+        folder = None
+        with transaction.atomic():
+            for name in filter(None, path.split("/")):
+                place = {"corpus": corpus, "parent": folder, "name": name}
+                # The root can have two of a name: the constraint takes no NULL parent.
+                folder = CorpusFolder.objects.filter(**place).order_by("pk").first()
+                if folder is None:
+                    folder, _ = CorpusFolder.objects.get_or_create(
+                        **place, defaults={"creator": user}
+                    )
+        return folder, ""
+
+    @classmethod
     def create_folder_structure_from_paths(
         cls,
         user: User,
@@ -876,12 +890,7 @@ class FolderCRUDService(BaseService):
 
         # Permission check
         if not access.can_change_contents(user, corpus):
-            return (
-                {},
-                0,
-                0,
-                "Permission denied: You do not have write access to this corpus",
-            )
+            return {}, 0, 0, WRITE_DENIED
 
         if not folder_paths:
             return {}, 0, 0, ""

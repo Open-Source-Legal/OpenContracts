@@ -8,23 +8,20 @@ GET  /api/worker-uploads/documents/<id> — check status of a specific upload
 
 import json
 import logging
-from datetime import timedelta
-from typing import Any, cast
+from typing import cast
 
 from django.conf import settings
 from django.db import transaction
 from django.db.models import QuerySet
-from django.utils import timezone
-from rest_framework import permissions, status
+from rest_framework import status
 from rest_framework.exceptions import NotFound
 from rest_framework.generics import ListAPIView, RetrieveAPIView
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.parsers import JSONParser, MultiPartParser
 from rest_framework.request import Request
 from rest_framework.response import Response
-from rest_framework.views import APIView
 
-from opencontractserver.worker_uploads.auth import WorkerTokenAuthentication
+from opencontractserver.worker_uploads.auth import WorkerView
 from opencontractserver.worker_uploads.models import (
     CorpusAccessToken,
     UploadStatus,
@@ -53,22 +50,16 @@ from opencontractserver.worker_uploads.upload_recovery import (
 logger = logging.getLogger(__name__)
 
 
-class IsValidWorkerToken(permissions.BasePermission):
-    """
-    Ensure the request was authenticated with a valid CorpusAccessToken.
-
-    WorkerTokenAuthentication already validates is_active, account status,
-    and expiry before returning successfully. This permission class only
-    needs to confirm that the auth backend actually ran (i.e. request.auth
-    is a CorpusAccessToken, not a session or JWT token that happened to pass
-    through a different backend).
-    """
-
-    def has_permission(self, request: Any, view: Any) -> bool:
-        return isinstance(request.auth, CorpusAccessToken)
+def _rate_limited(token: CorpusAccessToken, what: str) -> Response:
+    detail = f"Token allows {token.rate_limit_per_minute} {what} per minute."
+    return Response(
+        {"error": "Rate limit exceeded.", "detail": detail},
+        status=status.HTTP_429_TOO_MANY_REQUESTS,
+        headers={"Retry-After": "60"},
+    )
 
 
-class WorkerDocumentUploadView(APIView):
+class WorkerDocumentUploadView(WorkerView):
     """
     Accept a single-document upload from an external worker.
 
@@ -82,8 +73,6 @@ class WorkerDocumentUploadView(APIView):
     For hardened rate limiting, use a reverse proxy (e.g. nginx limit_req).
     """
 
-    authentication_classes = [WorkerTokenAuthentication]
-    permission_classes = [IsValidWorkerToken]
     parser_classes = [MultiPartParser]
 
     def post(self, request: Request) -> Response:
@@ -144,17 +133,7 @@ class WorkerDocumentUploadView(APIView):
                 request.headers.get("Idempotency-Key"),
             )
         except UploadRateLimited:
-            return Response(
-                {
-                    "error": "Rate limit exceeded.",
-                    "detail": (
-                        f"Token allows {token.rate_limit_per_minute} "
-                        f"uploads per minute."
-                    ),
-                },
-                status=status.HTTP_429_TOO_MANY_REQUESTS,
-                headers={"Retry-After": "60"},
-            )
+            return _rate_limited(token, "uploads")
         except RunPolicyError as exc:
             return Response({"error": exc.public_code}, status=status.HTTP_409_CONFLICT)
         except UploadConflict as exc:
@@ -179,11 +158,9 @@ class WorkerDocumentUploadView(APIView):
         return Response(response_serializer.data, status=status.HTTP_202_ACCEPTED)
 
 
-class WorkerDocumentUploadStatusView(RetrieveAPIView):
+class WorkerDocumentUploadStatusView(WorkerView, RetrieveAPIView):
     """Check the status of a specific upload."""
 
-    authentication_classes = [WorkerTokenAuthentication]
-    permission_classes = [IsValidWorkerToken]
     serializer_class = WorkerDocumentUploadStatusSerializer
     lookup_field = "id"
     lookup_url_kwarg = "upload_id"
@@ -201,11 +178,9 @@ class WorkerUploadPagination(PageNumberPagination):
     max_page_size = 200
 
 
-class WorkerDocumentUploadListView(ListAPIView):
+class WorkerDocumentUploadListView(WorkerView, ListAPIView):
     """List uploads for the authenticated worker and corpus (paginated)."""
 
-    authentication_classes = [WorkerTokenAuthentication]
-    permission_classes = [IsValidWorkerToken]
     serializer_class = WorkerDocumentUploadStatusSerializer
     pagination_class = WorkerUploadPagination
 
@@ -234,9 +209,7 @@ def _nudge_upload_processor():
         )
 
 
-class WorkerDocumentUploadLookupView(APIView):
-    authentication_classes = [WorkerTokenAuthentication]
-    permission_classes = [IsValidWorkerToken]
+class WorkerDocumentUploadLookupView(WorkerView):
 
     def get(self, request, client_key):
         upload = receipts_for_token(request.auth).filter(client_key=client_key).first()
@@ -253,9 +226,7 @@ class WorkerDocumentUploadLookupView(APIView):
         )
 
 
-class WorkerDocumentUploadRetryView(APIView):
-    authentication_classes = [WorkerTokenAuthentication]
-    permission_classes = [IsValidWorkerToken]
+class WorkerDocumentUploadRetryView(WorkerView):
 
     def post(self, request, upload_id):
         try:
@@ -272,7 +243,7 @@ class WorkerDocumentUploadRetryView(APIView):
         )
 
 
-class WorkerAuthoritySectionBatchView(APIView):
+class WorkerAuthoritySectionBatchView(WorkerView):
     """
     Accept a batch of authority sections (+ optional equivalences) from an
     external harvester.
@@ -293,8 +264,6 @@ class WorkerAuthoritySectionBatchView(APIView):
     the per-minute limit — same ordering as WorkerDocumentUploadView.
     """
 
-    authentication_classes = [WorkerTokenAuthentication]
-    permission_classes = [IsValidWorkerToken]
     parser_classes = [JSONParser]
 
     def post(self, request: Request) -> Response:
@@ -342,24 +311,8 @@ class WorkerAuthoritySectionBatchView(APIView):
                 return too_large
 
         # Best-effort rate limit — same non-atomic caveat as document uploads.
-        if token.rate_limit_per_minute > 0:
-            window_start = timezone.now() - timedelta(minutes=1)
-            recent_count = WorkerAuthoritySectionBatch.objects.filter(
-                corpus_access_token=token,
-                created__gte=window_start,
-            ).count()
-            if recent_count >= token.rate_limit_per_minute:
-                return Response(
-                    {
-                        "error": "Rate limit exceeded.",
-                        "detail": (
-                            f"Token allows {token.rate_limit_per_minute} "
-                            f"batches per minute."
-                        ),
-                    },
-                    status=status.HTTP_429_TOO_MANY_REQUESTS,
-                    headers={"Retry-After": "60"},
-                )
+        if token.has_spent(WorkerAuthoritySectionBatch.objects.all()):
+            return _rate_limited(token, "batches")
 
         serializer = WorkerAuthoritySectionBatchSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -386,7 +339,7 @@ class WorkerAuthoritySectionBatchView(APIView):
         return Response(response_serializer.data, status=status.HTTP_202_ACCEPTED)
 
 
-class WorkerAuthoritySectionBatchStatusView(RetrieveAPIView):
+class WorkerAuthoritySectionBatchStatusView(WorkerView, RetrieveAPIView):
     """Check the status of a specific authority-section batch.
 
     Scoped to the REQUESTING token, not the corpus: a batch pushed under a
@@ -397,8 +350,6 @@ class WorkerAuthoritySectionBatchStatusView(RetrieveAPIView):
     reports for batches pushed under the old one. Read those from the admin.
     """
 
-    authentication_classes = [WorkerTokenAuthentication]
-    permission_classes = [IsValidWorkerToken]
     serializer_class = WorkerAuthoritySectionBatchStatusSerializer
     lookup_field = "id"
     lookup_url_kwarg = "batch_id"
@@ -410,15 +361,13 @@ class WorkerAuthoritySectionBatchStatusView(RetrieveAPIView):
         ).filter(corpus_access_token=token)
 
 
-class WorkerAuthoritySectionBatchListView(ListAPIView):
+class WorkerAuthoritySectionBatchListView(WorkerView, ListAPIView):
     """List authority-section batches for the authenticated token (paginated).
 
     Token-scoped for the same reason as the status endpoint above — see its
     docstring for the token-rotation implication.
     """
 
-    authentication_classes = [WorkerTokenAuthentication]
-    permission_classes = [IsValidWorkerToken]
     serializer_class = WorkerAuthoritySectionBatchStatusSerializer
     pagination_class = WorkerUploadPagination
 
