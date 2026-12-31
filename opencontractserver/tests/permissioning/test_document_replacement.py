@@ -22,6 +22,12 @@ from opencontractserver.enrichment.authorities import (
     AuthorityCorpusBootstrapper,
     AuthoritySection,
 )
+from opencontractserver.enrichment.authority_sources import (
+    AuthoritySourceRecord,
+    AuthorityWeight,
+    InstrumentType,
+    SourceStatus,
+)
 from opencontractserver.llms.tools.core_tools.text_document_import import (
     create_or_update_text_document,
 )
@@ -156,6 +162,85 @@ class ReplaceTests(ReplacementCase):
         document = self.current("/documents/DGCL_145").document
         self.assertEqual(document.txt_extract_file.read(), b"New law")
         self.assertEqual(len(self.paths()), 2)
+
+    def refresh(self, user, text, title="Lease.txt"):
+        result = AuthorityCorpusBootstrapper().bootstrap(
+            creator_id=user.pk,
+            corpus_title="",
+            corpus_id=self.corpus.pk,
+            sections=[AuthoritySection("dgcl:145", title, text)],
+        )
+        return result["document_ids"][0]
+
+    def test_a_section_is_not_filed_over_a_document_with_its_title(self):
+        """Nor does it leave its key there, also when both say the same."""
+        for text in ("Draft", "Law"):
+            with self.subTest(text=text):
+                section = self.refresh(self.editor, text)
+                self.assertNotEqual(section, self.first.pk)
+                self.assertEqual(self.current().document, self.first)
+                self.first.refresh_from_db()
+                self.assertNotIn("canonical_key", self.first.custom_meta or {})
+                self.assertEqual(self.first.txt_extract_file.read(), b"Draft")
+        # The second time it found its own, by the key.
+        self.assertEqual(
+            self.paths(), {PATH: "owner", "/documents/Lease_1.txt": "editor"}
+        )
+
+    def test_a_section_that_lost_its_key_is_found_by_its_title(self):
+        section = self.refresh(self.editor, "Law", "DGCL 145")
+        Document.objects.filter(pk=section).update(custom_meta={})
+        self.assertEqual(self.refresh(self.editor, "Law", "DGCL 145"), section)
+        document = Document.objects.get(pk=section)
+        self.assertEqual(document.custom_meta["canonical_key"], "dgcl:145")
+
+    def file_record(self, user, number, text):
+        """Import one rich record. Returns what was done and the path of the document."""
+        record = AuthoritySourceRecord(
+            canonical_key=f"dgcl:{number}",
+            title=f"DGCL {number}",
+            source_url=f"https://example.gov/{number}",
+            source_identifier=str(number),
+            publisher="Example Authority",
+            jurisdiction="us-test",
+            authority_type="regulation",
+            instrument_type=InstrumentType.REGULATION,
+            issued_date=None,
+            effective_from=None,
+            effective_until=None,
+            status=SourceStatus.CURRENT,
+            authority_weight=AuthorityWeight.CONTROLLING,
+            parent_key=None,
+            version_label=None,
+            content=text.encode(),
+            mime_type="text/plain",
+            corpus_slug="deals",
+        )
+        result = AuthorityCorpusBootstrapper().bootstrap(
+            creator_id=user.pk,
+            corpus_title="",
+            corpus_id=self.corpus.pk,
+            sections=[record],
+        )
+        (pk,) = result["document_ids"]
+        path = DocumentPath.objects.live(corpus=self.corpus, document=pk).get().path
+        return result["documents_created"], result["documents_updated"], path
+
+    def test_a_source_record_is_filed_next_to_the_document_of_someone_else(self):
+        path = "/documents/authorities/dgcl_145--145.txt"
+        filed = self.write(self.owner, "Draft", path)[0]
+        beside = "/documents/authorities/dgcl_145--145_1.txt"
+        self.assertEqual(self.file_record(self.editor, 145, "Law"), (1, 0, beside))
+        # After that it is found by its key, whoever imports it.
+        for user, text in ((self.editor, "New law"), (self.owner, "Newer law")):
+            self.assertEqual(self.file_record(user, 145, text), (0, 1, beside))
+        self.assertEqual(self.current(path).document, filed)
+        self.assertEqual(filed.txt_extract_file.read(), b"Draft")
+
+    def test_a_source_record_replaces_a_document_at_its_path_that_the_user_may(self):
+        path = "/documents/authorities/dgcl_146--146.txt"
+        self.write(self.owner, "Draft", path)
+        self.assertEqual(self.file_record(self.owner, 146, "Law"), (0, 1, path))
 
     @pytest.mark.usefixtures("enable_doc_processing_signals")
     def test_a_version_is_processed_for_whoever_added_it(self):

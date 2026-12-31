@@ -30,6 +30,7 @@ from django.db.models import Case, Q, When
 
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services.corpus_documents import CorpusDocumentService
+from opencontractserver.corpuses.services.paths import CorpusPathService
 from opencontractserver.corpuses.services.visibility import CorpusVisibilityService
 from opencontractserver.documents.models import Document
 from opencontractserver.enrichment import constants as C
@@ -39,7 +40,10 @@ from opencontractserver.enrichment.authority_sources import (
 )
 from opencontractserver.shared.QuerySets import is_live
 from opencontractserver.shared.services import BaseService
-from opencontractserver.shared.services.authorization.corpuses import active_paths
+from opencontractserver.shared.services.authorization.corpuses import (
+    active_paths,
+    can_replace_document,
+)
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.files import read_field_file_text
 
@@ -582,7 +586,8 @@ class AuthorityCorpusBootstrapper:
             # Match by key, falling back to title: a concurrent full-row save
             # from the document-processing pipeline can clobber a freshly
             # stamped custom_meta (lost update), so a re-run must recognise
-            # the document by title and restamp rather than re-import it.
+            # the document by title and restamp rather than re-import it. Any
+            # document can have that title, so it has to be the user's to replace.
             existing = self._find_by_key(user, corpus, sec.key) or self._find_by_title(
                 user, corpus, sec.heading
             )
@@ -705,10 +710,7 @@ class AuthorityCorpusBootstrapper:
 
         from django.core.files.base import ContentFile
 
-        from opencontractserver.constants.document_processing import (
-            DEFAULT_DOCUMENT_PATH_PREFIX,
-            TEXT_MIMETYPES,
-        )
+        from opencontractserver.constants.document_processing import TEXT_MIMETYPES
         from opencontractserver.documents.models import (
             IngestionSource,
             IngestionSourceCategory,
@@ -739,10 +741,9 @@ class AuthorityCorpusBootstrapper:
         stable_name = sanitize_corpus_filename(
             f"{record.canonical_key}--{record.source_identifier}{extension}"
         )
-        path = (
-            current_path
-            if current_path is not None
-            else f"{DEFAULT_DOCUMENT_PATH_PREFIX}/authorities/{stable_name}"
+        # Next to a document that has the path already and is not the user's to replace.
+        path = current_path or CorpusPathService.resolve_default_import_path(
+            corpus, f"authorities/{stable_name}", user, record.title
         )
 
         existing_meta = dict(existing.custom_meta or {}) if existing else {}
@@ -793,8 +794,9 @@ class AuthorityCorpusBootstrapper:
             skip_if_unchanged=True,
             record_metadata_event=True,
             # ``bootstrap`` requires UPDATE on the corpus. Its keyed sources are
-            # the bootstrapper's to refresh, whoever imported them last.
-            require_update=False,
+            # the bootstrapper's to refresh, whoever imported them last. Without the
+            # key, what is at the path is a document like any other.
+            require_update=existing is None,
         )
 
         # Providers already performed deterministic extraction for gate
@@ -1172,11 +1174,18 @@ class AuthorityCorpusBootstrapper:
 
     @staticmethod
     def _find_by_title(user, corpus, title: str) -> Document | None:
-        return (
-            CorpusDocumentService.get_corpus_documents(user, corpus)
-            .filter(title=title)
-            .first()
+        """A document with this title that ``user`` may put a new version of.
+
+        The key says that a document is a section, whoever imported it. A title does not.
+        """
+        readable = CorpusDocumentService.get_corpus_documents(user, corpus)
+        paths = active_paths(corpus.pk).filter(
+            document__in=readable.filter(title=title)
         )
+        for path in paths.select_related("document").order_by("pk"):
+            if can_replace_document(user, path, attempt=False):
+                return path.document
+        return None
 
     @staticmethod
     def _live_path(document: Document, corpus: Corpus) -> str | None:
