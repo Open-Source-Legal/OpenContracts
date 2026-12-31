@@ -31,7 +31,7 @@ from .corpuses import (
     shown_in,
     without_deleted_documents,
 )
-from .sources import analysis_details, source_visible, visible_analyses_for
+from .sources import analyses_by_own_rights, analysis_details, source_visible
 from .standard import authorized_rows, readable_rows
 
 
@@ -124,7 +124,7 @@ def document_rows(
         rows = rows.filter(structural=structural)
     if not analysis_id:
         return rows.filter(analysis__isnull=True)
-    return rows.filter(analysis__in=visible_analyses_for(user).filter(pk=analysis_id))
+    return rows.filter(analysis__in=analyses_by_own_rights(user).filter(pk=analysis_id))
 
 
 def on_documents(documents) -> Q:

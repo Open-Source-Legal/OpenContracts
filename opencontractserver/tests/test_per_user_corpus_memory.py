@@ -23,9 +23,15 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from asgiref.sync import async_to_sync
 from django.contrib import admin
-from django.test import RequestFactory, TestCase, TransactionTestCase
+from django.test import (
+    RequestFactory,
+    TestCase,
+    TransactionTestCase,
+    override_settings,
+)
 from django.urls import reverse
 from django.utils import timezone
+from walls import barriers
 
 from config.websocket.consumers.unified_agent_conversation import (
     UnifiedAgentConsumer,
@@ -48,6 +54,7 @@ from opencontractserver.conversations.models import (
     ConversationTypeChoices,
     MessageTypeChoices,
 )
+from opencontractserver.conversations.services import ConversationService
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import DocumentPath
 from opencontractserver.llms import agents
@@ -378,6 +385,25 @@ class PersonalMemoryStaysInItsOwnersPrivateChat(DealRoomMemory):
         self.assertNotIn(
             ALICES_SECRET, self.agent_prompt(self.alice, conversation=public)
         )
+
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_a_chat_behind_a_wall_does_not_carry_them(self):
+        walled = self.chat(self.alice)
+        self.assertTrue(
+            ConversationService.is_private_chat_of(walled.pk, self.alice.pk)
+        )
+        barriers.screen("Deal", [self.alice], [walled])
+        self.assertFalse(
+            ConversationService.is_private_chat_of(walled.pk, self.alice.pk)
+        )
+
+    def test_only_the_person_who_started_it_has_a_private_chat(self):
+        own_chat = self.chat(self.alice)
+        admin_account = User.objects.create_superuser("site-admin", password="x")
+        for other in (self.bob, admin_account):
+            self.assertFalse(
+                ConversationService.is_private_chat_of(own_chat.pk, other.pk)
+            )
 
     def test_a_discussion_thread_does_not_carry_them(self):
         thread = Conversation.objects.create(

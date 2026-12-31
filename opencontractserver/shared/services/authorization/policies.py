@@ -49,7 +49,7 @@ from . import (
     notes,
     sources,
 )
-from .actions import INHERITED, VERBS, components
+from .actions import INHERITED, VERBS
 from .ethical_walls import fence, look_up_walls, walled
 from .roles import is_authority_admin, is_creator, owns, site_admin
 from .standard import authorized, holds, readable
@@ -138,9 +138,7 @@ def _remember_listed(user, model, pks, connection) -> None:
 
 def _changeable_by_own_rights(rows, user, action):
     """``holds`` for many rows."""
-    for needed in components(action):
-        rows = rows.filter(authorized(rows.model, user, needed))
-    return rows
+    return rows.filter(authorized(rows.model, user, action))
 
 
 # Creator and grants of the row itself decide who changes it.

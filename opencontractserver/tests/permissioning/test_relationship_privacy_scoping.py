@@ -172,7 +172,7 @@ class RelationshipServicePrivacyScopingTestCase(TestCase):
             self.rel_via_analysis.pk,
             listed,
             "group-granted source READ must unlock the listing "
-            "(source_visibility consults group object-permissions)",
+            "(sources.py consults group object-permissions)",
         )
         self.assertNotIn(self.rel_via_extract.pk, listed)
 
