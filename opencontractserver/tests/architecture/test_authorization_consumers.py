@@ -1,11 +1,10 @@
 """Prevent user-facing code from growing new access policies."""
 
-from collections import Counter, defaultdict
+from functools import partial
 
 import pytest
 
 from opencontractserver.shared.architecture_audit import (
-    GRAPHQL_DIR,
     inline_authorization,
     iter_authorization_consumers,
     iter_jobs_and_tools,
@@ -15,8 +14,8 @@ from opencontractserver.shared.architecture_audit import (
     lookups_without_policy,
     superuser_checks,
 )
+from opencontractserver.tests.architecture.listed import ROOT, assert_only
 
-ROOT = GRAPHQL_DIR.parents[1]
 BY_CREATOR = "Corpus by creator"
 
 # Fetched by id and checked in the lines that follow, by a rule that needs the
@@ -88,12 +87,8 @@ CHECKED_FOR_THE_USER = {
     f"{_TOOLS}/core_tools/notes.py::aadd_document_note": ["Document by id"],
     f"{_TOOLS}/core_tools/notes.py::update_document_note": ["Note by id"],
     f"{_TOOLS}/core_tools/notes.py::search_document_notes": ["Document by id"],
-    f"{_TOOLS}/moderation_tools.py::_moderate_thread": ["Conversation by id"],
-    f"{_TOOLS}/moderation_tools.py::delete_message": ["ChatMessage by id"],
-    f"{_TOOLS}/moderation_tools.py::add_thread_message": [
-        "AgentConfiguration by id",
-        "Conversation by id",
-    ],
+    f"{_TOOLS}/moderation_tools.py::_to_moderate": ["model by id"],
+    f"{_TOOLS}/moderation_tools.py::add_thread_message": ["AgentConfiguration by id"],
     # Checked by the lines that follow, or locked after the check.
     f"{_TOOLS}/core_tools/caml_article.py::_apply_caml_article_edit": ["Corpus by id"],
     f"{_TOOLS}/pydantic_ai_tools.py::_check_target_permissions": ["model by id"],
@@ -150,6 +145,9 @@ _CORPUSES = "opencontractserver/corpuses/services"
 _DOCUMENTS = "opencontractserver/documents"
 _ENRICHMENT = "opencontractserver/enrichment/services"
 _WORKERS = "opencontractserver/worker_uploads/services"
+_PIPELINE = "opencontractserver/pipeline"
+_COMMANDS = "opencontractserver/corpuses/management/commands"
+_POLICIES = "opencontractserver/shared/services/authorization"
 CHECKED_BY_THE_SERVICE = {
     # Checked by the lines before it.
     f"{_CORPUSES}/lifecycle.py::restore_document": ["Document by id"],
@@ -185,9 +183,6 @@ CHECKED_BY_THE_SERVICE = {
     ],
     f"{_CONVERSATIONS}/services/conversation_service.py::get_message_for_edit": [
         "ChatMessage by id"
-    ],
-    f"{_CONVERSATIONS}/services/conversation_service.py::is_private_chat_of": [
-        "Conversation by creator"
     ],
     f"{_CONVERSATIONS}/services/conversation_service.py::roll_back": [
         "ModerationAction by id"
@@ -255,6 +250,39 @@ CHECKED_BY_THE_SERVICE = {
     "opencontractserver/research/services/research_reports.py::get_to_cancel": [
         "ResearchReport by creator"
     ],
+    # The ingestion pipeline and the benchmarks. A task or a command names the row, and
+    # the user only owns what is made of it.
+    "opencontractserver/benchmarks/runner.py::_evaluate": ["Datacell by id"],
+    "opencontractserver/benchmarks/traversal_benchmark.py::run_one": ["Corpus by id"],
+    f"{_PIPELINE}/base/chunked_parser.py::reassemble_and_finalize": ["Document by id"],
+    f"{_PIPELINE}/base/file_converter.py::convert_document": ["Document by id"],
+    f"{_PIPELINE}/base/parser.py::save_parsed_data": ["Corpus by id", "Document by id"],
+    f"{_PIPELINE}/base/parser.py::_run_enrichment_stage": ["Document by id"],
+    f"{_PIPELINE}/enrichers/pdf_outline_enricher.py::_enrich_document_impl": [
+        "Document by id"
+    ],
+    **{
+        f"{_PIPELINE}/parsers/{parser}_parser.py::_parse_document_impl": [
+            "Document by id"
+        ]
+        for parser in ("docxodus", "liteparse", "llamaparse", "oc_markdown", "oc_text")
+    },
+    # An operator's command names the corpus.
+    f"{_COMMANDS}/install_domain_pack.py::_wire_consumer_agent": ["Corpus by id"],
+    # To give a row an address that its creator has not used yet.
+    "opencontractserver/corpuses/models.py::save": ["Corpus by creator"],
+    "opencontractserver/corpuses/models.py::get_or_create_personal_corpus": [
+        "cls by creator"
+    ],
+    f"{_DOCUMENTS}/models.py::save": ["Document by creator"],
+    # Policies. They answer for these rows.
+    f"{_POLICIES}/annotations.py::count_attached": ["Corpus by id"],
+    f"{_POLICIES}/annotations.py::creation_parents": ["Document by id"],
+    f"{_POLICIES}/corpus_actions.py::claim_agent_job": [
+        "CorpusActionExecution by creator"
+    ],
+    f"{_POLICIES}/corpuses.py::document_record_error": ["Corpus by id"],
+    f"{_POLICIES}/discussions.py::lost_threads": ["Conversation by creator"],
     # Counts what someone made: votes, uploads, running reports.
     f"{_CONVERSATIONS}/signals.py::update_user_reputation": ["ChatMessage by creator"],
     f"{_DOCUMENTS}/document_service.py::uploaded_by": ["Document by creator"],
@@ -283,6 +311,52 @@ def test_authorization_stays_in_services():
         for line, name in inline_authorization(path.read_text(encoding="utf-8"))
     ]
     assert not hits, f"Use BaseService or a named domain policy instead: {hits}"
+
+
+# Modules that ``iter_authorization_consumers`` leaves out, and that name a permission
+# primitive. Everything in ``shared/services/authorization`` may, and so may a
+# ``models.py`` that declares its grant tables.
+GRANT_TABLES = {"walls.models"}
+HOLDS_PRIMITIVES = {
+    # What the policies are built on, and what everybody else asks.
+    "opencontractserver/shared/Managers.py",
+    "opencontractserver/shared/user_can_mixin.py",
+    "opencontractserver/shared/services/base.py",
+    "opencontractserver/utils/permissioning.py",
+    # The audit trail, and who wrote it.
+    "opencontractserver/shared/access_events.py",
+    "opencontractserver/shared/audit_actor.py",
+    "opencontractserver/shared/refusals.py",
+    # The admin site shows grants, walls and the audit trail.
+    "opencontractserver/shared/admin.py",
+    "opencontractserver/users/admin.py",
+    # Commands that maintain them.
+    "opencontractserver/users/management/commands/prune_audit_trail.py",
+    "opencontractserver/users/management/commands/remove_unread_grants.py",
+    # Tells whoever uploaded a document that somebody else has published it.
+    "opencontractserver/corpuses/models.py",
+    # Works on the corpuses that the account it is given can read.
+    f"{_COMMANDS}/reconcile_authority_effective_date_states.py",
+}
+
+
+def test_every_other_module_with_a_permission_primitive_is_known():
+    asking = set(iter_authorization_consumers())
+    found = {
+        path.relative_to(ROOT).as_posix(): {name for _, name in hits}
+        for path in iter_production_modules()
+        if path not in asking
+        and (hits := list(inline_authorization(path.read_text(encoding="utf-8"))))
+    }
+    holders = {
+        where
+        for where, names in found.items()
+        if not where.startswith(f"{_POLICIES}/")
+        and not (where.endswith("/models.py") and names <= GRANT_TABLES)
+    }
+    new = sorted(holders - HOLDS_PRIMITIVES)
+    assert not new, f"Ask BaseService or a named domain policy instead: {new}"
+    assert holders == HOLDS_PRIMITIVES, "Take these out of HOLDS_PRIMITIVES"
 
 
 # These read the flag itself: they define the role, hand it out, or pick an account to
@@ -365,37 +439,26 @@ def test_guard_leaves_comparisons_of_rows_alone(source):
     assert not list(inline_authorization(source))
 
 
-def _assert_only(checked, paths, **options):
-    found: Counter[tuple[str, str]] = Counter()
-    lines = defaultdict(list)
-    for path in paths:
-        where = path.relative_to(ROOT).as_posix()
-        source = path.read_text(encoding="utf-8")
-        for line, function, what in lookups_without_policy(source, **options):
-            found[f"{where}::{function}", what] += 1
-            lines[f"{where}::{function}", what].append(f"{where}:{line}")
-    known = Counter((where, what) for where, whats in checked.items() for what in whats)
-    new = [
-        f"{what} at {' or '.join(lines[where, what])}" for where, what in found - known
-    ]
-    assert not new, (
-        "Fetch the row with BaseService.get_or_none, or with roles.owned_rows if it "
-        f"stays with its author: {new}"
-    )
-    assert not known - found, f"Take these out of the list: {list(known - found)}"
+BY_POLICY = (
+    "Fetch the row with BaseService.get_or_none, or with roles.owned_rows if it stays "
+    "with its author"
+)
+for_a_user = partial(lookups_without_policy, for_a_user=True)
 
 
 def test_requests_do_not_fetch_rows_by_creator_or_id_alone():
-    _assert_only(CHECKED_AFTER_LOOKUP, iter_request_modules())
+    assert_only(
+        CHECKED_AFTER_LOOKUP, iter_request_modules(), lookups_without_policy, BY_POLICY
+    )
 
 
 def test_tasks_and_tools_do_not_fetch_rows_by_creator_or_id_alone():
-    _assert_only(CHECKED_FOR_THE_USER, iter_jobs_and_tools(), for_a_user=True)
+    assert_only(CHECKED_FOR_THE_USER, iter_jobs_and_tools(), for_a_user, BY_POLICY)
 
 
 def test_services_account_for_each_row_they_fetch_by_creator_or_id_alone():
     """Checking a row is their work, so a new entry is fine once somebody has read it."""
-    _assert_only(CHECKED_BY_THE_SERVICE, iter_services(), for_a_user=True)
+    assert_only(CHECKED_BY_THE_SERVICE, iter_services(), for_a_user, BY_POLICY)
 
 
 @pytest.mark.parametrize(

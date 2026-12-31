@@ -201,6 +201,26 @@ class ExtractCellTests(NamesTestCase):
         self.assertEqual(self.cell.data, {"data": "Falcon"})
         self.assertEqual(self.cell.creator, self.owner)
 
+    def test_a_visitor_sees_metadata_and_not_the_cells_of_an_extract(self):
+        column = self.gid(self.column)
+        self.cell.corrected_data = {"data": "Kestrel"}
+        self.cell.save()
+        Corpus.objects.filter(pk=self.corpus.pk).update(is_public=True)
+        Document.objects.filter(pk=self.document.pk).update(is_public=True)
+        visitor = AnonymousUser()
+
+        def shown():
+            return execute_as(visitor, METADATA, **self.ids)[
+                "documentMetadataDatacells"
+            ]
+
+        self.assertEqual(shown(), [])
+        execute_as(
+            self.colleague, SET_METADATA, **self.ids, column=column, value="Acme"
+        )
+        self.assertEqual(len(shown()), 1)
+        self.assertNotIn("Kestrel", str(shown()))
+
     def test_a_second_value_replaces_the_first(self):
         for value in ("Acme", "Bolt"):
             execute_as(
