@@ -268,7 +268,10 @@ class MetadataService(BaseService):
             }
 
         filled_datacells = cls._shown(
-            user, corpus.metadata_schema, document_id=document_id
+            user,
+            corpus.metadata_schema,
+            document_id=document_id,
+            column__in=columns,  # Not one that was added since they were counted.
         ).exclude(data__value__isnull=True)
 
         filled_count = filled_datacells.count()

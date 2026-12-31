@@ -247,9 +247,6 @@ CHECKED_BY_THE_SERVICE = {
     "opencontractserver/feedback/services/user_feedback_service.py::_set_feedback": [
         "UserFeedback by creator"
     ],
-    "opencontractserver/research/services/research_reports.py::get_to_cancel": [
-        "ResearchReport by creator"
-    ],
     # The ingestion pipeline and the benchmarks. A task or a command names the row, and
     # the user only owns what is made of it.
     "opencontractserver/benchmarks/runner.py::_evaluate": ["Datacell by id"],

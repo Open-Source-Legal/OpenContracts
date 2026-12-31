@@ -52,8 +52,7 @@ from opencontractserver.research.constants import (
     RESEARCH_WORKSPACE_FOLDER,
 )
 from opencontractserver.research.models import ResearchReport
-from opencontractserver.shared.services.authorization import one_of
-from opencontractserver.shared.services.authorization.roles import authored
+from opencontractserver.shared.services.authorization.roles import authored, own_row
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import JobStatus, PermissionTypes
 
@@ -1337,8 +1336,9 @@ class ResearchReportService(BaseService):
     @classmethod
     def get_to_cancel(cls, user: Any, report_id: int) -> ResearchReport | None:
         """The user's own report, also when they can no longer read it."""
-        own = ResearchReport.objects.filter(creator=user)
-        return one_of(own, report_id, user, PermissionTypes.UPDATE)
+        return own_row(
+            ResearchReport.objects.all(), report_id, user, PermissionTypes.UPDATE
+        )
 
     @classmethod
     def request_cancel(cls, user: Any, report: ResearchReport) -> None:

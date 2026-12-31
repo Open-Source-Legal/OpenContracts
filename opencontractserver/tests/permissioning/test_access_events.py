@@ -16,6 +16,7 @@ from django.test import RequestFactory, TransactionTestCase
 from django.urls import reverse
 from walls.models import AuditEvent
 
+from opencontractserver.agents.models import AgentConfiguration
 from opencontractserver.agents.services import AgentConfigurationService
 from opencontractserver.analyzer.models import Analysis, Analyzer
 from opencontractserver.constants.permissioning import (
@@ -212,6 +213,24 @@ class PublicationTests(AccessEventCase):
             self.events("action", "content_type__model", "object_pk"),
             [(action, *about) for action in (MADE_PUBLIC, MADE_PRIVATE, MADE_PUBLIC)],
         )
+
+    def test_an_agent_that_somebody_else_has_just_opened(self):
+        """An older copy does not close it again."""
+        agent = AgentConfiguration.objects.create(
+            name="Helper",
+            system_instructions="Answer.",
+            scope="GLOBAL",
+            is_public=False,
+            creator=self.admin,
+        )
+        older = AgentConfiguration.objects.get(pk=agent.pk)
+        write = AgentConfigurationService
+        self.assertTrue(write.update_agent(self.admin, agent, is_public=True).ok)
+        self.assertTrue(write.update_agent(self.admin, older, name="Guide").ok)
+        self.assertTrue(write.update_agent(self.admin, older, is_public=True).ok)
+        agent.refresh_from_db()
+        self.assertEqual((agent.name, agent.is_public), ("Guide", True))
+        self.assertEqual(self.events("action"), [(MADE_PUBLIC,)])
 
     def test_an_analysis(self):
         analysis = Analysis.objects.create(

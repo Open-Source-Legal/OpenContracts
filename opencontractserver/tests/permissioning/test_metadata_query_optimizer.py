@@ -36,6 +36,7 @@ This test suite covers:
 """
 
 import logging
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
@@ -598,6 +599,21 @@ class MetadataServiceTestCase(TestCase):
         self.assertEqual(status["filled_fields"], 1)
         self.assertEqual(status["missing_fields"], 1)
         self.assertEqual(status["percentage"], 50.0)
+
+    def test_completion_status_counts_the_fields_it_has_listed(self):
+        """A field that is added and filled in meanwhile counts the next time."""
+        columns = MetadataService.get_corpus_metadata_columns(
+            self.owner, self.corpus.id
+        )
+        listed = list(columns)[:1]
+        with patch.object(
+            MetadataService, "get_corpus_metadata_columns", return_value=listed
+        ):
+            status = MetadataService.get_metadata_completion_status(
+                self.owner, self.doc1.id, self.corpus.id
+            )
+        assert status is not None
+        self.assertEqual((status["total_fields"], status["filled_fields"]), (1, 1))
 
     def test_completion_status_missing_required(self):
         """Should report missing required fields."""

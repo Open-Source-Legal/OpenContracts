@@ -19,9 +19,10 @@ import ast
 from collections.abc import Iterator
 
 from opencontractserver.shared.architecture_audit import (
+    _MANAGERS,
     _called,
     _functions,
-    _manager_chain,
+    _name,
 )
 
 Found = Iterator[tuple[int, str, str]]
@@ -116,31 +117,56 @@ def public_flag_writes(source: str) -> Found:
                 yield node.lineno, function, name
 
 
+def _relation_by_name(call: ast.Call) -> str | None:
+    """``extracted_datacells`` for ``getattr(row, "extracted_datacells")``."""
+    if _called(call) == "getattr" and len(call.args) > 1:
+        name = call.args[1]
+        if isinstance(name, ast.Constant) and name.value in _CELLS_OF:
+            return str(name.value)
+    return None
+
+
+def _query_of_cells(node: ast.AST) -> tuple[str | None, list[ast.AST]]:
+    """What a query of cells starts from, and the nodes from its end to there."""
+    way: list[ast.AST] = []
+    while isinstance(node, (ast.Call, ast.Attribute)):
+        way.append(node)
+        if isinstance(node, ast.Call):
+            relation = _relation_by_name(node)
+            if relation:
+                return relation, way
+            node = node.func
+        elif node.attr in _CELLS_OF:
+            return node.attr, way
+        elif node.attr in _MANAGERS:
+            return ("Datacell" if _name(node.value) == "Datacell" else None), way
+        else:
+            node = node.value
+    return None, way
+
+
 def cells_of_any_kind(source: str) -> Found:
     """Yield ``(lineno, function, how)`` for each query of cells that ignores ``extract``.
 
     ``Datacell`` holds the results of an extract, which can be private, and the metadata
     of a document, which is shown with it.
     """
-    continued = set()
+    seen: set[ast.AST] = set()
     for node, function in _in_functions(source):
-        if not isinstance(node, (ast.Call, ast.Attribute)):
+        if node in seen or not isinstance(node, ast.expr):
             continue
-        if isinstance(node, ast.Attribute):
-            if node.attr in _CELLS_OF:
-                yield node.lineno, function, node.attr
+        start, way = _query_of_cells(node)  # The whole query comes before its parts.
+        if start is None:
             continue
-        model, chain = _manager_chain(node)  # The outermost call comes first.
-        if model != "Datacell" or node in continued:
-            continue
-        continued.update(chain)
+        seen.update(way)
+        calls = [part for part in way if isinstance(part, ast.Call)]
         names = {
             name
-            for call in chain
+            for call in calls
             for inner in ast.walk(call)
             for name, _ in _named_values(inner)
         }
-        if _called(chain[-1]) != "none" and not any(
+        if not any(_called(call) == "none" for call in calls) and not any(
             name.partition("__")[0] in {"extract", "extract_id"} for name in names
         ):
-            yield node.lineno, function, "Datacell"
+            yield node.lineno, function, start

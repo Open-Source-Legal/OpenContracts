@@ -17,6 +17,7 @@ _AGENTS = "opencontractserver/agents/services/agent_configuration_service.py"
 _CORPUSES = "opencontractserver/corpuses/services"
 _COMMANDS = "opencontractserver/corpuses/management/commands"
 _ENRICHMENT = "opencontractserver/enrichment"
+_GRAPHQL = "config/graphql"
 _VISIBILITY = f"{_CORPUSES}/visibility.py"
 
 # Who may replace a document although ``can_replace_document`` would say no.
@@ -26,10 +27,6 @@ REPLACES_WITHOUT_ASKING = {
     # The description of a corpus belongs to the corpus, whoever wrote the last version.
     # UPDATE on the corpus is checked before.
     f"{_CORPUSES}/corpus_service.py::update_description": ["require_update"],
-    # A section of an authority, found by the key it was imported under. UPDATE on the
-    # corpus is checked before. A document that only has its title or path is checked.
-    f"{_ENRICHMENT}/authorities.py::bootstrap": ["require_update"],
-    f"{_ENRICHMENT}/authorities.py::_import_source_record": ["require_update"],
 }
 
 SETS_THE_FLAG = {
@@ -101,6 +98,14 @@ SETS_THE_FLAG = {
 
 _CELL_TASK = "opencontractserver/tasks/data_extract_tasks.py"
 CELLS_OF_ANY_KIND = {
+    # The connections of GraphQL show both kinds. ``DatacellType`` leaves out the cells
+    # that the viewer may not read.
+    f"{_GRAPHQL}/annotation_types.py::referencing_cells": ["referencing_cells"],
+    f"{_GRAPHQL}/document_types.py::extracted_datacells": ["extracted_datacells"],
+    f"{_GRAPHQL}/extract_types.py::extracted_datacells": ["extracted_datacells"] * 2,
+    f"{_GRAPHQL}/extract_queries.py::q_datacells": ["Datacell"],
+    f"{_GRAPHQL}/user_types.py::approved_cells": ["approved_cells"],
+    f"{_GRAPHQL}/user_types.py::rejected_cells": ["rejected_cells"],
     # The cell that the task was queued for, and no other.
     f"{_CELL_TASK}::_start_cell": ["Datacell"],
     f"{_CELL_TASK}::_save_record": ["Datacell"],
@@ -202,11 +207,18 @@ def test_the_guard_sees_flag_writes(source, expected):
         ("list(Datacell.objects.all())", ["Datacell"]),
         ("document.extracted_datacells.all()", ["extracted_datacells"]),
         ("annotation.referencing_cells.count()", ["referencing_cells"]),
+        ("show(document.extracted_datacells)", ["extracted_datacells"]),
+        ("getattr(self, 'extracted_datacells', None)", ["extracted_datacells"]),
+        ("getattr(self, 'approved_cells').all().first()", ["approved_cells"]),
         ("Datacell.objects.filter(document=document, extract=extract)", []),
         ("Datacell.objects.filter(column=column).filter(extract_id=pk)", []),
         ("Datacell.objects.filter(extract__isnull=True, **lookups)", []),
         ("Datacell.objects.filter(Q(extract__corpus=corpus))", []),
+        ("document.extracted_datacells.filter(extract__isnull=True)", []),
+        ("getattr(self, 'approved_cells').filter(extract=extract).count()", []),
+        ("document.extracted_datacells.none()", []),
         ("Datacell.objects.none()", []),
+        ("getattr(self, 'conversations', None)", []),
         ("Column.objects.filter(fieldset=fieldset)", []),
     ],
 )

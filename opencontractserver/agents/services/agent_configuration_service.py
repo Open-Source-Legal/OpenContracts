@@ -283,9 +283,6 @@ class AgentConfigurationService(BaseService):
             agent.avatar_url = avatar_url
         if is_active is not None:
             agent.is_active = is_active
-        changes_access = is_public is not None and is_public != agent.is_public
-        if is_public is not None:
-            agent.is_public = is_public
         # preferred_llm has explicit None semantics: ``None`` (the
         # default kwarg) means "no change", whereas ``clear_preferred_llm=True``
         # explicitly resets the override. This avoids the ambiguity of
@@ -298,10 +295,21 @@ class AgentConfigurationService(BaseService):
 
         from django.core.exceptions import ValidationError as DjangoValidationError
 
+        from opencontractserver.agents.models import AgentConfiguration
+
         try:
             with transaction.atomic():
+                # Somebody else may have changed the flag since ``agent`` was loaded.
+                # This must not change it back, and the audit trail says what changed.
+                stored = AgentConfiguration.objects.select_for_update().filter(
+                    pk=agent.pk
+                )
+                was_public = stored.values_list("is_public", flat=True).first()
+                if was_public is None:
+                    return ServiceResult.failure("Agent configuration not found")
+                agent.is_public = was_public if is_public is None else is_public
                 agent.save()
-                if changes_access:
+                if agent.is_public != was_public:
                     record_publication(agent)
         except DjangoValidationError as exc:
             message_dict = getattr(exc, "message_dict", None)
