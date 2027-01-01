@@ -83,8 +83,6 @@ CHECKED_FOR_THE_USER = {
         "Document by id",
     ],
     f"{_TOOLS}/core_tools/notes.py::get_notes_for_document_corpus": ["Document by id"],
-    f"{_TOOLS}/core_tools/notes.py::add_document_note": ["Document by id"],
-    f"{_TOOLS}/core_tools/notes.py::aadd_document_note": ["Document by id"],
     f"{_TOOLS}/core_tools/notes.py::update_document_note": ["Note by id"],
     f"{_TOOLS}/core_tools/notes.py::search_document_notes": ["Document by id"],
     f"{_TOOLS}/moderation_tools.py::_to_moderate": ["model by id"],

@@ -151,7 +151,7 @@ class LoginNameTests(NamesTestCase):
         self.assertEqual(context["pinned_by_username"], self.owner.slug)
         for shown in (
             get_message_content(message.pk, self.colleague.pk),
-            get_thread_messages(self.thread.pk)[0],
+            get_thread_messages(self.thread.pk, self.colleague.pk)[0],
         ):
             self.assertEqual(shown["creator_username"], self.owner.slug)
 

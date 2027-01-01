@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
+from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -249,30 +251,44 @@ def format_message(message: ChatMessage) -> dict:
     }
 
 
+def format_message_tree(messages: Iterable[ChatMessage]) -> list[dict]:
+    """Format the messages of a thread with their replies below them.
+
+    ``messages`` are all that the caller can read there, in the order to show them. A
+    reply to one that is not among them stands at the top, as in the app.
+    """
+    messages = list(messages)
+    readable = {message.pk for message in messages}
+    replies: defaultdict[int | None, list[ChatMessage]] = defaultdict(list)
+    for message in messages:
+        parent = message.parent_message_id
+        replies[parent if parent in readable else None].append(message)
+    return [format_message_with_replies(message, replies) for message in replies[None]]
+
+
 def format_message_with_replies(
-    message: ChatMessage, user, max_depth: int = 3, current_depth: int = 0
+    message: ChatMessage,
+    replies: Mapping[int | None, list[ChatMessage]],
+    max_depth: int = 3,
+    current_depth: int = 0,
 ) -> dict:
     """
     Format a message with its replies recursively.
 
-    Uses prefetched replies to avoid N+1 queries.
+    ``replies`` holds the replies to each message, by its ID.
     Limits recursion depth to prevent deeply nested structures.
     """
     formatted = format_message(message)
+    below = replies.get(message.pk, [])
 
     if current_depth >= max_depth:
         formatted["replies"] = []
-        formatted["has_more_replies"] = (
-            message.replies.exists() if hasattr(message, "replies") else False
-        )
+        formatted["has_more_replies"] = bool(below)
         return formatted
 
-    # Access prefetched replies (no additional queries if prefetched)
-    replies = list(message.replies.all()) if hasattr(message, "replies") else []
-
     formatted["replies"] = [
-        format_message_with_replies(reply, user, max_depth, current_depth + 1)
-        for reply in replies
+        format_message_with_replies(reply, replies, max_depth, current_depth + 1)
+        for reply in below
     ]
 
     return formatted

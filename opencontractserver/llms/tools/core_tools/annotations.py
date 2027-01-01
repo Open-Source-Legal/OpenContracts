@@ -66,7 +66,7 @@ def duplicate_annotations_with_label(
     # preserving the order of *annotation_ids*.
     annotations = list(
         Annotation.objects.filter(pk__in=annotation_ids).select_related(
-            "corpus", "document"
+            "corpus", "document", "created_by_analysis", "created_by_extract"
         )
     )
 
@@ -95,7 +95,8 @@ def duplicate_annotations_with_label(
                 )
                 label_cache[corpus.pk] = label
 
-            # Create the duplicate annotation.
+            # The copy is for the same readers: it keeps the analysis or extract that
+            # made the original.
             duplicate = Annotation.objects.create(
                 page=ann.page,
                 raw_text=ann.raw_text,
@@ -106,6 +107,8 @@ def duplicate_annotations_with_label(
                 document=ann.document,
                 corpus=corpus,
                 structural=ann.structural,
+                created_by_analysis=ann.created_by_analysis,
+                created_by_extract=ann.created_by_extract,
                 creator_id=creator_id,
             )
 

@@ -27,6 +27,11 @@ from django.utils import timezone
 from opencontractserver.constants.context_guardrails import (
     EPHEMERAL_CONTEXT_EXHAUSTION_RATIO,
 )
+from opencontractserver.constants.conversations import (
+    APPROVED_TEXT,
+    AWAITING_APPROVAL_TEXT,
+    REJECTED_TEXT,
+)
 from opencontractserver.conversations.models import (
     ChatMessage,
     Conversation,
@@ -321,11 +326,13 @@ class AgentConfig:
     # truncation.  Defaults are sourced from the constants module.
     compaction: CompactionConfig = field(default_factory=CompactionConfig)
 
-    # Transient flag set by resume_with_approval() so that sub-agent closures
-    # (e.g. ask_document_tool) can bypass nested approval gates after the user
-    # has already approved.  Safe to mutate: AgentConfig is instantiated
-    # per-request via UnifiedAgentFactory, never shared across sessions.
-    _approval_bypass_allowed: bool = False
+    # While resume_with_approval() carries out an approved call: the ``_``-prefixed
+    # arguments of it, which the person saw and the tool does not take.
+    # ask_document_tool finds there which call of its sub-agent was approved. It is
+    # no parameter of the tool, because the model fills those in.  Safe to mutate:
+    # AgentConfig is instantiated per-request via UnifiedAgentFactory, never shared
+    # across sessions.
+    _approved_metadata: dict[str, Any] = field(default_factory=dict)
 
     # Blocks the stack computes at agent-creation time (temporal grounding,
     # corpus memory, …) that belong at the *end* of the system prompt.
@@ -1072,15 +1079,17 @@ class CoreAgentBase(ABC):
         tool_args: dict[str, Any],
         tool_call_id: str | None = None,
         framework: str = "pydantic_ai",
+        timeline: list[Any] | None = None,
     ) -> None:
         """Mark an LLM message as *awaiting approval*.
 
         Adapters that implement dangerous or privileged tools can call this
-        one-liner instead of re-implementing the same bookkeeping.
+        one-liner instead of re-implementing the same bookkeeping. ``timeline`` is
+        what happened before the call.
         """
         await self.complete_message(
             llm_message_id,
-            content="Awaiting user approval for tool execution.",
+            content=AWAITING_APPROVAL_TEXT,
             metadata={
                 "state": MessageState.AWAITING_APPROVAL,
                 "pending_tool_call": {
@@ -1089,6 +1098,7 @@ class CoreAgentBase(ABC):
                     "tool_call_id": tool_call_id,
                 },
                 "framework": framework,
+                "timeline": timeline or [],
             },
         )
 
@@ -1324,6 +1334,18 @@ class CoreConversationManager:
         self._ephemeral_messages: list[SimpleNamespace] = []
         self._ephemeral_token_estimate: int = 0
         self._ephemeral_next_id: int = 1
+
+    def take_over(self, previous: "CoreConversationManager") -> None:
+        """Go on with the chat of ``previous``, if it is one that is saved nowhere.
+
+        An anonymous chat lives in the agent that it is with, so the next agent gets it
+        from there.
+        """
+        if self.conversation or previous.conversation:
+            return
+        self._ephemeral_messages = previous._ephemeral_messages
+        self._ephemeral_token_estimate = previous._ephemeral_token_estimate
+        self._ephemeral_next_id = previous._ephemeral_next_id
 
     @property
     def context_exhausted(self) -> bool:
@@ -1718,6 +1740,46 @@ class CoreConversationManager:
 
         message.data = data
         await message.asave()
+
+    async def record_decision(self, message: ChatMessage, approved: bool) -> bool:
+        """Record what a person decided about the tool call that ``message`` waits for.
+
+        The row changes only while it still waits. So if several decide at once, one
+        caller gets ``True`` and acts on it. The message is finished with that, before
+        the call is carried out: it shows the decision, whatever becomes of the process,
+        and the same call is not offered again.
+        """
+        now = timezone.now()
+        waiting = ChatMessage.objects.filter(
+            pk=message.pk, data__state=MessageState.AWAITING_APPROVAL
+        )
+        changed = await waiting.aupdate(
+            content=APPROVED_TEXT if approved else REJECTED_TEXT,
+            state=MessageState.COMPLETED,
+            modified=now,
+            data={
+                **(message.data or {}),
+                "state": (
+                    MessageState.COMPLETED if approved else MessageState.CANCELLED
+                ),
+                "approval_decision": "approved" if approved else "rejected",
+                "message_id": str(message.pk),
+                "completed_at": now.isoformat(),
+            },
+        )
+        return changed == 1
+
+    async def take_back_decision(self, message: ChatMessage) -> None:
+        """Let ``message`` wait again, because the approved call did not start.
+
+        ``message`` is as it was before ``record_decision``.
+        """
+        await ChatMessage.objects.filter(pk=message.pk).aupdate(
+            content=message.content,
+            state=message.state,
+            modified=timezone.now(),
+            data=message.data,
+        )
 
     async def cancel_message(self, message_id: int, reason: str = "Cancelled") -> None:
         """Cancel a placeholder message."""

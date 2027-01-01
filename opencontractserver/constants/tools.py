@@ -32,6 +32,21 @@ TOOL_ACTOR_IDENTITY_PARAMS = frozenset(
 
 
 # ---------------------------------------------------------------------------
+# What ``ask_document`` says about the call of its sub-agent that needs approval
+# ---------------------------------------------------------------------------
+# It adds these to its own arguments: the call that waits and the title of the
+# document, which the chat shows (``CorpusChat.tsx``), and the approved calls before
+# it, with their results. An argument with a leading underscore never reaches a tool.
+SUB_TOOL_NAME = "_sub_tool_name"
+SUB_TOOL_ARGUMENTS = "_sub_tool_arguments"
+SUB_TOOL_DOCUMENT = "_sub_tool_document"
+SUB_TOOLS_CARRIED_OUT = "_sub_tools_carried_out"
+
+# How what a tool says to the model begins when it did not work.
+TOOL_ERROR_PREFIX = "[Tool error]"
+
+
+# ---------------------------------------------------------------------------
 # Tools that change a document's entry in a corpus, and not the document
 # ---------------------------------------------------------------------------
 # A document's path and its summary belong to the corpus. Agents ask for this right

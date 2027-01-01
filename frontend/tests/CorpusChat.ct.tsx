@@ -666,7 +666,7 @@ test.beforeEach(async ({ page }) => {
             }
 
             // ask_document sub-tool approval (exercises sub-name remapping)
-            if (query.includes("ask document please")) {
+            if (query.includes("ask document")) {
               emit({
                 type: "ASYNC_START",
                 content: "",
@@ -680,8 +680,16 @@ test.beforeEach(async ({ page }) => {
                   pending_tool_call: {
                     name: "ask_document",
                     arguments: {
+                      document_id: 7,
+                      question: "Update the summary",
                       _sub_tool_name: "update_summary",
                       _sub_tool_arguments: { new_text: "hi" },
+                      _sub_tool_document: query.includes("without a title")
+                        ? ""
+                        : "Lease of 2024",
+                      _sub_tools_carried_out: [
+                        { name: "add_note", arguments: "{}", result: "{}" },
+                      ],
                     },
                   },
                 },
@@ -1863,6 +1871,35 @@ test.describe("CorpusChat", () => {
     // Inner tool name from _sub_tool_name is shown (NOT "ask_document")
     await expect(page.getByText("Tool: update_summary")).toBeVisible();
     await expect(page.getByText("Tool: ask_document")).not.toBeVisible();
+
+    // The document it is about, and nothing of the calls that were made before
+    await expect(page.getByText("Document: Lease of 2024")).toBeVisible();
+    await expect(page.getByRole("dialog")).not.toContainText("add_note");
+
+    await component.unmount();
+  });
+
+  test("ask_document sub-tool approval falls back to the document ID", async ({
+    mount,
+    page,
+  }) => {
+    const component = await mount(
+      <CorpusChatTestWrapper
+        mocks={[emptyConversationsMock, emptyConversationsMock]}
+        corpusId={TEST_CORPUS_ID}
+        forceNewChat
+      />
+    );
+
+    const input = page.locator("textarea").first();
+    await expect(input).toBeEnabled({ timeout: 20000 });
+
+    await input.fill("ask document without a title");
+    await page.keyboard.press("Enter");
+
+    await expect(page.getByText("Document: #7")).toBeVisible({
+      timeout: 10000,
+    });
 
     await component.unmount();
   });

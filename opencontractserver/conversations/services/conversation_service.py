@@ -11,7 +11,8 @@ from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django.db import transaction
-from django.db.models import QuerySet
+from django.db.models import Count, OuterRef, QuerySet, Subquery
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from opencontractserver.constants.conversations import MAX_MESSAGE_LENGTH
@@ -420,13 +421,17 @@ class ConversationService(BaseService):
             )
 
     @staticmethod
-    def is_private_chat_of(conversation_id: int, user_id: int) -> bool:
+    def is_private_chat_of(conversation_id: int | None, user_id: int) -> bool:
         """Whether a conversation is a chat that only ``user_id`` can read.
 
         True when the user created it, it is an agent chat (not a discussion
         thread), it is not public and nobody else has been granted access.
-        What an agent says there reaches no one but that user.
+        What an agent says there reaches no one but that user. ``None`` is a chat
+        that they are about to start, which begins like that.
         """
+        if conversation_id is None:
+            return True
+
         from opencontractserver.conversations.models import (
             Conversation,
             ConversationTypeChoices,
@@ -479,6 +484,42 @@ class ConversationService(BaseService):
             )
             .order_by("-is_pinned", "-created")
         )
+
+    @classmethod
+    def get_corpus_thread(
+        cls, user: Optional[Any], corpus_id: int, thread_id: Any
+    ) -> "Conversation | None":
+        """One of ``get_threads_for_corpus``, or ``None``."""
+        user = cls._normalize_user(user)
+        return cls.find(cls.get_threads_for_corpus(user, corpus_id), thread_id, user)
+
+    @classmethod
+    def get_messages(
+        cls, user: Optional[Any], conversation: Any
+    ) -> "QuerySet[ChatMessage]":
+        """The messages of a conversation that ``user`` can read, oldest first."""
+        from opencontractserver.conversations.models import ChatMessage
+
+        return (
+            cls.filter_visible(ChatMessage, cls._normalize_user(user))
+            .filter(conversation=conversation)
+            .order_by("created_at")
+        )
+
+    @classmethod
+    def with_message_counts(
+        cls, user: Optional[Any], rows: "QuerySet[Conversation]"
+    ) -> "QuerySet[Conversation]":
+        """``rows`` with the number of messages that ``user`` can read as
+        ``message_count``."""
+        counts = (
+            cls.get_messages(user, OuterRef("pk"))
+            .order_by()
+            .values("conversation")
+            .annotate(number=Count("pk"))
+            .values("number")
+        )
+        return rows.annotate(message_count=Coalesce(Subquery(counts), 0))
 
     @classmethod
     def get_corpus_conversation_counts(

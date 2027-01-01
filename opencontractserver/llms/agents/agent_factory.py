@@ -131,8 +131,6 @@ async def _may_receive_personal_memory(config) -> bool:
     conversation_id = getattr(config, "conversation_id", None) or getattr(
         getattr(config, "conversation", None), "id", None
     )
-    if conversation_id is None:
-        return True
 
     from opencontractserver.conversations.services import ConversationService
 

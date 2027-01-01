@@ -5,6 +5,7 @@ from typing import Any, Optional
 from asgiref.sync import sync_to_async
 
 from opencontractserver.annotations.models import Note, NoteRevision
+from opencontractserver.annotations.services import NoteService
 from opencontractserver.constants.truncation import MAX_NOTE_CONTENT_PREVIEW_LENGTH
 from opencontractserver.documents.models import Document
 from opencontractserver.shared.services import BaseService
@@ -15,6 +16,7 @@ from ._helpers import (
     _db_sync_to_async,
     _token_count,
     get_user_or_none,
+    require_user,
 )
 
 
@@ -219,21 +221,19 @@ def add_document_note(
     creator_id: int,
     corpus_id: int | None = None,
 ) -> Note:
-    """Create and return a new Note for a given document."""
+    """Create and return a new Note for a given document.
 
-    try:
-        Document.objects.get(pk=document_id)
-    except Document.DoesNotExist as exc:
-        raise ValueError(f"Document with id={document_id} does not exist.") from exc
-
-    note = Note.objects.create(
+    ``creator_id`` writes it. ``NoteService.create_note`` decides where they may.
+    """
+    note, error = NoteService.create_note(
+        require_user(creator_id, "add_document_note"),
         document_id=document_id,
         corpus_id=corpus_id,
         title=title,
         content=content,
-        creator_id=creator_id,
     )
-
+    if error:
+        raise ValueError(error)
     return note
 
 
@@ -246,23 +246,13 @@ async def aadd_document_note(
     corpus_id: int | None = None,
 ) -> dict[str, int]:
     """Create a new note for an agent and return its id as ``note_id``."""
-
-    from opencontractserver.annotations.models import Note
-    from opencontractserver.documents.models import Document
-
-    # Ensure the document exists first.
-    exists = await Document.objects.filter(pk=document_id).aexists()
-    if not exists:
-        raise ValueError(f"Document with id={document_id} does not exist.")
-
-    note = await Note.objects.acreate(
+    note = await sync_to_async(add_document_note)(
         document_id=document_id,
-        corpus_id=corpus_id,
         title=title,
         content=content,
         creator_id=creator_id,
+        corpus_id=corpus_id,
     )
-
     return {"note_id": note.pk}
 
 

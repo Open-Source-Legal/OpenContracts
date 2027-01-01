@@ -162,7 +162,7 @@ class TestGetThreadMessages(TestCase):
 
     def test_returns_messages_with_metadata(self):
         """Test that messages are returned with correct metadata."""
-        result = get_thread_messages(self.thread.id)
+        result = get_thread_messages(self.thread.id, self.user.id)
 
         self.assertEqual(len(result), 2)
         # Messages are ordered by created_at descending (newest first)
@@ -175,28 +175,21 @@ class TestGetThreadMessages(TestCase):
 
     def test_respects_limit_parameter(self):
         """Test that limit parameter restricts results."""
-        result = get_thread_messages(self.thread.id, limit=1)
+        result = get_thread_messages(self.thread.id, self.user.id, limit=1)
         self.assertEqual(len(result), 1)
 
-    def test_excludes_deleted_by_default(self):
-        """Test that soft-deleted messages are excluded by default."""
+    def test_excludes_deleted(self):
+        """Nobody reads a deleted message, whoever moderates the thread included."""
         self.msg1.soft_delete_message(self.user, reason="Test delete")
 
-        result = get_thread_messages(self.thread.id)
+        result = get_thread_messages(self.thread.id, self.user.id)
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0]["id"], self.msg2.id)
-
-    def test_includes_deleted_when_requested(self):
-        """Test that include_deleted=True includes soft-deleted messages."""
-        self.msg1.soft_delete_message(self.user, reason="Test delete")
-
-        result = get_thread_messages(self.thread.id, include_deleted=True)
-        self.assertEqual(len(result), 2)
 
     def test_raises_for_nonexistent_thread(self):
         """Test that ValueError is raised for non-existent thread."""
         with self.assertRaises(ValueError) as context:
-            get_thread_messages(999999)
+            get_thread_messages(999999, self.user.id)
         self.assertIn("does not exist", str(context.exception))
 
 

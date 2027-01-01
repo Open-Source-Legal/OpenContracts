@@ -4,6 +4,7 @@ import inspect
 import logging
 from collections.abc import Awaitable, Iterable
 from contextlib import nullcontext
+from dataclasses import dataclass
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -23,7 +24,10 @@ from opencontractserver.constants.context_guardrails import (
     DEFAULT_CONTEXT_WINDOW,
     MAX_TOOL_OUTPUT_CHARS,
 )
-from opencontractserver.constants.tools import MODERATION_TOOL_ACTIONS
+from opencontractserver.constants.tools import (
+    MODERATION_TOOL_ACTIONS,
+    TOOL_ERROR_PREFIX,
+)
 from opencontractserver.llms.context_guardrails import (
     CompactionConfig,
     truncate_tool_output,
@@ -300,7 +304,7 @@ async def _check_target_permissions(
                 )
         return ids
 
-    def require_moderator(model, pk, action=None):
+    def require_moderator(model, pk, action):
         row = model.objects.filter(pk=pk).first()
         thread = getattr(row, "conversation", row)
         message = None if row is thread else row
@@ -309,12 +313,9 @@ async def _check_target_permissions(
             or user is None
             or not thread.can_moderate(user, action, message)
         ):
-            if row is not None and action is not None:  # Else it is about reading.
+            if row is not None:
                 refused(user, row, changed_by(action))
             raise PermissionError("Only a moderator of the thread can do this")
-
-    if parameters.get("include_deleted") and parameters.get("thread_id"):
-        await sync_to_async(require_moderator)(Conversation, parameters["thread_id"])
 
     if scope is not None:
         # The model checks below leave some tools to their services. None of
@@ -674,6 +675,32 @@ class PydanticAIDependencies(BaseModel):
         return max(0, int(usable_tokens * CHARS_PER_TOKEN_ESTIMATE))
 
 
+@dataclass
+class ApprovedCall:
+    """One tool call that a person approved. The tool gets it as its context.
+
+    The tool calls ``start`` when it has made its checks and begins. Until then nothing
+    has happened, and the person can be asked again. After that they cannot.
+    """
+
+    name: str
+    arguments: dict[str, Any]
+    tool_call_id: str | None = None
+    deps: PydanticAIDependencies | None = None
+    started: bool = False
+
+    def start(self) -> None:
+        self.started = True
+
+
+def tool_error(name: str, error: object) -> str:
+    """What the model is told when a tool did not work, so that it can say so."""
+    return (
+        f"{TOOL_ERROR_PREFIX} {name} failed: {error}. "
+        "Please inform the user and suggest alternatives."
+    )
+
+
 class PydanticAIToolWrapper:
     """Modern Pydantic AI tool wrapper following latest patterns."""
 
@@ -876,6 +903,8 @@ class PydanticAIToolWrapper:
 
                 _maybe_raise(ctx, *args, **kwargs)
 
+                if isinstance(ctx, ApprovedCall):
+                    ctx.start()
                 result = await original_func(*args, **kwargs)
                 # Apply tool output truncation to prevent oversized
                 # returns from bloating the conversation context.
@@ -893,11 +922,7 @@ class PydanticAIToolWrapper:
                 # string so the LLM can inform the user gracefully instead
                 # of crashing the entire agent loop.  See issue #820.
                 logger.error(f"Error in tool {func_name}: {e}")
-                message = (
-                    f"[Tool error] {func_name} failed: {e}. "
-                    "Please inform the user and suggest alternatives."
-                )
-                return message, True
+                return tool_error(func_name, e), True
 
         # Set proper metadata
         async_wrapper.__name__ = func_name

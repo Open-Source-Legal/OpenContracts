@@ -9,13 +9,11 @@ from django.contrib.auth.models import AnonymousUser
 from django.test import SimpleTestCase, TestCase, TransactionTestCase
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
-from walls.models import AuditEvent
 
 from opencontractserver.agents.models import AgentActionResult, AgentConfiguration
 from opencontractserver.agents.services import AgentConfigurationService
 from opencontractserver.analyzer.models import Analysis, Analyzer
 from opencontractserver.annotations.models import Annotation, AnnotationLabel, Note
-from opencontractserver.constants.permissioning import WRITE_REFUSED
 from opencontractserver.constants.tools import MODERATION_TOOL_ACTIONS
 from opencontractserver.conversations.models import (
     ChatMessage,
@@ -365,7 +363,7 @@ class ToolTargetTests(TransactionTestCase):
                             "search_across_corpora", self.user, arguments, scope=scope
                         )
 
-    def test_deleted_messages_are_for_moderators(self):
+    def test_deleted_messages_are_closed_to_everyone(self):
         message = ChatMessage.objects.create(
             conversation=self.thread,
             creator=self.user,
@@ -375,20 +373,21 @@ class ToolTargetTests(TransactionTestCase):
         message.soft_delete_message(moderator=self.user, reason="Off topic")
         reader = User.objects.create_user(username="reader")
         grant(reader, self.corpus, [P.READ])
-        arguments = {"thread_id": self.thread.pk, "include_deleted": True}
-        with self.assertRaisesRegex(PermissionError, "moderator"):
-            self.call("get_thread_messages", reader, arguments)
-        # They wanted to read, so this is not for the audit trail.
-        self.assertFalse(AuditEvent.objects.filter(action=WRITE_REFUSED).exists())
-        self.assertEqual(
-            self.call("get_thread_messages", reader, {"thread_id": self.thread.pk}), []
-        )
-        listed = self.call("get_thread_messages", self.user, arguments)
-        self.assertEqual([row["content"] for row in listed], ["Removed text"])
-        # Everyone who reads the corpus reads the answer of a run.
+        arguments = {"thread_id": self.thread.pk}
         own = RunScope(self.corpus.pk, self.user.pk, self.user.pk, self.thread.pk)
+        for user, scope in ((reader, None), (self.user, None), (self.user, own)):
+            with self.subTest(user=user.username, scope=scope):
+                self.assertEqual(
+                    self.call("get_thread_messages", user, arguments, scope=scope), []
+                )
+        # Everyone who reads the corpus reads the answer of a run.
         with self.assertRaisesRegex(PermissionError, "deleted"):
-            self.call("get_thread_messages", self.user, arguments, scope=own)
+            self.call(
+                "search_corpus_documents",
+                self.user,
+                {"include_deleted": True},
+                scope=own,
+            )
 
     def test_a_refused_moderator_learns_nothing_about_the_thread(self):
         message = ChatMessage.objects.create(

@@ -177,4 +177,4 @@ class ToolWriteAuthorizationTests(TransactionTestCase):
                     ),
                 )
                 self.assertFalse(agent.agent_deps.skip_approval_gate)
-                self.assertFalse(agent.config._approval_bypass_allowed)
+                self.assertFalse(agent.config._approved_metadata)

@@ -136,7 +136,7 @@ class TestModerationTools(TestCase):
         msg2._skip_signals = True
         msg2.save()
 
-        messages = get_thread_messages(self.thread.id, limit=10)
+        messages = get_thread_messages(self.thread.id, self.user.id, limit=10)
 
         self.assertEqual(len(messages), 2)
         # Most recent first
@@ -155,7 +155,7 @@ class TestModerationTools(TestCase):
             msg._skip_signals = True
             msg.save()
 
-        messages = get_thread_messages(self.thread.id, limit=2)
+        messages = get_thread_messages(self.thread.id, self.user.id, limit=2)
         self.assertEqual(len(messages), 2)
 
     def test_get_message_content_returns_details(self):

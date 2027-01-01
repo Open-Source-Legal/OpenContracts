@@ -944,43 +944,37 @@ class TestFormatMessage(TestCase):
 class TestFormatMessageWithReplies(TestCase):
     """Tests for format_message_with_replies recursive formatter."""
 
-    def _make_msg(self, msg_id, content, replies=None):
+    def _make_msg(self, msg_id, content):
         msg = MagicMock()
-        msg.id = msg_id
+        msg.id = msg.pk = msg_id
         msg.content = content
         msg.msg_type = "human"
         msg.created_at = None
         msg.upvote_count = 0
         msg.downvote_count = 0
-
-        if replies is not None:
-            msg.replies.all.return_value = replies
-        else:
-            msg.replies.all.return_value = []
-
         return msg
 
     def test_no_replies(self):
         msg = self._make_msg(1, "Hello")
-        result = format_message_with_replies(msg, user=None)
+        result = format_message_with_replies(msg, {})
         self.assertEqual(result["id"], "1")
         self.assertEqual(result["replies"], [])
 
     def test_with_replies(self):
         reply = self._make_msg(2, "Reply")
-        msg = self._make_msg(1, "Parent", replies=[reply])
-        result = format_message_with_replies(msg, user=None)
+        msg = self._make_msg(1, "Parent")
+        result = format_message_with_replies(msg, {1: [reply]})
         self.assertEqual(len(result["replies"]), 1)
         self.assertEqual(result["replies"][0]["content"], "Reply")
 
     def test_max_depth_limits_recursion(self):
+        deeper_reply = self._make_msg(4, "Deeper")
         deep_reply = self._make_msg(3, "Deep")
-        deep_reply.replies.exists.return_value = True
+        reply = self._make_msg(2, "Reply")
+        msg = self._make_msg(1, "Parent")
+        replies = {1: [reply], 2: [deep_reply], 3: [deeper_reply]}
 
-        reply = self._make_msg(2, "Reply", replies=[deep_reply])
-        msg = self._make_msg(1, "Parent", replies=[reply])
-
-        result = format_message_with_replies(msg, user=None, max_depth=2)
+        result = format_message_with_replies(msg, replies, max_depth=2)
         # depth 0: msg, depth 1: reply, depth 2: should stop
         deep_result = result["replies"][0]["replies"][0]
         self.assertEqual(deep_result["replies"], [])

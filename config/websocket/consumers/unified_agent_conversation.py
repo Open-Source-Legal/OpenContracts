@@ -37,6 +37,7 @@ from typing import Any
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncWebsocketConsumer
 from django.conf import settings
+from django.db.models import QuerySet
 
 from config.ratelimit.decorators import check_ws_rate_limit
 from config.websocket.auth_handshake import AuthHandshakeMixin
@@ -62,6 +63,7 @@ from opencontractserver.llms.agents.core_agents import (
     ApprovalNeededEvent,
     ApprovalResultEvent,
     ContentEvent,
+    CoreConversationManager,
     ErrorEvent,
     FinalEvent,
     ResumeEvent,
@@ -126,11 +128,13 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
         # the lock until the displayed request has received its decision.
         self._approval_lock = asyncio.Lock()
         self._pending_approvals: dict[tuple[int, int], asyncio.Future] = {}
-        # Tracks whether the conductor was built with ``delegate_to_<slug>``
-        # tools on the previous turn.  Used to force a clean rebuild on the
-        # next turn-without-mentions so stale delegation tools don't leak
-        # into a turn the user didn't intend them for.
-        self._had_delegation_tools_last_turn: bool = False
+        # The ``delegate_to_<slug>`` tools that the agent was built with, for the
+        # turn that mentioned those agents. The next question gets an agent
+        # without them, so that they don't leak into a turn the user didn't
+        # intend them for.
+        self._delegation_tools: list[Any] = []
+        # What the agent was built for; see ``_agent_basis``.
+        self._built_for: tuple[int | None, bool] = (None, False)
         # Frames being handled in the background; see ``websocket_receive``.
         self._frame_tasks: set[asyncio.Task] = set()
         # Turns share ``self.agent`` and the conversation, so only one runs at
@@ -290,10 +294,11 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
 
     async def _validate_resource_permissions(self, user) -> bool:
         """
-        Whether the user may still read what this consumer is bound to.
+        Whether the user may still read what this consumer is bound to, and still
+        use the agent that the client asked for.
 
         AuthHandshakeMixin asks for every client frame and periodically, so
-        nothing is loaded and all checks share one trip to a database thread.
+        all checks share one trip to a database thread.
         """
         from opencontractserver.conversations.models import Conversation
 
@@ -306,12 +311,16 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
             )
             if pk is not None
         ]
+        # A default agent is picked again instead (``_has_agent_config``).
+        asked_for_agent = self.agent_config_id and self.agent_config is not None
 
-        def all_readable() -> bool:
+        def all_usable() -> bool:
             with deciding():
-                return all(BaseService.is_readable(*row, user) for row in bound)
+                return all(BaseService.is_readable(*row, user) for row in bound) and (
+                    not asked_for_agent or self._find_asked_for_agent(user) is not None
+                )
 
-        return await database_sync_to_async(all_readable)()
+        return await database_sync_to_async(all_usable)()
 
     # -------------------------------------------------------------------------
     #  Query param parsing
@@ -347,18 +356,32 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
     #  Agent configuration resolution
     # -------------------------------------------------------------------------
 
+    def _usable_agents(self, user) -> QuerySet[AgentConfiguration]:
+        """The agents that ``user`` may use in this chat: they can read them, and they
+        are switched on, and either global or of the corpus that this is about."""
+        agents = BaseService.filter_visible(AgentConfiguration, user)
+        return filter_by_scope(
+            agents.filter(is_active=True),
+            corpus_id=self.corpus_id,
+            document_id=self.document_id,
+        )
+
+    def _find_asked_for_agent(self, user) -> AgentConfiguration | None:
+        """The agent of the ``agent_id`` in the query string."""
+        return BaseService.find(self._usable_agents(user), self.agent_config_id, user)
+
     async def _resolve_agent_config(self) -> AgentConfiguration | None:
         """
         Resolve which agent configuration to use.
 
         Priority:
-        1. Explicit agent_id → use that agent, if the user may see it
+        1. Explicit agent_id → use that agent, if the user may use it here
         2. document_id present → default-document-agent
         3. corpus_id present → ``Corpus.default_agent``, else default-corpus-agent
 
-        The explicit-agent path starts from the visible agents, so a caller
-        can't load another user's private agent by guessing the pk. The default
-        agents are GLOBAL/active so the guard isn't load-bearing for paths 2/3.
+        The explicit-agent path starts from ``_usable_agents``, like a mention
+        does. The default agents are GLOBAL/active so the guard isn't load-bearing
+        for paths 2/3.
 
         ``Corpus.default_agent`` is consulted before the global slug so a
         corpus can carry its own default without every caller having to pass
@@ -369,21 +392,15 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
         is GLOBAL or scoped to this same corpus, so no cross-corpus leak is
         reachable through this path.
         """
-        # Priority 1: Explicit agent_id (visibility-gated)
+        # Priority 1: Explicit agent_id
         if self.agent_config_id:
-            user = self.current_user
-
-            def _visible_agent_lookup() -> AgentConfiguration | None:
-                agents = BaseService.filter_visible(AgentConfiguration, user)
-                return BaseService.find(
-                    agents.filter(is_active=True), self.agent_config_id, user
-                )
-
-            agent_config = await database_sync_to_async(_visible_agent_lookup)()
+            agent_config = await database_sync_to_async(self._find_asked_for_agent)(
+                self.current_user
+            )
             if agent_config is None:
                 logger.error(
                     f"[Session {self.session_id}] "
-                    f"Specified agent not found or not visible: {self.agent_config_id}"
+                    f"Specified agent cannot be used here: {self.agent_config_id}"
                 )
                 return None
             return agent_config
@@ -591,13 +608,18 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
             # It can outlive the message, and what ``dispatch`` stores of it.
             async with stored_afterwards():
                 try:
-                    if await self._may_write():
-                        await turn()
-                    else:
+                    if not await self._may_write():
                         await self._send_safe(
                             msg_type="SYNC_CONTENT",
                             data={"error": ConversationService.LOCKED},
                         )
+                    elif not await self._has_agent_config():
+                        await self._send_safe(
+                            msg_type="SYNC_CONTENT",
+                            data={"error": "No agent is available for this chat."},
+                        )
+                    else:
+                        await turn()
                 except Exception as e:
                     await self._report_frame_error(e)
 
@@ -612,6 +634,46 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
         return await database_sync_to_async(ConversationService.can_post)(
             self.scope["user"], self.conversation_id
         )
+
+    async def _may_have_personal_memory(self) -> bool:
+        """Whether nobody but the user reads what the agent says in this chat."""
+        if self.user_id is None:
+            return False
+        return await database_sync_to_async(ConversationService.is_private_chat_of)(
+            self.conversation_id, self.user_id
+        )
+
+    async def _has_agent_config(self) -> bool:
+        """Whether there is an agent to use. A default one can be switched off during
+        the chat, and then the next in line answers."""
+        default = None if self.agent_config_id else self.agent_config
+        if default is None:
+            return True
+        user = self.current_user
+
+        def still_usable() -> bool:
+            return self._usable_agents(user).filter(pk=default.pk).exists()
+
+        if await database_sync_to_async(still_usable)():
+            return True
+        config = await self._resolve_agent_config()
+        if config is None:
+            return False
+        self.agent_config = config
+        return True
+
+    async def _agent_basis(self) -> tuple[int | None, bool]:
+        """What an agent for this chat is built for: its configuration, and whether it
+        may have the personal memory of its user, which sharing the chat decides."""
+        config_id = getattr(self.agent_config, "pk", None)
+        return config_id, await self._may_have_personal_memory()
+
+    async def _agent_fits(self) -> bool:
+        """Whether the agent, which is kept between turns, can go on with this one.
+
+        One whose replacement could not be built does not, until that succeeds.
+        """
+        return self._built_for == await self._agent_basis()
 
     async def _answer_query(self, payload: dict[str, Any]) -> None:
         """Answer one user query, rebuilding the agent when the turn needs it."""
@@ -704,15 +766,15 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
             # threads the existing chat state through so we don't fork a
             # new conversation per turn.
             await self._initialize_agent(extra_tools=delegation_tools)
-            self._had_delegation_tools_last_turn = True
-        elif self.agent is None or self._had_delegation_tools_last_turn:
-            # Rebuild clean if either (a) we have no agent yet, or
-            # (b) the previous turn attached ``delegate_to_<slug>`` tools.
+        elif (
+            self.agent is None or self._delegation_tools or not await self._agent_fits()
+        ):
+            # Rebuild clean if (a) we have no agent yet, (b) the previous turn
+            # attached ``delegate_to_<slug>`` tools, or (c) the chat changed.
             # Without this, stale delegation tools would remain wired to
             # the conductor across turns the user did NOT intend them for,
             # letting the LLM silently invoke a previously-mentioned agent.
             await self._initialize_agent()
-            self._had_delegation_tools_last_turn = False
 
         # Check for context exhaustion (anonymous ephemeral sessions only)
         if (
@@ -785,12 +847,12 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
         logger.debug(f"[Session {self.session_id}] Initializing agent...")
 
         # Build kwargs for agent factory
+        basis = await self._agent_basis()
+        _, personal_memory = basis
+        previous = getattr(self.agent, "conversation_manager", None)
         agent_kwargs: dict[str, Any] = {
             "user_id": self.user_id,
-            # This is the user's own interactive chat, so their agent may
-            # carry their personal memory of the corpus. The factory still
-            # withholds it when the conversation is shared or public.
-            "personal_memory": True,
+            "personal_memory": personal_memory,
         }
 
         if self.conversation_id:
@@ -896,6 +958,14 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
             self.agent = await agents.for_corpus(**agent_kwargs, framework=framework)
         else:
             raise ValueError("No valid context for agent initialization")
+
+        self._delegation_tools = list(extra_tools or [])
+        self._built_for = basis
+        manager = getattr(self.agent, "conversation_manager", None)
+        if isinstance(manager, CoreConversationManager) and isinstance(
+            previous, CoreConversationManager
+        ):
+            manager.take_over(previous)
 
         # A rejected resume can create a replacement conversation. Pinned
         # replies and subsequent rebuilds must follow the manager's actual
@@ -1041,15 +1111,10 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
             return []
 
         user = self.current_user
-        corpus_id = self.corpus_id
-        document_id = self.document_id
 
         def _lookup() -> list[AgentConfiguration]:
-            qs = BaseService.filter_visible(AgentConfiguration, user).filter(
-                slug__in=slugs, is_active=True
-            )
-            scoped = filter_by_scope(qs, corpus_id=corpus_id, document_id=document_id)
-            by_slug = {a.slug: a for a in scoped}
+            usable = self._usable_agents(user).filter(slug__in=slugs)
+            by_slug = {a.slug: a for a in usable}
             ordered: list[AgentConfiguration] = []
             seen: set[str] = set()
             for slug in slugs:
@@ -1553,6 +1618,9 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
                 data={"error": "Agent not initialized for approval"},
             )
             return
+        if not await self._agent_fits():
+            # This is still the turn that the delegation tools were meant for.
+            await self._initialize_agent(extra_tools=self._delegation_tools)
 
         # Same VCR wrap as _stream_agent_response so the approval-resume
         # leg also replays cassette traffic when OC_LLM_VCR_MODE is set.

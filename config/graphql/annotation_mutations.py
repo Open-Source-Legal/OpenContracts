@@ -55,6 +55,7 @@ from opencontractserver.annotations.models import (
     Relationship,
     validate_link_url,
 )
+from opencontractserver.annotations.services import NoteService
 from opencontractserver.constants.annotations import (
     OC_CITY_LABEL_COLOR,
     OC_CITY_LABEL_DESCRIPTION,
@@ -1866,58 +1867,19 @@ def _mutate_CreateNote(
     # @login_required (graphql_jwt) — inlined; see _mutate_AddAnnotation.
     require_authenticated(info)
 
-    from opencontractserver.annotations.models import Note
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.documents.models import Document
-
     try:
-        user = info.context.user
-        document_pk = from_global_id(document_id)[1]
-
-        if corpus_id:
-            parents = creation_parents(user, from_global_id(corpus_id)[1], document_pk)
-            if parents is None:
-                raise Corpus.DoesNotExist
-            document, corpus = parents
-        else:
-            document = BaseService.get_or_none(
-                Document, document_pk, user, PermissionTypes.CREATE
-            )
-            if document is None:
-                raise Document.DoesNotExist
-            corpus = None
-
-        note_data = {
-            "document": document,
-            "corpus": corpus,
-            "title": title,
-            "content": content,
-            "creator": user,
-        }
-
-        # Handle optional parent note with IDOR-safe service-layer fetch.
-        if parent_id:
-            parent_pk = from_global_id(parent_id)[1]
-            parent_note = BaseService.get_or_none(Note, parent_pk, user)
-            if (
-                parent_note is None
-                or parent_note.document_id != document.pk
-                or parent_note.corpus_id != (corpus.pk if corpus else None)
-            ):
-                raise Note.DoesNotExist
-            note_data["parent"] = parent_note
-
-        # Create the note
-        note = Note.objects.create(**note_data)
-
+        note, error = NoteService.create_note(
+            info.context.user,
+            document_id=from_global_id(document_id)[1],
+            corpus_id=from_global_id(corpus_id)[1] if corpus_id else None,
+            parent_id=from_global_id(parent_id)[1] if parent_id else None,
+            title=title,
+            content=content,
+        )
+        if error:
+            return payload_cls(ok=False, message=error, obj=None)
         return payload_cls(ok=True, message="Note created successfully!", obj=note)
 
-    except Document.DoesNotExist:
-        return payload_cls(ok=False, message="Document not found.", obj=None)
-    except Corpus.DoesNotExist:
-        return payload_cls(ok=False, message="Corpus not found.", obj=None)
-    except Note.DoesNotExist:
-        return payload_cls(ok=False, message="Parent note not found.", obj=None)
     except Exception as e:
         logger.error(f"Error creating note: {e}")
         return payload_cls(

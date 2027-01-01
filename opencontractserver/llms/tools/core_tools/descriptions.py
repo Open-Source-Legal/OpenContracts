@@ -2,16 +2,22 @@
 
 from typing import Any
 
+from django.contrib.auth.models import AnonymousUser
+
 from opencontractserver.constants.truncation import (
     MAX_DESCRIPTION_RESPONSE_PREVIEW_LENGTH,
 )
-from opencontractserver.corpuses.models import CAML_ARTICLE_DOCUMENT_PATH_Q, Corpus
+from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
-from opencontractserver.shared.services.authorization.corpuses import active_paths
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.utils.text import truncate
 
-from ._helpers import _apply_ndiff_patch, _db_sync_to_async, require_user
+from ._helpers import (
+    _apply_ndiff_patch,
+    _db_sync_to_async,
+    get_user_or_none,
+    require_user,
+)
 
 # --------------------------------------------------------------------------- #
 # Corpus description helpers                                                  #
@@ -22,11 +28,12 @@ def get_corpus_description(
     corpus_id: int,
     truncate_length: int | None = None,
     from_start: bool = True,
+    user_id: int | None = None,
 ) -> str:
     """Return the latest markdown description for a corpus.
 
     Reads the body of the corpus's canonical ``Readme.CAML`` Document. Returns
-    ``""`` when the corpus has no CAML article yet.
+    ``""`` when the corpus has no CAML article that the user can read.
 
     Parameters
     ----------
@@ -36,25 +43,21 @@ def get_corpus_description(
         If provided, returns at most this many characters. Positive values only.
     from_start: bool
         If ``True`` truncates from the beginning; otherwise from the end.
+    user_id: int | None
+        Whom the answer is for, who must be able to read the corpus. ``None`` is an
+        anonymous visitor.
     """
+    from opencontractserver.corpuses.services import CorpusDocumentService
     from opencontractserver.corpuses.services.description_cache import (
         read_caml_body,
     )
 
-    try:
-        corpus = Corpus.objects.get(pk=corpus_id)
-    except Corpus.DoesNotExist as exc:
-        raise ValueError(f"Corpus with id={corpus_id} does not exist.") from exc
+    user = get_user_or_none(user_id) or AnonymousUser()
+    corpus = BaseService.get_or_none(Corpus, corpus_id, user)
+    if corpus is None:
+        raise ValueError(f"Corpus with id={corpus_id} does not exist.")
 
-    # NOTE (accepted risk): nobody is asked for here. This tool takes only
-    # ``corpus_id``, and an agent is only ever built for a corpus its user can
-    # already reach, so the description (a corpus-level README, not per-document
-    # data) is gated upstream. It must not be looked up as ``corpus.creator``, whose
-    # account may be deactivated while others go on working in the corpus.
-    # TODO(#1848): take the invoking user and look it up as them.
-    caml_doc = Document.objects.filter(
-        path_records__in=active_paths(corpus.pk).filter(CAML_ARTICLE_DOCUMENT_PATH_Q)
-    ).first()
+    caml_doc = CorpusDocumentService.get_corpus_caml_articles(user, corpus).first()
     if caml_doc is None:
         return ""
 
@@ -72,6 +75,7 @@ async def aget_corpus_description(
     corpus_id: int,
     truncate_length: int | None = None,
     from_start: bool = True,
+    user_id: int | None = None,
 ) -> str:
     """Async variant of :func:`get_corpus_description`.
 
@@ -83,6 +87,7 @@ async def aget_corpus_description(
         corpus_id=corpus_id,
         truncate_length=truncate_length,
         from_start=from_start,
+        user_id=user_id,
     )
 
 
@@ -133,7 +138,7 @@ def update_corpus_description(
         # Derive the "current" body from the canonical CAML read path so
         # the ndiff patch is applied to exactly what ``CorpusService``
         # would observe before writing.
-        current = get_corpus_description(corpus_id)
+        current = get_corpus_description(corpus_id, user_id=author.pk)
         new_content = _apply_ndiff_patch(current, diff_text)
 
     result = CorpusService.update_description(author, corpus, new_content or "")

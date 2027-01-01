@@ -109,11 +109,13 @@ class ArticleTestCase(TestCase):
         document = shown["readmeCamlDocument"]
         self.assertEqual([document["id"]] if document else [], ids)
         if document is None:
-            self.assertEqual(get_corpus_description(self.corpus.pk), "")
+            self.assertEqual(
+                get_corpus_description(self.corpus.pk, user_id=user.pk), ""
+            )
             return None
         text = found.get().txt_extract_file.read().decode()
         self.assertTrue(document["txtExtractFile"])
-        self.assertEqual(get_corpus_description(self.corpus.pk), text)
+        self.assertEqual(get_corpus_description(self.corpus.pk, user_id=user.pk), text)
         return text
 
     def texts(self) -> dict[str, str]:

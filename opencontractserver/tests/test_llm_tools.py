@@ -192,7 +192,7 @@ class TestLLMTools(TestCase):
 
     def test_get_corpus_description(self):
         """Should return the latest markdown description."""
-        desc = get_corpus_description(self.corpus.id)
+        desc = get_corpus_description(self.corpus.id, user_id=self.user.id)
         self.assertEqual(desc, self.updated_corpus_md)
 
     def test_update_corpus_description_no_change_returns_none(self):
@@ -1015,7 +1015,9 @@ class AsyncTestUpdateCorpusDescription(TransactionTestCase):
         self.assertEqual(version, 2)
 
         # The corpus markdown content now matches *new_content*.
-        latest_content = await aget_corpus_description(self.corpus.id)
+        latest_content = await aget_corpus_description(
+            self.corpus.id, user_id=self.user.id
+        )
         self.assertEqual(latest_content, new_content)
 
     async def test_aupdate_with_diff_text_creates_revision(self):
@@ -1028,7 +1030,7 @@ class AsyncTestUpdateCorpusDescription(TransactionTestCase):
             calculate_content_version,
         )
 
-        current = await aget_corpus_description(self.corpus.id)
+        current = await aget_corpus_description(self.corpus.id, user_id=self.user.id)
         new_content = current + "\nAnother line appended.\n"  # simple change
 
         diff_text = "".join(
@@ -1046,7 +1048,9 @@ class AsyncTestUpdateCorpusDescription(TransactionTestCase):
         self.assertIsNotNone(new_head)
         version = await sync_to_async(calculate_content_version)(new_head)
         self.assertEqual(version, 2)
-        latest_content = await aget_corpus_description(self.corpus.id)
+        latest_content = await aget_corpus_description(
+            self.corpus.id, user_id=self.user.id
+        )
         self.assertIn("Another line appended.", latest_content)
 
     async def test_aupdate_no_change_returns_none(self):
@@ -1151,7 +1155,7 @@ class AsyncTestUpdateCorpusDescription(TransactionTestCase):
         self.assertIsNotNone(new_head)
         version = await sync_to_async(calculate_content_version)(new_head)
         self.assertEqual(version, 10)
-        latest = await aget_corpus_description(self.corpus.id)
+        latest = await aget_corpus_description(self.corpus.id, user_id=self.user.id)
         self.assertEqual(latest, final_content)
 
 

@@ -7,34 +7,55 @@ These tests verify:
    agent level as ToolConfirmationRequired exceptions.
 2. Metadata (_sub_tool_name / _sub_tool_arguments) is preserved for the UI
    and stripped before tool execution.
-3. The config._approval_bypass_allowed flag is set only during post-approval
-   tool execution and cannot be manipulated by the LLM.
+3. config._approved_metadata is set only during post-approval tool execution
+   and cannot be manipulated by the LLM.
 4. Malformed approval events are handled gracefully.
-5. The resume_with_approval flow correctly bypasses sub-agent approval gates.
+5. One approval carries out the one call that the person saw.
 
 Uses TransactionTestCase and @pytest.mark.serial because async Django ORM
 calls require fresh database connections that do not work well with
 TestCase's transaction-based isolation.
 """
 
+import asyncio
 import inspect
+import json
 import types
 from dataclasses import dataclass, field
 from typing import Any, Literal
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from asgiref.sync import sync_to_async
+from asgiref.sync import async_to_sync, sync_to_async
 from django.contrib.auth import get_user_model
 from django.test import TransactionTestCase
+from pydantic_ai.messages import ToolReturnPart
+from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
+from opencontractserver.annotations.models import Note
+from opencontractserver.constants.context_guardrails import FINISHED_CALL_MAX_CHARS
+from opencontractserver.constants.conversations import (
+    APPROVED_TEXT,
+    AWAITING_APPROVAL_TEXT,
+)
+from opencontractserver.conversations.models import ChatMessage, Conversation
 from opencontractserver.corpuses.models import Corpus, CorpusGroup
 from opencontractserver.documents.models import Document
+from opencontractserver.llms import agents
 from opencontractserver.llms.agents.core_agents import (
+    ApprovalNeededEvent,
+    ApprovalResultEvent,
+    ErrorEvent,
+    FinalEvent,
     MessageState,
     UnifiedStreamEvent,
 )
+from opencontractserver.llms.agents.pydantic_ai_agents import PydanticAIDocumentAgent
 from opencontractserver.llms.exceptions import ToolConfirmationRequired
+from opencontractserver.llms.tools.tool_factory import CoreTool
+from opencontractserver.shared.services.authorization.corpus_actions import RunScope
+from opencontractserver.types.enums import PermissionTypes
+from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 User = get_user_model()
 
@@ -554,19 +575,19 @@ class TestNestedApprovalGates(TransactionTestCase):
         self.assertIn("question", captured_args)
 
     # ------------------------------------------------------------------
-    # Tests: config._approval_bypass_allowed lifecycle
+    # Tests: config._approved_metadata lifecycle
     # ------------------------------------------------------------------
 
-    async def test_bypass_flag_set_during_resume_and_reset_after(self):
-        """config._approval_bypass_allowed should be True during tool execution
-        in resume_with_approval and reset to False afterwards."""
+    async def test_approved_metadata_set_during_resume_and_reset_after(self):
+        """config._approved_metadata should hold the ``_``-prefixed arguments during
+        tool execution in resume_with_approval and be empty afterwards."""
         from opencontractserver.conversations.models import ChatMessage, Conversation
         from opencontractserver.llms.agents.agent_factory import (
             UnifiedAgentFactory,
         )
         from opencontractserver.llms.types import AgentFramework
 
-        bypass_values_during_execution = []
+        metadata_during_execution = []
 
         with patch(
             "opencontractserver.llms.agents.pydantic_ai_factory.PydanticAIAgent"
@@ -583,15 +604,17 @@ class TestNestedApprovalGates(TransactionTestCase):
             # inside the patch context.  Use a mutable container.
             agent_ref = [None]
 
-            async def _capture_bypass_tool(ctx, **kwargs):
-                bypass_values_during_execution.append(
-                    getattr(agent_ref[0].config, "_approval_bypass_allowed", "MISSING")
-                )
+            async def _capture_metadata_tool(ctx, **kwargs):
+                metadata_during_execution.append(agent_ref[0].config._approved_metadata)
                 return {"result": "done"}
 
             inst.toolsets = [
                 _fake_function_toolset(
-                    {"test_tool": types.SimpleNamespace(function=_capture_bypass_tool)}
+                    {
+                        "test_tool": types.SimpleNamespace(
+                            function=_capture_metadata_tool
+                        )
+                    }
                 )
             ]
             mock_agent_cls.return_value = inst
@@ -618,29 +641,24 @@ class TestNestedApprovalGates(TransactionTestCase):
                 "state": str(MessageState.AWAITING_APPROVAL),
                 "pending_tool_call": {
                     "name": "test_tool",
-                    "arguments": {"x": 1},
+                    "arguments": {"x": 1, "_sub_tool_name": "inner"},
                     "tool_call_id": "call-bypass-1",
                 },
             },
         )
 
-        # Verify bypass is False before
-        self.assertFalse(getattr(agent.config, "_approval_bypass_allowed", False))
+        self.assertEqual(agent.config._approved_metadata, {})
 
         events = []
         async for ev in agent.resume_with_approval(paused_msg.id, approved=True):
             events.append(ev)
 
-        # Verify bypass was True during tool execution
-        self.assertEqual(len(bypass_values_during_execution), 1)
-        self.assertTrue(bypass_values_during_execution[0])
+        self.assertEqual(metadata_during_execution, [{"_sub_tool_name": "inner"}])
+        self.assertEqual(agent.config._approved_metadata, {})
 
-        # Verify bypass is False after
-        self.assertFalse(getattr(agent.config, "_approval_bypass_allowed", False))
-
-    async def test_bypass_flag_reset_on_tool_error(self):
-        """config._approval_bypass_allowed should be reset to False even
-        if the tool raises an exception."""
+    async def test_approved_metadata_reset_on_tool_error(self):
+        """config._approved_metadata should be emptied even if the tool raises
+        an exception."""
         from opencontractserver.conversations.models import ChatMessage, Conversation
         from opencontractserver.llms.agents.agent_factory import (
             UnifiedAgentFactory,
@@ -689,18 +707,18 @@ class TestNestedApprovalGates(TransactionTestCase):
                 "state": str(MessageState.AWAITING_APPROVAL),
                 "pending_tool_call": {
                     "name": "exploding_tool",
-                    "arguments": {"x": 1},
+                    "arguments": {"x": 1, "_sub_tool_name": "inner"},
                     "tool_call_id": "call-explode-1",
                 },
             },
         )
 
-        # The error should propagate but bypass flag should still be reset
+        # The error should propagate but the metadata should still be reset
         with self.assertRaises(RuntimeError):
             async for _ev in agent.resume_with_approval(paused_msg.id, approved=True):
                 pass
 
-        self.assertFalse(getattr(agent.config, "_approval_bypass_allowed", False))
+        self.assertEqual(agent.config._approved_metadata, {})
 
     # ------------------------------------------------------------------
     # Tests: resume_with_approval wrapper_fn (config.tools) path
@@ -870,49 +888,59 @@ class TestNestedApprovalGates(TransactionTestCase):
         self.assertIn("question", param_names)
 
     # ------------------------------------------------------------------
-    # Tests: approval_bypass_allowed controls sub-agent skip
+    # Tests: the approval gate of the sub-agent
     # ------------------------------------------------------------------
 
-    async def test_bypass_flag_passes_to_sub_agent_factory(self):
-        """When config._approval_bypass_allowed is True (during resume),
-        the sub-agent should be created with skip_approval_gate=True."""
-        # Use normal events so ask_document completes without raising
-        normal_events = [
-            _FakeContentEvent(content="Answer."),
-            _FakeFinalEvent(content="Done.", sources=[], metadata={}),
-        ]
-        agent = await self._create_corpus_agent(sub_agent_events=normal_events)
+    async def test_sub_agent_keeps_its_gate_on_resume(self):
+        """After an approval the sub-agent is created with its approval gate, and
+        the approved call is carried out on it before it goes on."""
+        agent = await self._create_corpus_agent()
         ask_doc_fn = self._get_ask_doc(agent)
+        sub_agent = MagicMock()
+        made = []
+
+        async def execute(call):
+            call.start()
+            made.append((call.name, call.arguments))
+            return {"version": 2}
+
+        sub_agent.execute_approved_call = execute
+        sub_agent.stream = MagicMock(
+            side_effect=_MockSubAgent(
+                [
+                    _FakeContentEvent(content="Answer."),
+                    _FakeFinalEvent(content="Done.", sources=[], metadata={}),
+                ]
+            ).stream
+        )
 
         with patch(
-            _AGENTS_API_FOR_DOC_PATCH,
-            new_callable=AsyncMock,
-            return_value=_MockSubAgent(normal_events),
+            _AGENTS_API_FOR_DOC_PATCH, new_callable=AsyncMock, return_value=sub_agent
         ) as mock_for_doc:
-            ctx = self._make_ctx()
-
-            # Simulate post-approval context
-            agent.config._approval_bypass_allowed = True
-            try:
-                await ask_doc_fn(
-                    ctx,
-                    document_id=self.document.id,
-                    question="Test",
-                )
-            finally:
-                agent.config._approval_bypass_allowed = False
-
-            mock_for_doc.assert_called_once()
-            call_kwargs = mock_for_doc.call_args
-            self.assertTrue(
-                call_kwargs.kwargs.get("skip_approval_gate", False),
-                "Sub-agent should be created with skip_approval_gate=True "
-                "when config._approval_bypass_allowed is True",
+            agent.config._approved_metadata = {
+                "_sub_tool_name": "update_document_summary",
+                "_sub_tool_arguments": {"new_content": "test"},
+            }
+            result = await ask_doc_fn(
+                self._make_ctx(), document_id=self.document.id, question="Test"
             )
 
+        self.assertIs(mock_for_doc.call_args.kwargs["skip_approval_gate"], False)
+        self.assertEqual(made, [("update_document_summary", {"new_content": "test"})])
+        (prompt,) = sub_agent.stream.call_args.args
+        self.assertTrue(prompt.startswith("Test\n\nThe user approved"), prompt)
+        self.assertIn('{"version": 2}', prompt)
+        self.assertEqual(result["answer"], "Answer.")
+        self.assertEqual(
+            [entry["tool"] for entry in result["timeline"]],
+            ["update_document_summary"] * 2,
+        )
+        # An approval is used once.
+        self.assertNotIn("_sub_tool_name", agent.config._approved_metadata)
+
     async def test_normal_call_does_not_bypass(self):
-        """When config._approval_bypass_allowed is False (normal execution),
-        the sub-agent should be created with skip_approval_gate=False."""
+        """When nothing was approved (normal execution), the sub-agent should be
+        created with skip_approval_gate=False."""
         normal_events = [
             _FakeContentEvent(content="Answer."),
             _FakeFinalEvent(content="Done.", sources=[], metadata={}),
@@ -926,8 +954,6 @@ class TestNestedApprovalGates(TransactionTestCase):
             return_value=_MockSubAgent(normal_events),
         ) as mock_for_doc:
             ctx = self._make_ctx()
-
-            self.assertFalse(getattr(agent.config, "_approval_bypass_allowed", False))
 
             await ask_doc_fn(
                 ctx,
@@ -939,8 +965,7 @@ class TestNestedApprovalGates(TransactionTestCase):
             call_kwargs = mock_for_doc.call_args
             self.assertFalse(
                 call_kwargs.kwargs.get("skip_approval_gate", True),
-                "Sub-agent should be created with skip_approval_gate=False "
-                "when config._approval_bypass_allowed is not set",
+                "Sub-agent should be created with skip_approval_gate=False",
             )
 
     # ------------------------------------------------------------------
@@ -1085,3 +1110,432 @@ class TestNestedApprovalGates(TransactionTestCase):
             getattr(tool_fn, "requires_approval", False),
             "update_corpus_description wrapper should have requires_approval=True",
         )
+
+
+@pytest.mark.serial
+class ApprovedSubAgentCallTests(TransactionTestCase):
+    """A corpus agent and its document agent, both real, on scripted models."""
+
+    DESCRIBE = "update_document_description"
+    NOTE = "add_document_note"
+
+    def setUp(self):
+        self.user = User.objects.create_user("asker")
+        self.corpus = Corpus.objects.create(title="Leases", creator=self.user)
+        self.document, _, _ = self.corpus.import_content(
+            content=b"Rent is 10",
+            user=self.user,
+            path="/lease.txt",
+            filename="lease.txt",
+            file_type="text/plain",
+        )
+        Document.objects.filter(pk=self.document.pk).update(description="Original")
+        # What the document agent does in each of its runs, and was asked there.
+        self.runs: list[Any] = []
+        self.prompts: list[str] = []
+        # What the corpus agent hears from ``ask_document`` in the end.
+        self.told = ""
+
+    async def document_model(self, messages, info):
+        self.prompts.append(str(messages[-1].parts[-1].content))
+        step = self.runs.pop(0)
+        if isinstance(step, str):
+            yield step
+        else:
+            name, arguments = step
+            yield {0: DeltaToolCall(name, json.dumps(arguments))}
+
+    async def corpus_model(self, messages, info):
+        returned = [
+            part
+            for message in messages
+            for part in message.parts
+            if isinstance(part, ToolReturnPart)
+        ]
+        if returned:
+            self.told = str(returned[-1].content)
+            yield "Finished"
+        else:
+            arguments = {"document_id": self.document.pk, "question": "Describe it"}
+            yield {0: DeltaToolCall("ask_document", json.dumps(arguments))}
+
+    def model(self, function):
+        return patch(
+            "opencontractserver.llms.agents.pydantic_ai_agents.abuild_agent_model",
+            return_value=FunctionModel(stream_function=function),
+        )
+
+    def corpus_agent(self, **options):
+        with self.model(self.corpus_model):
+            return async_to_sync(agents.for_corpus)(
+                corpus=self.corpus, user_id=self.user.pk, persist=True, **options
+            )
+
+    def start(self, *runs, **options):
+        """Ask the corpus agent, and return the event that waits for approval."""
+        self.runs = list(runs)
+        self.agent = self.corpus_agent(**options)
+        return self.run_agent(self.agent.stream("Describe the lease"))[-1]
+
+    def decide(self, event, approved=True):
+        return self.run_agent(
+            self.agent.resume_with_approval(event.llm_message_id, approved)
+        )
+
+    def run_agent(self, events):
+        async def collect():
+            return [event async for event in events]
+
+        with self.model(self.document_model):
+            return async_to_sync(collect)()
+
+    def shown(self, event):
+        """What the chat shows to the person who decides (``CorpusChat.tsx``)."""
+        self.assertIsInstance(event, ApprovalNeededEvent)
+        call = event.pending_tool_call
+        self.assertEqual(call["name"], "ask_document")
+        self.assertEqual(
+            call["arguments"]["_sub_tool_document"],
+            Document.objects.get(pk=self.document.pk).title,
+        )
+        return (
+            call["arguments"]["_sub_tool_name"],
+            call["arguments"]["_sub_tool_arguments"],
+        )
+
+    def description(self):
+        return Document.objects.get(pk=self.document.pk).description
+
+    def state(self, event):
+        data = ChatMessage.objects.get(pk=event.llm_message_id).data
+        return data["state"], data.get("approval_decision")
+
+    def test_each_approval_carries_out_the_call_that_was_shown(self):
+        describe = (self.DESCRIBE, {"new_description": "A lease"})
+        note = (self.NOTE, {"title": "Rent", "content": "Rent is 10"})
+        first = self.start(describe, note, "Described")
+        self.assertEqual(self.shown(first), describe)
+        self.assertEqual(self.description(), "Original")
+
+        second = self.decide(first)[-1]
+        self.assertEqual(self.description(), "A lease")
+        self.assertEqual(self.state(first), (MessageState.COMPLETED, "approved"))
+        self.assertNotEqual(second.llm_message_id, first.llm_message_id)
+        self.assertEqual(self.shown(second), note)
+        self.assertEqual(self.state(second), (MessageState.AWAITING_APPROVAL, None))
+        self.assertFalse(Note.objects.exists())
+        timeline = ChatMessage.objects.get(pk=second.llm_message_id).data["timeline"]
+        self.assertEqual([entry["tool"] for entry in timeline], [self.DESCRIBE] * 2)
+
+        Document.objects.filter(pk=self.document.pk).update(description="By hand")
+        answer = self.decide(second)[-1]
+        self.assertIsInstance(answer, FinalEvent)
+        self.assertEqual(answer.content, "Finished")
+        self.assertEqual(Note.objects.get().content, "Rent is 10")
+        self.assertEqual(self.description(), "By hand")
+        self.assertEqual(self.state(second), (MessageState.COMPLETED, "approved"))
+
+        # The document agent starts over each time, and is told what is done.
+        self.assertEqual(self.prompts[0], "Describe it")
+        for prompt, done in (
+            (self.prompts[1], [self.DESCRIBE]),
+            (self.prompts[2], [self.DESCRIBE, self.NOTE]),
+        ):
+            self.assertTrue(prompt.startswith("Describe it\n\nThe user approved"))
+            self.assertEqual(
+                [name for name in (self.DESCRIBE, self.NOTE) if name in prompt], done
+            )
+
+    def test_the_same_tool_with_other_arguments_asks_again(self):
+        other = (self.DESCRIBE, {"new_description": "Something else"})
+        first = self.start((self.DESCRIBE, {"new_description": "A lease"}), other)
+        second = self.decide(first)[-1]
+        self.assertEqual(self.shown(second), other)
+        rejected = self.decide(second, approved=False)[-1]
+        self.assertEqual(rejected.metadata["approval_decision"], "rejected")
+        self.assertEqual(self.description(), "A lease")
+
+    def test_an_approval_does_not_replace_the_right_to_write(self):
+        reader = User.objects.create_user("reader")
+        for row, rights in (
+            (self.corpus, [PermissionTypes.READ, PermissionTypes.UPDATE]),
+            (self.document, [PermissionTypes.CRUD]),
+        ):
+            set_permissions_for_obj_to_user(reader, row, rights)
+        self.user = reader
+        first = self.start((self.DESCRIBE, {"new_description": "A lease"}))
+        set_permissions_for_obj_to_user(reader, self.document, [PermissionTypes.READ])
+        with self.assertRaisesRegex(PermissionError, "WRITE"):
+            self.decide(first)
+        self.assertEqual(self.description(), "Original")
+        self.assertEqual(self.state(first), (MessageState.AWAITING_APPROVAL, None))
+
+    def test_an_approval_is_used_once_if_the_sub_agent_is_interrupted(self):
+        first = self.start((self.DESCRIBE, {"new_description": "A lease"}))
+
+        async def interrupted(agent, question):
+            raise PermissionError("Interrupted")
+            yield
+
+        with (
+            patch.object(PydanticAIDocumentAgent, "stream", interrupted),
+            self.assertRaisesRegex(PermissionError, "Interrupted"),
+        ):
+            self.decide(first)
+        self.assertEqual(self.description(), "A lease")
+        self.assertEqual(self.state(first), (MessageState.COMPLETED, "approved"))
+        self.assertEqual(self.decide(first), [])
+
+    def test_another_agent_does_not_repeat_the_call_while_the_sub_agent_goes_on(self):
+        first = self.start((self.NOTE, {"title": "Rent", "content": "Ten"}))
+        other = self.corpus_agent(conversation_id=self.agent.get_conversation_id())
+
+        async def goes_on(agent, question):
+            repeated = other.resume_with_approval(first.llm_message_id, True)
+            self.assertEqual([event async for event in repeated], [])
+            yield FinalEvent(content="Noted", accumulated_content="Noted")
+
+        with patch.object(PydanticAIDocumentAgent, "stream", goes_on):
+            self.assertIsInstance(self.decide(first)[-1], FinalEvent)
+        self.assertEqual(Note.objects.count(), 1)
+
+    def test_the_answer_says_what_was_done_before_the_sub_agent_stopped(self):
+        async def stopped(agent, question):
+            raise RuntimeError("model unavailable")
+            yield
+
+        async def reported(agent, question):
+            yield ErrorEvent(error="model unavailable", content="Error")
+
+        for stream in (stopped, reported):
+            with self.subTest(stream=stream.__name__):
+                first = self.start((self.DESCRIBE, {"new_description": "A lease"}))
+                with patch.object(PydanticAIDocumentAgent, "stream", stream):
+                    answer = self.decide(first)[-1]
+                self.assertEqual(answer.content, "Finished")
+                self.assertEqual(self.description(), "A lease")
+                result = json.loads(self.told)["result"]
+                self.assertIn("model unavailable", result["answer"])
+                self.assertEqual(
+                    [entry["tool"] for entry in result["timeline"]], [self.DESCRIBE] * 2
+                )
+                Document.objects.update(description="Original")
+
+    def test_the_sub_agent_hears_how_an_approved_call_went(self):
+        first = self.start((self.NOTE, {"title": "Rent", "content": "Ten"}), "Sorry")
+        with patch(
+            "opencontractserver.llms.agents.pydantic_ai_agents.aadd_document_note",
+            side_effect=ValueError("the title is too long"),
+        ):
+            self.assertIsInstance(self.decide(first)[-1], FinalEvent)
+        self.assertIn("Each result says how it went", self.prompts[-1])
+        self.assertIn("the title is too long", self.prompts[-1])
+        self.assertFalse(Note.objects.exists())
+
+    def test_long_calls_are_repeated_in_part_and_carried_out_in_full(self):
+        text = "Rent is 10. " * FINISHED_CALL_MAX_CHARS
+        note = (self.NOTE, {"title": "Rent", "content": text})
+        describe = (self.DESCRIBE, {"new_description": "A lease"})
+        first = self.start(note, describe)
+        self.assertEqual(self.shown(first), note)
+        second = self.decide(first)[-1]
+        self.assertEqual(Note.objects.get().content, text)
+        (done,) = second.pending_tool_call["arguments"]["_sub_tools_carried_out"]
+        self.assertEqual(len(done["arguments"]), FINISHED_CALL_MAX_CHARS)
+        self.assertLess(len(self.prompts[-1]), 2 * FINISHED_CALL_MAX_CHARS)
+
+    def test_the_sub_agent_keeps_the_limits_of_the_run_after_an_approval(self):
+        scope = RunScope(self.corpus.pk, self.user.pk, self.user.pk)
+        describe = (self.DESCRIBE, {"new_description": "A lease"})
+        first = self.start(describe, "Described", run_scope=scope)
+        with patch.object(
+            PydanticAIDocumentAgent, "create", wraps=PydanticAIDocumentAgent.create
+        ) as create:
+            self.decide(first)
+        self.assertEqual(self.description(), "A lease")
+        self.assertEqual(create.call_args.kwargs["run_scope"], scope)
+
+    def test_a_decision_that_nobody_acted_on_can_be_made_again(self):
+        """The connection closes between the decision and the call."""
+        first = self.start((self.DESCRIBE, {"new_description": "A lease"}), "Described")
+
+        async def leave():
+            events = self.agent.resume_with_approval(first.llm_message_id, True)
+            self.assertIsInstance(await anext(events), ApprovalResultEvent)
+            await events.aclose()
+
+        before = ChatMessage.objects.get(pk=first.llm_message_id)
+        async_to_sync(leave)()
+        after = ChatMessage.objects.get(pk=first.llm_message_id)
+        for name in ("content", "state", "data"):
+            self.assertEqual(getattr(after, name), getattr(before, name))
+        self.assertEqual(self.description(), "Original")
+        self.decide(first)
+        self.assertEqual(self.description(), "A lease")
+
+
+@pytest.mark.serial
+class OneDecisionTests(TransactionTestCase):
+    """Two agents have the same conversation, as in two tabs of a browser."""
+
+    def setUp(self):
+        self.user = User.objects.create_user("asker")
+        self.corpus = Corpus.objects.create(title="Leases", creator=self.user)
+        self.chat = Conversation.objects.create(
+            creator=self.user, chat_with_corpus=self.corpus, conversation_type="chat"
+        )
+        self.calls: list[str] = []
+        self.running = asyncio.Event()
+        self.may_finish = asyncio.Event()
+
+        async def file_document(path: str) -> str:
+            """File the document."""
+            self.calls.append(path)
+            self.running.set()
+            await self.may_finish.wait()
+            return "Filed"
+
+        self.tool = CoreTool.from_function(file_document, requires_approval=True)
+
+    async def model(self, messages, info):
+        yield "Finished"
+
+    def agents(self, *tools):
+        with patch(
+            "opencontractserver.llms.agents.pydantic_ai_agents.abuild_agent_model",
+            return_value=FunctionModel(stream_function=self.model),
+        ):
+            return [
+                async_to_sync(agents.for_corpus)(
+                    corpus=self.corpus,
+                    user_id=self.user.pk,
+                    conversation_id=self.chat.pk,
+                    tools=list(tools),
+                )
+                for _ in range(2)
+            ]
+
+    def waiting(self, name="file_document"):
+        return ChatMessage.objects.create(
+            conversation=self.chat,
+            creator=self.user,
+            msg_type="LLM",
+            content=AWAITING_APPROVAL_TEXT,
+            data={
+                "state": MessageState.AWAITING_APPROVAL,
+                "pending_tool_call": {
+                    "name": name,
+                    "arguments": {"path": "/lease"},
+                    "tool_call_id": "call",
+                },
+            },
+        )
+
+    @staticmethod
+    async def decide(agent, message, approved):
+        return [
+            event async for event in agent.resume_with_approval(message.pk, approved)
+        ]
+
+    def decision(self, message):
+        message.refresh_from_db()
+        return message.data["state"], message.data.get("approval_decision")
+
+    def test_a_running_call_is_not_made_again(self):
+        """The message shows the decision from then on, and not only at the end."""
+        first, second = self.agents(self.tool)
+        message = self.waiting()
+
+        async def scenario():
+            task = asyncio.create_task(self.decide(first, message, True))
+            await asyncio.wait_for(self.running.wait(), 10)
+            for approved in (True, False):
+                self.assertEqual(await self.decide(second, message, approved), [])
+            shown = await sync_to_async(self.decision)(message)
+            self.assertEqual(shown, (MessageState.COMPLETED, "approved"))
+            self.assertEqual(message.content, APPROVED_TEXT)
+            self.may_finish.set()
+            return await task
+
+        events = async_to_sync(scenario)()
+        self.assertEqual(events[-1].content, "Finished")
+        self.assertEqual(self.calls, ["/lease"])
+
+    def test_of_two_decisions_at_once_one_counts(self):
+        self.may_finish.set()
+        for decisions in ((True, True), (True, False), (False, False)):
+            with self.subTest(decisions=decisions):
+                self.calls.clear()
+                pair = self.agents(self.tool)
+                message = self.waiting()
+
+                async def scenario():
+                    both_read_it = asyncio.Barrier(2)
+                    for agent in pair:
+                        manager = agent.conversation_manager
+                        record = manager.record_decision
+
+                        async def together(*arguments, record=record):
+                            await both_read_it.wait()
+                            return await record(*arguments)
+
+                        manager.record_decision = together
+                    return await asyncio.gather(
+                        *(
+                            self.decide(agent, message, approved)
+                            for agent, approved in zip(pair, decisions)
+                        )
+                    )
+
+                answers = [events for events in async_to_sync(scenario)() if events]
+                self.assertEqual(len(answers), 1)
+                decision = answers[0][0].decision
+                self.assertEqual(self.decision(message)[1], decision)
+                self.assertEqual(
+                    self.calls, ["/lease"] if decision == "approved" else []
+                )
+
+    def test_a_cancelled_run_leaves_the_decision_if_the_call_had_started(self):
+        first, second = self.agents(self.tool)
+        message = self.waiting()
+
+        async def scenario():
+            task = asyncio.create_task(self.decide(first, message, True))
+            await asyncio.wait_for(self.running.wait(), 10)
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            return await self.decide(second, message, True)
+
+        self.assertEqual(async_to_sync(scenario)(), [])
+        self.assertEqual(self.decision(message), (MessageState.COMPLETED, "approved"))
+        self.assertEqual(self.calls, ["/lease"])
+
+    def test_a_tool_that_the_agent_does_not_have_is_reported(self):
+        message = self.waiting()
+        seen = []
+
+        async def model(messages, info):
+            seen.append(str(messages))
+            yield "I do not have that tool"
+
+        self.model = model
+        agent, _ = self.agents()
+        events = async_to_sync(self.decide)(agent, message, True)
+        self.assertEqual(events[-1].content, "I do not have that tool")
+        self.assertIn("does not have the tool any more", seen[-1])
+        self.assertEqual(self.decision(message), (MessageState.COMPLETED, "approved"))
+
+    def test_a_second_approval_keeps_its_question(self):
+        """After an approval the agent can ask for the next one. That message waits."""
+        self.may_finish.set()
+
+        async def asks_again(messages, info):
+            yield {0: DeltaToolCall("file_document", json.dumps({"path": "/annex"}))}
+
+        self.model = asks_again
+        agent, _ = self.agents(self.tool)
+        event = async_to_sync(self.decide)(agent, self.waiting(), True)[-1]
+        self.assertIsInstance(event, ApprovalNeededEvent)
+        message = ChatMessage.objects.get(pk=event.llm_message_id)
+        self.assertEqual(self.decision(message), (MessageState.AWAITING_APPROVAL, None))
+        self.assertEqual(message.content, AWAITING_APPROVAL_TEXT)

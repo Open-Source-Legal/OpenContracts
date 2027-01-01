@@ -58,9 +58,7 @@ def filter_by_scope(
     Call from a sync function or wrap the call in ``sync_to_async`` /
     ``database_sync_to_async`` when invoking from an async context —
     otherwise Django will raise ``SynchronousOnlyOperation`` deep in the
-    ORM with a confusing traceback.  The lone caller today is
-    ``_resolve_delegation_targets`` in the WebSocket consumer, which
-    already wraps the lookup in ``database_sync_to_async``.
+    ORM with a confusing traceback.
 
     Args:
         qs: Base queryset of ``AgentConfiguration`` rows (typically already

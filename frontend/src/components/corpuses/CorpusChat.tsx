@@ -452,11 +452,20 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
           case "ASYNC_APPROVAL_NEEDED":
             if (data?.pending_tool_call && data?.message_id) {
               // For sub-agent approvals (ask_document), show the inner
-              // tool name/args so the user understands what is being approved.
+              // tool name/args, and the document they are about, so the user
+              // understands what is being approved.
               const toolCall = { ...data.pending_tool_call };
+              let documentName: string | undefined;
               if (toolCall.name === "ask_document") {
                 const subName = toolCall.arguments?._sub_tool_name;
                 if (typeof subName === "string" && subName.length > 0) {
+                  const { _sub_tool_document: title, document_id: id } =
+                    toolCall.arguments;
+                  documentName = title
+                    ? String(title)
+                    : id != null
+                      ? `#${id}`
+                      : undefined;
                   toolCall.name = subName;
                   const subArgs = toolCall.arguments?._sub_tool_arguments;
                   toolCall.arguments =
@@ -468,6 +477,7 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
               setPendingApproval({
                 messageId: data.message_id,
                 toolCall,
+                documentName,
                 // Rich-mention agent delegation (Task 14): when the approval
                 // originates from a sub-agent invocation, surface its
                 // identity in the modal alongside the tool name.
