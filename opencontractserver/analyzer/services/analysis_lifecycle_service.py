@@ -13,6 +13,7 @@ Phase 5 of the service-layer centralization roadmap — see
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
 from django.db import transaction
@@ -34,7 +35,6 @@ from opencontractserver.shared.services.authorization.corpus_actions import (
     configuration_allowed,
 )
 from opencontractserver.shared.services.authorization.corpuses import (
-    active_paths,
     documents_in_corpus,
 )
 from opencontractserver.shared.services.authorization.ethical_walls import walled
@@ -53,7 +53,10 @@ from opencontractserver.utils.text import truncate
 
 if TYPE_CHECKING:
     from opencontractserver.analyzer.models import Analysis
-    from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.corpuses.models import Corpus, CorpusAction
+    from opencontractserver.shared.services.authorization.corpus_actions import (
+        RunScope,
+    )
 
 logger = logging.getLogger(__name__)
 
@@ -205,7 +208,10 @@ class AnalysisLifecycleService(BaseService):
         analyzer_pk: Any,
         document_pk: Any | None = None,
         corpus_pk: Any | None = None,
+        document_pks: Iterable[Any] | None = None,
         analysis_input_data: dict[str, Any] | None = None,
+        corpus_action: CorpusAction | None = None,
+        run_scope: RunScope | None = None,
     ) -> ServiceResult[Analysis]:
         """Start a document or corpus analysis using the specified analyzer.
 
@@ -213,6 +219,11 @@ class AnalysisLifecycleService(BaseService):
         into the corpus it is given: see ``runnable_corpus``. A document on
         its own needs READ: those results are private to the analysis, see
         ``doc_analyzer_task``. A document given with a corpus must be in it.
+
+        A run on a corpus takes everything in it. ``document_pks`` are for a caller that
+        has looked up what ``user`` can read there, and wants the run to keep to that.
+        ``corpus_action`` is the one that it is a part of, and ``run_scope`` the limits of
+        an agent that works without a person.
 
         The analyzer must be one the caller can READ, and not be disabled. Its
         input goes through ``vetted_run_input``.
@@ -229,7 +240,7 @@ class AnalysisLifecycleService(BaseService):
         from opencontractserver.documents.models import Document
         from opencontractserver.tasks.corpus_tasks import process_analyzer
 
-        if document_pk is None and corpus_pk is None:
+        if corpus_pk is None and (document_pk is None or document_pks is not None):
             return ServiceResult.failure(
                 "One of document_pk and corpus_pk must be provided"
             )
@@ -245,12 +256,10 @@ class AnalysisLifecycleService(BaseService):
             corpus_obj = cls.runnable_corpus(user, corpus_pk)
             if corpus_obj is None:
                 return ServiceResult.failure(not_found_msg)
-            if (
-                document_pk is not None
-                and not active_paths(corpus_obj.pk)
-                .filter(document_id=document_pk)
-                .exists()
-            ):
+            named = {document_pk} if document_pk is not None else set()
+            chosen = {int(pk) for pk in (*named, *(document_pks or ()))}
+            there = documents_in_corpus(Document.objects.all(), user, corpus_obj.pk)
+            if chosen and there.filter(pk__in=chosen).count() != len(chosen):
                 return ServiceResult.failure(not_found_msg)
 
         analyzer = Analyzer.objects.filter(pk=analyzer_pk).first()
@@ -258,18 +267,21 @@ class AnalysisLifecycleService(BaseService):
             went_without(user, Analyzer, [analyzer_pk])
             return ServiceResult.failure(not_found_msg)
         try:
-            run_input = vetted_run_input(user, analyzer, analysis_input_data)
+            run_input = vetted_run_input(user, analyzer, analysis_input_data, run_scope)
         except ValueError as denied:
             return ServiceResult.failure(str(denied))
 
-        analysis = process_analyzer(
-            user_id=user.id,
-            analyzer=analyzer,
-            corpus_id=corpus_pk,
-            document_ids=[document_pk] if document_pk else None,
-            corpus_action=None,
-            analysis_input_data=run_input,
-        )
+        documents = [document_pk] if document_pk else list(document_pks or ())
+        # ``process_analyzer`` queues the run once this is committed.
+        with transaction.atomic():
+            analysis = process_analyzer(
+                user_id=user.id,
+                analyzer=analyzer,
+                corpus_id=corpus_pk,
+                document_ids=documents or None,
+                corpus_action=corpus_action,
+                analysis_input_data=run_input,
+            )
         if analysis is None:
             return ServiceResult.failure("Analyzer could not be started.")
         cls.log_action("Started", analysis, user)

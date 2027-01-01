@@ -347,7 +347,9 @@ class ExtractCase(NamesTestCase):
 
 class StartExtractTests(ExtractCase):
     def start(self, user):
-        with patch("config.graphql.extract_mutations.run_extract") as task:
+        with patch(
+            "opencontractserver.tasks.extract_orchestrator_tasks.run_extract"
+        ) as task:
             with self.captureOnCommitCallbacks(execute=True):
                 data = execute_as(
                     user,
@@ -366,7 +368,15 @@ class StartExtractTests(ExtractCase):
         for row in (self.corpus, self.schema, self.extract):
             grant(self.colleague, row, [P.READ])
         self.assertFalse(self.start(self.colleague))
-        grant(self.colleague, self.extract, [P.READ, P.UPDATE])
+        # It takes UPDATE on the extract and on the corpus that it writes into.
+        for other, row in (
+            (self.extract, self.corpus),
+            (self.corpus, self.extract),
+        ):
+            grant(self.colleague, other, [P.READ])
+            grant(self.colleague, row, [P.READ, P.UPDATE])
+            self.assertFalse(self.start(self.colleague))
+        grant(self.colleague, self.corpus, [P.READ, P.UPDATE])
         self.assertTrue(self.start(self.colleague))
         grant(self.colleague, self.schema, [])
         self.assertFalse(self.start(self.colleague))

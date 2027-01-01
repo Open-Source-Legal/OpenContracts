@@ -332,6 +332,7 @@ class CopyOfASchemaTests(MatterCase):
             name="Run", corpus=self.corpus, fieldset=schema, creator=self.alice
         )
         grant(self.alice, schema, [P.READ])
+        grant(self.alice, self.corpus, [P.READ, P.UPDATE])
         barriers.screen("Screen", objects=[hidden], parties=[self.alice])
 
         def iterate(overrides=None):

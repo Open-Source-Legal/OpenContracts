@@ -44,6 +44,7 @@ from opencontractserver.utils.mention_parser import (
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 if TYPE_CHECKING:
+    from opencontractserver.agents.models import AgentConfiguration
     from opencontractserver.conversations.models import ChatMessage, Conversation
 
 logger = logging.getLogger(__name__)
@@ -71,6 +72,7 @@ class ConversationService(BaseService):
     NOT_FOUND = "Conversation not found"
     MESSAGE_NOT_FOUND = "Message not found"
     LOCKED = "This thread is locked"
+    NO_CHANGE = "The thread is in this state already"
     EMPTY = "Message content cannot be empty"
     TOO_LONG = f"Message content exceeds {MAX_MESSAGE_LENGTH} characters"
     ACTION_NOT_FOUND = (
@@ -185,10 +187,13 @@ class ConversationService(BaseService):
         *,
         conversation_id: Any = None,
         parent_id: Any = None,
+        agent: "AgentConfiguration | None" = None,
     ) -> "ServiceResult[SavedMessage]":
         """Write in a conversation as ``user``, or reply to the message ``parent_id``.
 
-        What the text mentions is linked, and mentioned agents are asked to answer.
+        What the text mentions is linked, and mentioned agents are asked to answer. Not so
+        for an ``agent`` that writes for ``user``: two of them could go on for ever. The
+        message says that it is from the agent, and starts no action of the corpus.
         """
         from opencontractserver.conversations.models import (
             ChatMessage,
@@ -212,13 +217,20 @@ class ConversationService(BaseService):
         with transaction.atomic():
             if postable(cls._held(conversation.pk), user).first() is None:
                 return ServiceResult.failure(cls.LOCKED)
-            message = ChatMessage.objects.create(
+            message = ChatMessage(
                 conversation=conversation,
                 msg_type=MessageTypeChoices.HUMAN,
                 content=content.strip(),
                 parent_message=parent,
                 creator=user,
             )
+            if agent is not None:
+                message.msg_type = MessageTypeChoices.LLM
+                message.agent_configuration = agent
+                message._skip_signals = True
+                message.save()
+                return ServiceResult.success(SavedMessage(message, True))
+            message.save()
             set_permissions_for_obj_to_user(
                 user, message, [PermissionTypes.CRUD], is_new=True
             )
@@ -349,9 +361,32 @@ class ConversationService(BaseService):
             if not is_open.exists():
                 threads.filter(creator=creator).update(closed_to_creator=True)
 
+    # The field that an action sets, and to what.
+    _STATES = {
+        "lock": ("is_locked", True),
+        "unlock": ("is_locked", False),
+        "pin": ("is_pinned", True),
+        "unpin": ("is_pinned", False),
+    }
+
+    @classmethod
+    def may_run(cls, user: Any, row: Any, action: str) -> bool:
+        """Whether ``moderate`` would run ``action`` on this conversation for ``user``, or
+        ``delete`` remove this message and record why. Only asks, and leaves no record.
+        """
+        if action == "soft_delete_message":
+            return can_remove(user, row)
+        return row.can_moderate(user, action)
+
     @classmethod
     def moderate(
-        cls, user: Any, conversation_id: Any, action: str, reason: str | None = ""
+        cls,
+        user: Any,
+        conversation_id: Any,
+        action: str,
+        reason: str | None = "",
+        *,
+        again: bool = True,
     ) -> "ServiceResult[Any]":
         """Run one moderation ``action`` on a conversation.
 
@@ -361,7 +396,8 @@ class ConversationService(BaseService):
         conversation and one the user may not moderate give the same error.
 
         The result carries the conversation only for someone who can also read
-        it: moderating a thread is not a way to read one.
+        it: moderating a thread is not a way to read one. Without ``again`` it is
+        ``NO_CHANGE`` for a thread that is, say, locked already.
         """
         from opencontractserver.conversations.models import Conversation
 
@@ -377,6 +413,10 @@ class ConversationService(BaseService):
             if not conversation.can_moderate(user, action):
                 refused(user, conversation, changed_by(action))
                 return ServiceResult.failure(cls.NOT_FOUND)
+            if not again and action in cls._STATES:
+                field, value = cls._STATES[action]
+                if getattr(conversation, field) == value:
+                    return ServiceResult.failure(cls.NO_CHANGE)
             # Asked of ``all_objects`` so a removed or restored thread still counts.
             readable = conversations(
                 Conversation.all_objects.filter(pk=conversation.pk), user
@@ -385,12 +425,17 @@ class ConversationService(BaseService):
         return ServiceResult.success(conversation if readable else None)
 
     @classmethod
-    def delete(cls, user: Any, model: Any, pk: Any) -> "ServiceResult[Any]":
+    def delete(
+        cls, user: Any, model: Any, pk: Any, *, reason: str | None = None
+    ) -> "ServiceResult[Any]":
         """Remove a ``Conversation`` or a ``ChatMessage``. The row itself stays.
 
         It takes READ, and DELETE on the row or the power to moderate the
         conversation. Removing the work of someone else is recorded, and its
         author is told. An author who takes back their own is not moderating.
+
+        With a ``reason``, even an empty one, it is a moderator's decision: it is always
+        recorded, and takes no READ of a moderator, as in ``moderate``.
         """
         from opencontractserver.conversations.models import (
             Conversation,
@@ -399,15 +444,17 @@ class ConversationService(BaseService):
         )
 
         with transaction.atomic():
-            row = cls.get_or_none(model, pk, user)
             # Of two people who delete it at once, the second finds it gone.
-            row = row and model.objects.select_for_update().filter(pk=row.pk).first()
+            rows = model.objects.select_for_update()
+            if reason is None and cls.get_or_none(model, pk, user) is None:
+                rows = rows.none()
+            row = rows.filter(pk=pk).first()
             if row is None:
                 return ServiceResult.failure(cls.NOT_FOUND)
             if not can_remove(user, row):
                 refused(user, row, PermissionTypes.DELETE)
                 return ServiceResult.failure(cls.NOT_FOUND)
-            if is_creator(user, row):
+            if is_creator(user, row) and reason is None:
                 row.deleted_at = timezone.now()
                 row.save(update_fields=["deleted_at"])
             else:
@@ -416,7 +463,9 @@ class ConversationService(BaseService):
                     if isinstance(row, Conversation)
                     else ModerationActionType.DELETE_MESSAGE
                 )
-                record_moderation(row, user, action_type, deleted_at=timezone.now())
+                record_moderation(
+                    row, user, action_type, reason or "", deleted_at=timezone.now()
+                )
         cls.log_action("Deleted", row, user)
         return ServiceResult.success(row)
 

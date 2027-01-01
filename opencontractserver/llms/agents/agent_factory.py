@@ -7,6 +7,7 @@ from typing import Any, Callable, Optional, Union
 from channels.db import database_sync_to_async
 from django.conf import settings
 
+from opencontractserver.constants.tools import ADMINISTRATORS_NEED_READ
 from opencontractserver.conversations.models import ChatMessage, Conversation
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
@@ -16,6 +17,7 @@ from opencontractserver.llms.agents.core_agents import (
     get_default_config,
 )
 from opencontractserver.llms.llm_registry import resolve_model_spec
+from opencontractserver.llms.tools.core_tools._helpers import get_user_or_none
 from opencontractserver.llms.tools.tool_factory import (
     CoreTool,
     UnifiedToolFactory,
@@ -85,11 +87,14 @@ async def _usable_tools(
     if not tools:
         return []
     public = _is_public(resource) or _is_public(corpus)
+    user = None
+    if any(getattr(tool, "name", None) in ADMINISTRATORS_NEED_READ for tool in tools):
+        user = await database_sync_to_async(get_user_or_none)(user_id)
     may_write: dict[Optional[PermissionTypes], bool] = {
         None: await _user_has_write_permission(user_id, resource)
     }
     for tool in tools:
-        right = tool.corpus_right if isinstance(tool, CoreTool) else None
+        right = tool.right_of(user) if isinstance(tool, CoreTool) else None
         if right is not None and right not in may_write:
             may_write[right] = await _user_has_write_permission(user_id, corpus, right)
 
@@ -98,7 +103,9 @@ async def _usable_tools(
             return "it needs approval and the context is public"
         if corpus is None and tool.requires_corpus:
             return "it needs a corpus"
-        if tool.requires_write_permission and not may_write[tool.corpus_right]:
+        if tool.writes_thread:
+            return "" if user_id is not None else "a visitor cannot write"
+        if tool.requires_write_permission and not may_write[tool.right_of(user)]:
             return f"user {user_id} lacks WRITE permission"
         return ""
 

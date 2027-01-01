@@ -497,9 +497,13 @@ CALLS = (
     # Extracts and metadata
     Call(
         'createExtract(corpusId: "{corpus}", fieldsetId: "{schema}", name: "E")',
+        _MAY_CHANGE,
         fields="ok message: msg",
     ),
-    Call('createExtractIteration(sourceExtractId: "{extract}", axis: "MODEL")'),
+    Call(
+        'createExtractIteration(sourceExtractId: "{extract}", axis: "MODEL")',
+        {"corpus": (P.READ, P.UPDATE)},
+    ),
     Call(
         'createColumn(fieldsetId: "{schema}", name: "C", outputType: "str", query: "q")',
         {"schema": (P.UPDATE,)},
@@ -515,10 +519,14 @@ CALLS = (
         {"extract": (P.UPDATE,)},
         left_out=("document",),
     ),
-    Call('startExtract(extractId: "{extract}")', {"extract": (P.UPDATE,)}),
+    Call(
+        'startExtract(extractId: "{extract}")',
+        {"extract": (P.UPDATE,), "corpus": (P.READ, P.UPDATE)},
+    ),
     Call(
         'startExtractForDoc(corpusId: "{corpus}", documentId: "{document}", '
-        'fieldsetId: "{schema}")'
+        'fieldsetId: "{schema}")',
+        _MAY_CHANGE,
     ),
     Call(
         'createMetadataColumn(corpusId: "{corpus}", name: "M", dataType: "STRING")',

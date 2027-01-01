@@ -572,10 +572,7 @@ class TestStartExtract(TransactionFixtureTestCase):
         self.other_user = User.objects.create_user(username="other_user", password="pw")
 
     def _patch_dispatch(self):
-        return patch(
-            "opencontractserver.llms.tools.core_tools.extracts_and_analyzers."
-            "run_extract"
-        )
+        return patch("opencontractserver.tasks.extract_orchestrator_tasks.run_extract")
 
     def test_corpus_agent_scope_defaults_to_all_corpus_docs(self):
         with self._patch_dispatch() as mock_run:
@@ -828,11 +825,8 @@ class TestStartAnalysis(TransactionFixtureTestCase):
     def _patch_process_analyzer(self):
         """Stub process_analyzer to avoid hitting real Celery tasks.
 
-        ``start_analysis`` imports ``process_analyzer`` at module load time,
-        so we patch it at the import site
-        (``opencontractserver.llms.tools.core_tools.extracts_and_analyzers.process_analyzer``)
-        rather than at its definition in ``corpus_tasks``. That is the
-        correct Python mock target for an already-imported function.
+        ``AnalysisLifecycleService`` imports ``process_analyzer`` when it starts a
+        run, so it is patched where it is defined.
         """
 
         def fake_process_analyzer(
@@ -854,8 +848,7 @@ class TestStartAnalysis(TransactionFixtureTestCase):
             return analysis
 
         return patch(
-            "opencontractserver.llms.tools.core_tools."
-            "extracts_and_analyzers.process_analyzer",
+            "opencontractserver.tasks.corpus_tasks.process_analyzer",
             side_effect=fake_process_analyzer,
         )
 

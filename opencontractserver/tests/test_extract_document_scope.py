@@ -136,7 +136,7 @@ class ExtractDocumentScopeTests(TestCase):
 
     def test_start_extract_for_doc_rejects_document_outside_corpus(self):
         before = Extract.objects.count()
-        with patch("config.graphql.extract_mutations.run_extract"):
+        with patch("opencontractserver.tasks.extract_orchestrator_tasks.run_extract"):
             data = self.execute(
                 """mutation($doc: ID!, $fieldset: ID!, $corpus: ID) {
                     startExtractForDoc(documentId: $doc, fieldsetId: $fieldset, corpusId: $corpus) {
@@ -208,10 +208,7 @@ class ExtractDocumentScopeTests(TestCase):
         )
 
         set_permissions_for_obj_to_user(self.owner, self.corpus, [PermissionTypes.CRUD])
-        with patch(
-            "opencontractserver.llms.tools.core_tools.extracts_and_analyzers."
-            "run_extract"
-        ):
+        with patch("opencontractserver.tasks.extract_orchestrator_tasks.run_extract"):
             result = start_extract(
                 corpus_id=self.corpus.pk,
                 fieldset_id=self.fieldset.pk,

@@ -6,11 +6,14 @@ from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
 from opencontractserver.constants.tools import (
+    ADMINISTRATORS_NEED_READ,
     CORPUS_ENTRY_RIGHTS,
+    THREAD_TOOLS,
     TOOL_ACTOR_IDENTITY_PARAMS,
 )
 from opencontractserver.llms.types import AgentFramework
 from opencontractserver.shared.services.authorization.corpus_actions import RunScope
+from opencontractserver.shared.services.authorization.roles import site_admin
 
 # Re-exported so framework adapters can accept any ``ToolProtocol`` rather
 # than depending on the concrete ``CoreTool`` dataclass below.  The
@@ -189,8 +192,23 @@ class CoreTool:
 
     @property
     def writes_document(self) -> bool:
-        """Whether the tool changes the document, not only its corpus."""
-        return self.requires_write_permission and self.corpus_right is None
+        """Whether the tool changes the document, not only its corpus or a thread."""
+        return (
+            self.requires_write_permission
+            and self.corpus_right is None
+            and not self.writes_thread
+        )
+
+    @property
+    def writes_thread(self) -> bool:
+        """Whether its service alone decides who may use it (``THREAD_TOOLS``)."""
+        return self.name in THREAD_TOOLS
+
+    def right_of(self, user: Any) -> PermissionTypes | None:
+        """``corpus_right`` for this person."""
+        if self.name in ADMINISTRATORS_NEED_READ and site_admin(user):
+            return PermissionTypes.READ
+        return self.corpus_right
 
     @property
     def parameters(self) -> dict[str, Any]:

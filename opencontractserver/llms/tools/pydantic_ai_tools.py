@@ -80,8 +80,7 @@ async def _check_user_permissions(
     ctx: "RunContext[PydanticAIDependencies]",
     *,
     require_write: bool = False,
-    writes_corpus: bool = False,
-    corpus_right: PermissionTypes | None = None,
+    tool: CoreTool | None = None,
 ) -> "User | None":
     """
     Validate current context READ and, for writer tools, the right to write.
@@ -104,9 +103,8 @@ async def _check_user_permissions(
     Args:
         ctx: The RunContext containing PydanticAIDependencies with user/resource IDs
         require_write: Require the same right that factory filtering asks for.
-        writes_corpus: The tool writes in the corpus, not only the document.
-        corpus_right: For a tool that writes in the corpus alone, what it takes
-            there (``CoreTool.corpus_right``).
+        tool: The tool that writes, which says where it does and what that takes
+            (``CoreTool.right_of``, ``writes_corpus``, ``writes_thread``).
 
     Raises:
         PermissionError: If current READ or the right to write is missing
@@ -194,10 +192,11 @@ async def _check_user_permissions(
                 f"User {user_id} lacks READ permission on corpus {corpus_id}"
             )
 
-    if require_write:
+    if require_write and not (tool is not None and tool.writes_thread):
         # Use the same rights as factory filtering, with current grants.
         # Approval confirms this call; it does not authorize it.
         needed: list[tuple[Any, int | None, PermissionTypes]] = []
+        corpus_right = tool.right_of(user) if tool is not None else None
         if corpus_right is not None:
             needed.append((Corpus, corpus_id, corpus_right))
         else:
@@ -208,7 +207,12 @@ async def _check_user_permissions(
             )
             # A document agent also carries its corpus. What it adds there takes
             # both permissions, the same as writing through any other surface.
-            if writes_corpus and document_id is not None and corpus_id is not None:
+            if (
+                tool is not None
+                and tool.writes_corpus
+                and document_id is not None
+                and corpus_id is not None
+            ):
                 needed.append((Corpus, corpus_id, PermissionTypes.UPDATE))
         for model, resource_id, permission in needed:
             resource = await sync_to_async(BaseService.get_or_none)(
@@ -259,6 +263,7 @@ async def _check_target_permissions(
     from opencontractserver.agents.models import AgentConfiguration
     from opencontractserver.annotations.models import Annotation, Note
     from opencontractserver.conversations.models import ChatMessage, Conversation
+    from opencontractserver.conversations.services import ConversationService
     from opencontractserver.corpuses.models import Corpus
     from opencontractserver.documents.models import Document
 
@@ -307,12 +312,10 @@ async def _check_target_permissions(
 
     def require_moderator(model, pk, action):
         row = model.objects.filter(pk=pk).first()
-        thread = getattr(row, "conversation", row)
-        message = None if row is thread else row
         if (
-            thread is None
+            row is None
             or user is None
-            or not thread.can_moderate(user, action, message)
+            or not ConversationService.may_run(user, row, action)
         ):
             if row is not None:
                 refused(user, row, changed_by(action))
@@ -874,10 +877,7 @@ class PydanticAIToolWrapper:
                 # Context and selected-target authorization precede approval/body.
                 if self.core_tool.requires_write_permission:
                     user = await _check_user_permissions(
-                        ctx,
-                        require_write=True,
-                        writes_corpus=self.core_tool.writes_corpus,
-                        corpus_right=self.core_tool.corpus_right,
+                        ctx, require_write=True, tool=self.core_tool
                     )
                 else:
                     user = await _check_user_permissions(ctx)

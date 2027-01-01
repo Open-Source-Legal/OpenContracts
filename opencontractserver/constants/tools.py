@@ -49,15 +49,20 @@ TOOL_ERROR_PREFIX = "[Tool error]"
 # ---------------------------------------------------------------------------
 # Tools that change a document's entry in a corpus, and not the document
 # ---------------------------------------------------------------------------
-# A document's path and its summary belong to the corpus. Agents ask for this right
-# on the corpus, the one the service behind the tool asks for, and only for READ on
-# the document.
+# A document's path and its summary belong to the corpus, and so does what a run writes.
+# Agents ask for this right on the corpus, the one the service behind the tool asks for,
+# and only for READ on the document.
 CORPUS_ENTRY_RIGHTS = {
     "move_document": PermissionTypes.UPDATE,
     "rename_document": PermissionTypes.UPDATE,
     "delete_document": PermissionTypes.DELETE,
     "update_document_summary": PermissionTypes.UPDATE,
+    "start_extract": PermissionTypes.UPDATE,
+    "start_analysis": PermissionTypes.UPDATE,
 }
+# For superusers these take READ there, and the service decides about the rest
+# (``AnalysisLifecycleService.runnable_corpus``).
+ADMINISTRATORS_NEED_READ = frozenset({"start_analysis"})
 
 
 # ---------------------------------------------------------------------------
@@ -201,3 +206,6 @@ MODERATION_TOOL_ACTIONS = {
     "pin_thread": "pin",
     "unpin_thread": "unpin",
 }
+# Writing in a thread and moderating it has nothing to do with rights on the corpus. The
+# service behind these decides about the thread (``ConversationService``).
+THREAD_TOOLS = frozenset({*MODERATION_TOOL_ACTIONS, "add_thread_message"})

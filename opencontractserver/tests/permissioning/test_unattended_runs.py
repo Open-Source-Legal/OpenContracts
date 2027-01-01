@@ -307,7 +307,7 @@ class ToolTargetTests(TransactionTestCase):
                 "analysis_input_data": {"use_llm": True},
             },
         }
-        module = "opencontractserver.llms.tools.core_tools.extracts_and_analyzers"
+        module = "opencontractserver.tasks.corpus_tasks"
         for name, arguments in asked.items():
             for installer in (self.user, admin):
                 scope = RunScope(self.corpus.pk, installer.pk, admin.pk)
