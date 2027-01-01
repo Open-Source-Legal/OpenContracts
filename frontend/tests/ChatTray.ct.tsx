@@ -2110,16 +2110,17 @@ test.beforeEach(async ({ page }) => {
               },
             });
 
-            // Send a follow-up SYNC_CONTENT so the success / rejection text appears as standalone chat message
-            emit({
-              type: "SYNC_CONTENT",
-              content: msg.approval_decision
-                ? "Summary updated successfully!"
-                : "Tool execution was rejected. How else can I help you?",
-              data: {
-                message_id: `${msg.llm_message_id}_result`,
-              },
-            });
+            // An approved call is followed by an answer. A rejected one ends with
+            // the frame above, which the request itself shows.
+            if (msg.approval_decision) {
+              emit({
+                type: "SYNC_CONTENT",
+                content: "Summary updated successfully!",
+                data: {
+                  message_id: `${msg.llm_message_id}_result`,
+                },
+              });
+            }
           }
         } catch {}
       }

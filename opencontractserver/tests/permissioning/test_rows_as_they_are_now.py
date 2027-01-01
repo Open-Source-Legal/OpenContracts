@@ -487,8 +487,9 @@ class TwoChangesOfAnExtractTests(TransactionTestCase):
     def test_a_request_that_changes_the_corpus_and_sets_it_up(self):
         """Documents are added to the extract of the setup in between."""
         fieldset, _ = get_or_create_default_profile_fieldset(self.owner)
-        action = self.an_action(fieldset)
-        self.rows.update(fieldset=fieldset, corpus_action=action)
+        self.rows.update(fieldset=fieldset, corpus_action=self.an_action(fieldset))
+        service = extract_service.ExtractService
+        go_on, adding = service.for_action, []
 
         def add():
             try:
@@ -496,20 +497,27 @@ class TwoChangesOfAnExtractTests(TransactionTestCase):
             finally:
                 connection.close()
 
-        def change(query) -> dict:
-            corpus = to_global_id("CorpusType", self.here.pk)
-            return execute_as(self.owner, query, corpus=corpus)["answer"]
+        def after_an_addition(*args):
+            adding.append(pool.submit(add))
+            wait_for_a_blocked_query()
+            return go_on(*args)
 
-        with ThreadPoolExecutor(1) as pool, patch.object(run_extract, "delay") as run:
+        with (
+            ThreadPoolExecutor(1) as pool,
+            patch.object(run_extract, "delay") as run,
+            patch.object(service, "for_action", after_an_addition),
+        ):
             with transaction.atomic():  # ``ATOMIC_REQUESTS``
-                renamed = change("""mutation ($corpus: String!) {
-                        answer: updateCorpus(id: $corpus, title: "New") { ok } }""")
-                adding = pool.submit(add)
-                wait_for_a_blocked_query()
-                set_up = change("""mutation ($corpus: ID!) {
-                        answer: setupCorpusIntelligence(corpusId: $corpus) { ok } }""")
-            self.assertTrue(adding.result(timeout=10)["ok"])
-        self.assertTrue(renamed["ok"] and set_up["ok"])
+                done = execute_as(
+                    self.owner,
+                    """mutation ($id: String!, $corpus: ID!) {
+                        updateCorpus(id: $id, title: "New") { ok }
+                        setupCorpusIntelligence(corpusId: $corpus) { ok } }""",
+                    id=to_global_id("CorpusType", self.here.pk),
+                    corpus=to_global_id("CorpusType", self.here.pk),
+                )
+            self.assertTrue(adding[0].result(timeout=10)["ok"])
+        self.assertEqual([each["ok"] for each in done.values()], [True, True])
         run.assert_called_once_with(self.extract.pk, self.owner.pk)
         self.assertIsNotNone(self.rows.get().started)
         self.assertEqual(self.extract.documents.get(), self.document)
