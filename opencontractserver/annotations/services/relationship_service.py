@@ -148,7 +148,7 @@ class RelationshipService(BaseService):
             )
         )
 
-        return qs
+        return qs.order_by("pk")
 
     @classmethod
     def get_relationship_summary(cls, document_id: int, corpus_id: int, user) -> dict:

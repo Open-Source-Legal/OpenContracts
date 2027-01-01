@@ -4,8 +4,14 @@
 """
 
 from django.contrib.auth.models import AnonymousUser
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
-from config.graphql.core.relay import resolve_connection_from_iterable
+from config.graphql.core.relay import (
+    _in_fixed_order,
+    resolve_connection_from_iterable,
+)
 from config.graphql.filters import labelled_from_set
 from opencontractserver.analyzer.models import Analysis
 from opencontractserver.analyzer.services import AnalysisService
@@ -27,7 +33,7 @@ from opencontractserver.conversations.models import (
     ModerationAction,
     ModerationActionType,
 )
-from opencontractserver.documents.models import Document
+from opencontractserver.documents.models import Document, DocumentRelationship
 from opencontractserver.documents.services import DocumentRelationshipService
 from opencontractserver.extracts.services import ExtractService
 from opencontractserver.shared.services.authorization.discussions import (
@@ -133,7 +139,7 @@ class ListsWithoutDuplicatesTests(test_policies.PolicyCase):
                     self.assertEqual(list(listed), expected)
                     self.assertEqual(listed.count(), len(expected))
 
-    def test_shared_parser_output_is_found_once_by_text(self):
+    def test_shared_parser_output_is_found_by_text(self):
         """Copies of a file share it. One of them is asked about."""
         shared = StructuralAnnotationSet.objects.create(content_hash="lists")
         Document.objects.filter(pk__in=[row.pk for row in self.documents]).update(
@@ -155,7 +161,7 @@ class ListsWithoutDuplicatesTests(test_policies.PolicyCase):
                 )
                 self.assertEqual(list(found), [heading])
 
-    def test_a_label_in_several_sets_is_found_once(self):
+    def test_annotations_are_listed_by_the_set_of_their_label(self):
         label = AnnotationLabel.objects.create(text="Rent", creator=self.owner)
         sets = [
             LabelSet.objects.create(title=title, creator=self.owner)
@@ -222,6 +228,91 @@ class ListsWithoutDuplicatesTests(test_policies.PolicyCase):
         for user in (self.owner, User.objects.get(username="second")):
             with self.subTest(user=str(user)):
                 self.assertEqual(list(moderation_history(here, user)), [done])
+
+    def test_no_query_of_the_api_does_either(self):
+        corpus = to_global_id("CorpusType", self.corpus.pk)
+        source = to_global_id("DocumentType", self.documents[0].pk)
+        asked = {
+            "documentRelationships": f'(corpusId: "{corpus}", first: 5)',
+            "bulkDocRelationships": f'(corpusId: "{corpus}", documentId: "{source}")',
+            "document": f'(id: "{source}")',
+        }
+        connection_of_ids = "edges { node { id } }"
+        selections = {
+            "documentRelationships": connection_of_ids,
+            "bulkDocRelationships": "id",
+            "document": f"pathRecords(first: 5) {{ {connection_of_ids} }}",
+        }
+        for field, args in asked.items():
+            listed = selections[field]
+            with self.subTest(field), CaptureQueriesContext(connection) as captured:
+                data = execute_as(self.owner, f"{{ {field}{args} {{ {listed} }} }}")
+            self.assertTrue(data[field])
+            for each in captured:
+                self.assertNotIn('SELECT DISTINCT "documents_', each["sql"])
+
+    def read_in_pages(self, field, args, size=3):
+        """The IDs of the rows that a connection returns page by page."""
+        found, cursor = [], ""
+        while True:
+            page = execute_as(
+                self.owner,
+                f"""{{ {field}({args}, first: {size}, after: "{cursor}") {{
+                    pageInfo {{ hasNextPage endCursor }} edges {{ node {{ id }} }}
+                }} }}""",
+            )[field]
+            found += [edge["node"]["id"] for edge in page["edges"]]
+            if not page["pageInfo"]["hasNextPage"]:
+                return found
+            cursor = page["pageInfo"]["endCursor"]
+
+    def test_pages_cover_rows_that_sort_alike_once(self):
+        source = self.rows["annotations.annotation"]
+        place = {"corpus": self.corpus, "creator": self.owner}
+        for number in range(40):
+            Annotation.objects.create(
+                raw_text=f"Clause {number}", page=1, document=source.document, **place
+            )
+            DocumentRelationship.objects.create(
+                source_document=self.documents[0],
+                target_document=self.documents[1],
+                relationship_type="NOTES",
+                data={"note": number},
+                **place,
+            )
+        now = timezone.now()
+        for model in (Annotation, DocumentRelationship):
+            model.objects.update(created=now, modified=now)
+        corpus = f'corpusId: "{to_global_id("CorpusType", self.corpus.pk)}"'
+        for field, args, sorts in (
+            ("annotations", corpus, ("page", "-page", "created", "-modified")),
+            ("documentRelationships", corpus, (None,)),
+            ("searchAnnotationsForMention", f'{corpus}, textSearch: "Clause"', (None,)),
+        ):
+            for sort in sorts:
+                with self.subTest(field, sort=sort):
+                    order = f', orderBy: "{sort}"' if sort else ""
+                    found = self.read_in_pages(field, args + order)
+                    self.assertGreaterEqual(len(found), 40)
+                    self.assertEqual(len(found), len(set(found)))
+                    every = self.read_in_pages(field, args + order, size=100)
+                    self.assertEqual(found, every)
+
+    def test_the_key_of_a_row_settles_its_place(self):
+        rows = BaseService.filter_visible(Annotation, self.owner)
+        for keys, expected in (
+            ((), ("pk",)),
+            (("page",), ("page", "pk")),
+            (("-id",), ("-id",)),
+            (("page", "-pk"), ("page", "-pk")),
+        ):
+            with self.subTest(keys=keys):
+                listed = _in_fixed_order(rows.order_by(*keys))
+                self.assertEqual(listed.query.order_by, expected)
+        loaded = rows.order_by("page")
+        list(loaded)
+        for kept in (loaded, rows.order_by("page")[:2]):
+            self.assertIs(_in_fixed_order(kept), kept)
 
     def test_pages_of_a_list_without_an_order_cover_it_once(self):
         source = self.rows["annotations.annotation"]

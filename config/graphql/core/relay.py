@@ -455,13 +455,23 @@ def is_loaded(queryset: QuerySet) -> bool:
     return queryset._result_cache is not None
 
 
-def _lacks_order(iterable: Any) -> bool:
-    return (
-        isinstance(iterable, QuerySet)
-        and not iterable.ordered
-        and not is_loaded(iterable)
-        and not iterable.query.is_sliced
-    )
+def _in_fixed_order(rows: QuerySet) -> QuerySet:
+    """``rows`` with the key of the row as the last thing they are sorted by.
+
+    The database returns rows with equal sort keys in any order, and in another one for
+    the next page. Pages would repeat some of them and skip others.
+    """
+    query = rows.query
+    if is_loaded(rows) or query.is_sliced:
+        return rows
+    if not rows.ordered:
+        return rows.order_by("pk")
+    if query.combinator or query.extra_order_by:
+        return rows
+    options = query.get_meta()
+    keys = tuple(query.order_by or options.ordering)
+    unique = {"pk", "-pk", options.pk.name, f"-{options.pk.name}"}
+    return rows if unique.intersection(map(str, keys)) else rows.order_by(*keys, "pk")
 
 
 def _page_from_the_front(rows: QuerySet, start: int, size: int) -> ConnectionValue:
@@ -543,9 +553,8 @@ def resolve_connection_from_iterable(
     if isinstance(last, int) and last < 0:
         raise ValueError("Argument 'last' must be a non-negative integer.")
 
-    if _lacks_order(iterable):
-        # Pages of an unordered query can repeat or skip rows.
-        iterable = iterable.order_by("pk")
+    if isinstance(iterable, QuerySet):
+        iterable = _in_fixed_order(iterable)
 
     if (
         isinstance(iterable, QuerySet)

@@ -99,6 +99,8 @@ class AnalysisService(BaseService):
             document__in=documents,
         )
 
-        return qs.select_related(
-            "annotation_label", "document", "corpus", "creator"
-        ).prefetch_related(UserFeedbackService.prefetch_visible(user))
+        return (
+            qs.select_related("annotation_label", "document", "corpus", "creator")
+            .prefetch_related(UserFeedbackService.prefetch_visible(user))
+            .order_by("pk")
+        )

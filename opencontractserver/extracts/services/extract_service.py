@@ -229,17 +229,21 @@ class ExtractService(BaseService):
         else:
             qs = qs.filter(document__in=extract.documents.values("pk"))
 
-        return qs.annotate(
-            _column_visible=Exists(
-                cls.filter_visible(Column, user).filter(pk=OuterRef("column_id"))
+        return (
+            qs.annotate(
+                _column_visible=Exists(
+                    cls.filter_visible(Column, user).filter(pk=OuterRef("column_id"))
+                )
             )
-        ).select_related(
-            "extract",
-            "column",
-            "column__fieldset",
-            "document",
-            "approved_by",
-            "rejected_by",
+            .select_related(
+                "extract",
+                "column",
+                "column__fieldset",
+                "document",
+                "approved_by",
+                "rejected_by",
+            )
+            .order_by("pk")
         )
 
     @classmethod
