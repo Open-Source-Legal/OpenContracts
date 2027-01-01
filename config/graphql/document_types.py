@@ -79,6 +79,7 @@ from opencontractserver.documents.services import (
     DocumentVersionService,
 )
 from opencontractserver.shared.request_memo import request_memo
+from opencontractserver.shared.services.authorization import opened
 from opencontractserver.shared.services.authorization.checked import is_checked
 from opencontractserver.shared.services.authorization.corpuses import readable_paths
 from opencontractserver.shared.services.base import BaseService
@@ -161,24 +162,34 @@ def _resolve_DocumentType_icon(root, info):
     return resolve_icon_optimized(root, info)
 
 
+def _open_file(link, root, info):
+    """The link to a file with what is in the document. Whoever has it can read that, and
+    the storage that serves the file does not know who they are. So it counts as opening
+    the document, also in a list."""
+    found = link(root, info)
+    if found:
+        opened(info.context.user, Document, root.pk)
+    return found
+
+
 def _resolve_DocumentType_pdf_file(root, info):
     """Port of DocumentType.resolve_pdf_file (optimized file resolver)."""
-    return resolve_pdf_file_optimized(root, info)
+    return _open_file(resolve_pdf_file_optimized, root, info)
 
 
 def _resolve_DocumentType_txt_extract_file(root, info):
     """Port of DocumentType.resolve_txt_extract_file (optimized file resolver)."""
-    return resolve_txt_extract_file_optimized(root, info)
+    return _open_file(resolve_txt_extract_file_optimized, root, info)
 
 
 def _resolve_DocumentType_md_summary_file(root, info):
     """Port of DocumentType.resolve_md_summary_file (optimized file resolver)."""
-    return resolve_md_summary_file_optimized(root, info)
+    return _open_file(resolve_md_summary_file_optimized, root, info)
 
 
 def _resolve_DocumentType_pawls_parse_file(root, info):
     """Port of DocumentType.resolve_pawls_parse_file (optimized file resolver)."""
-    return resolve_pawls_parse_file_optimized(root, info)
+    return _open_file(resolve_pawls_parse_file_optimized, root, info)
 
 
 def _resolve_DocumentType_processing_status(root, info):

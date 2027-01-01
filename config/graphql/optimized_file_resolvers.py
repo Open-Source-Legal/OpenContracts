@@ -24,23 +24,15 @@ from typing import Any, Callable
 from django.conf import settings
 from django.core.cache import cache
 
-from opencontractserver.shared.services.authorization import opened
-
 # Shared-cache key prefix for signed media URLs (keyed by storage blob name).
 _FILE_URL_CACHE_PREFIX = "oc:file_url:"
 
 
-def create_file_resolver(
-    field_name: str, *, opens: bool = True
-) -> Callable[[Any, Any], str]:
+def create_file_resolver(field_name: str) -> Callable[[Any, Any], str]:
     """
     Factory function to create optimized file field resolvers.
 
     This avoids repetitive code while maintaining performance.
-
-    Whoever gets a link to what is in a document can read it, and the storage that serves
-    the file does not know who that is. So the link counts as opening the document, also in
-    a list. ``opens`` is false for a file that shows none of it.
     """
 
     def resolver(self: Any, info: Any) -> str:
@@ -48,8 +40,6 @@ def create_file_resolver(
         field_value = getattr(self, field_name, None)
         if not field_value:
             return ""
-        if opens:
-            opened(info.context.user, type(self), self.pk)
 
         # Request-level memoization to avoid regenerating URLs for the same
         # (document, field) within a single request.
@@ -109,7 +99,7 @@ def create_file_resolver(
 
 # Pre-create resolvers for all file fields to avoid function creation overhead
 resolve_pdf_file_optimized = create_file_resolver("pdf_file")
-resolve_icon_optimized = create_file_resolver("icon", opens=False)
+resolve_icon_optimized = create_file_resolver("icon")
 resolve_txt_extract_file_optimized = create_file_resolver("txt_extract_file")
 resolve_md_summary_file_optimized = create_file_resolver("md_summary_file")
 resolve_pawls_parse_file_optimized = create_file_resolver("pawls_parse_file")
