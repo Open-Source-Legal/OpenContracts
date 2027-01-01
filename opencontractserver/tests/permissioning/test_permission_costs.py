@@ -1,11 +1,15 @@
 """What permission checks cost, and that the cheap forms give the same answers."""
 
+import re
+from collections import Counter
 from types import SimpleNamespace
 from typing import ClassVar
+from unittest.mock import patch
 
 from django.contrib.auth.models import AnonymousUser, Group
 from django.db import connection
 from django.db.models import Case, Value, When
+from django.db.models.sql.compiler import SQLCompiler
 from django.test import SimpleTestCase, TestCase
 from django.test.utils import CaptureQueriesContext
 from walls.shortcuts import assign_perm
@@ -16,9 +20,15 @@ from opencontractserver.annotations.models import (
 )
 from opencontractserver.corpuses.models import Corpus, CorpusFolder
 from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.extracts.models import Extract
 from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.shared.request_memo import answering, request_memo
+from opencontractserver.shared.services.authorization.actions import (
+    VERBS,
+    components,
+)
 from opencontractserver.shared.services.authorization.standard import (
+    authorized_rows,
     get_users_permissions_for_obj,
     is_locked_by_other,
     readable_rows,
@@ -132,6 +142,66 @@ class PermissionCostTests(TestCase):
                 id=to_global_id("DocumentType", self.document.pk),
             )
         self.assertTrue(Document.objects.filter(pk=self.document.pk).exists())
+
+
+class SubqueryTests(TestCase):
+    """The queries about grants, in the SQL of a list and in a request."""
+
+    user: ClassVar[User]
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.user = User.objects.create_user(username="reader")
+
+    def compiled(self, query) -> tuple[str, Counter]:
+        """The SQL of ``query()``, and how often each query about grants was compiled
+        for it, by the table and the permission that it asks for."""
+        times: Counter = Counter()
+        as_sql = SQLCompiler.as_sql
+
+        def count(compiler, *args, **kwargs):
+            sql, params = as_sql(compiler, *args, **kwargs)
+            table = compiler.query.model._meta.db_table if compiler.query.model else ""
+            if table.endswith("objectpermission"):
+                names = [each for each in params if "_" in str(each)]
+                times.update((table, name) for name in names)
+            return sql, params
+
+        with patch.object(SQLCompiler, "as_sql", count):
+            sql, params = query().query.sql_with_params()
+        return sql % params, times
+
+    def test_a_bundle_asks_for_each_action_once(self):
+        """Every action takes READ as well. A bundle says so once, and not for each."""
+        for model in (Corpus, Document, Extract):
+            name = model._meta.model_name
+            for bundle in (P.EDIT, P.CRUD, P.ALL):
+                with self.subTest(model=name, bundle=bundle):
+                    sql = str(authorized_rows(model, self.user, bundle).query)
+                    asked = Counter(
+                        verb
+                        for verb in VERBS.values()
+                        for _ in re.findall(rf"\b{verb}_{name}\b", sql)
+                    )
+                    # By a grant to the user, and by one to a group.
+                    wanted = {VERBS[each] for each in components(bundle) | {P.READ}}
+                    self.assertEqual(asked, dict.fromkeys(wanted, 2))
+
+    def test_a_request_compiles_each_of_them_once(self):
+        """A list of annotations asks for the same grants in several places."""
+        with answering(SimpleNamespace()):
+            sql, times = self.compiled(
+                lambda: BaseService.filter_visible(Annotation, self.user)
+            )
+            again, more = self.compiled(
+                lambda: BaseService.filter_visible(Annotation, self.user)
+            )
+        self.assertEqual(set(times.values()), {1})
+        self.assertIn(
+            ("documents_documentuserobjectpermission", "read_document"), times
+        )
+        self.assertGreater(sql.count("read_document"), 2)
+        self.assertEqual((again, more), (sql, Counter()))
 
 
 class DocumentAnnotationTests(TestCase):
