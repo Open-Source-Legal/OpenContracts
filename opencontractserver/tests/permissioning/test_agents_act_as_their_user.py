@@ -189,6 +189,9 @@ class StartingAnExtractTests(RunCase):
             # The start of somebody else waited for longer, and is refused only now.
             grant(self.admin, self.own, [P.READ, P.UPDATE])
             run_extract(self.own.pk, self.admin.pk)
+            dispatch.assert_called_once()
+            self.own.refresh_from_db()
+            self.assertEqual(self.own.error, ExtractService.NOT_RUN)
             mark_extract_complete(self.own.pk)
         self.own.refresh_from_db()
         self.assertIsNotNone(self.own.finished)

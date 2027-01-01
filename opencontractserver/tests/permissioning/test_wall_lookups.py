@@ -9,6 +9,7 @@ from django.db import connection
 from django.test import RequestFactory
 from django.test.utils import CaptureQueriesContext
 from walls import barriers
+from walls.models import WallObject
 
 from opencontractserver.analyzer.models import Analysis, Analyzer
 from opencontractserver.annotations.models import Annotation, Note, Relationship
@@ -136,6 +137,27 @@ class WallLookupTests(SurfaceCase):
                 by_query = "walls_wallobject" in str(found.query)
                 self.assertEqual(by_query, limit < len(rows))
             wall.delete()
+
+    def test_a_wall_around_something_that_is_no_id(self):
+        """Somebody can type anything into the admin site. It names no row."""
+        wall = barriers.screen("S", [self.conflicted], [self.matter])
+        named = wall.protected_objects.get()
+        other = str(self.other_matter.pk)
+        for text in ("x", "", f"0{other}", f"{other} ", f"{other}\n", "9" * 30):
+            WallObject.objects.create(
+                wall=wall, content_type=named.content_type, object_pk=text
+            )
+        for limit in (1000, 1):
+            with (
+                self.subTest(limit=limit),
+                patch.object(ethical_walls, "MAX_WALLED_IDS", limit),
+                answering(RequestFactory().get("/")),
+            ):
+                self.assertFalse(self.sees(self.conflicted, self.matter))
+                self.assertTrue(self.sees(self.conflicted, self.other_matter))
+        named.delete()
+        with answering(RequestFactory().get("/")):
+            self.assertTrue(self.sees(self.conflicted, self.matter))
 
     def test_a_change_of_rights_forgets_them(self):
         with answering(RequestFactory().get("/")):
