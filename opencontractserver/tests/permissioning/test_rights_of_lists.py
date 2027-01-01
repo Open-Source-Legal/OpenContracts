@@ -1,11 +1,14 @@
 """One answer about what somebody may do with a row, however it was listed or asked."""
 
+from copy import copy
 from types import SimpleNamespace
 from typing import Any, ClassVar
+from unittest.mock import patch
 
 from django.contrib.auth.models import AnonymousUser
-from django.db import connection, transaction
+from django.db import connection, connections, transaction
 from django.db.models import BooleanField, Count, ExpressionWrapper, Q
+from django.db.models.sql import Query
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from graphql import (
@@ -716,6 +719,19 @@ class CompiledOnceTests(PolicyCase):
         nothing = CompiledOnce(Document.objects.none().values("pk"))
         self.assertFalse(Document.objects.filter(pk__in=nothing).exists())
         self.assertTrue(Document.objects.exclude(pk__in=nothing).exists())
+
+    def test_each_database_has_its_own_sql(self):
+        shared = CompiledOnce(Document.objects.values("pk"))
+        database = connections[connection.alias]
+        other = copy(database)
+        other.alias = "other"
+        with patch.object(
+            Query, "get_compiler", autospec=True, side_effect=Query.get_compiler
+        ) as compilers:
+            for each in (database, other, database, other):
+                shared.as_sql(None, each)
+        used = [call.kwargs["connection"].alias for call in compilers.call_args_list]
+        self.assertEqual(used, [database.alias, "other"])
 
     def test_it_stays_out_of_a_grouping(self):
         mine = Document.objects.filter(creator=self.owner).values("pk")
