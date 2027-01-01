@@ -17,6 +17,7 @@ from walls import barriers
 
 from opencontractserver.agents.models import AgentConfiguration
 from opencontractserver.analyzer.models import Analysis, Analyzer
+from opencontractserver.analyzer.services import AnalysisLifecycleService
 from opencontractserver.conversations.models import (
     ChatMessage,
     Conversation,
@@ -26,6 +27,7 @@ from opencontractserver.conversations.models import (
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Extract, Fieldset
+from opencontractserver.extracts.services import ExtractService
 from opencontractserver.llms.agents.agent_factory import _usable_tools
 from opencontractserver.llms.tools.core_tools.extracts_and_analyzers import (
     start_analysis,
@@ -171,7 +173,14 @@ class StartingAnExtractTests(RunCase):
         ) as dispatch:
             run_extract(self.own.pk, self.colleague.pk)
             dispatch.assert_not_called()
+            # It does not look as if it still ran, until somebody starts it again.
+            self.own.refresh_from_db()
+            self.assertEqual(self.own.error, ExtractService.NOT_RUN)
             grant(self.colleague, self.corpus, [P.READ, P.UPDATE])
+            with patch(RUN):
+                ExtractService.start(self.colleague, self.own.pk)
+            self.own.refresh_from_db()
+            self.assertIsNone(self.own.error)
             run_extract(self.own.pk, self.colleague.pk)
             dispatch.assert_called_once()
 
@@ -219,6 +228,30 @@ class StartingAnAnalysisTests(RunCase):
         names = ["corpuses.update_corpus"]
         barriers.hold("Hold", objects=[self.corpus], permissions=names)
         self.assert_may_run(self.admin, False)
+
+    def test_a_choice_of_documents_stays_one(self):
+        """Nothing chosen is not everything."""
+        pks = [document.pk for document in self.documents]
+        for chosen, expected in ((iter(pks[:1]), pks[:1]), ([], None)):
+            started = Analysis(pk=1, analyzer=self.analyzer, creator=self.owner)
+            with (
+                self.subTest(expected),
+                patch(
+                    "opencontractserver.tasks.corpus_tasks.process_analyzer",
+                    return_value=started,
+                ) as analyze,
+            ):
+                result = AnalysisLifecycleService.start_document_analysis(
+                    self.owner,
+                    analyzer_pk=self.analyzer.pk,
+                    corpus_pk=self.corpus.pk,
+                    document_pks=chosen,
+                )
+                self.assertEqual(result.ok, expected is not None)
+                self.assertEqual(analyze.called, expected is not None)
+                if expected is not None:
+                    given = analyze.call_args.kwargs["document_ids"]
+                    self.assertEqual(given, expected)
 
     def test_a_document_that_is_named_takes_read_of_its_own(self):
         grant(self.colleague, self.corpus, [P.READ, P.UPDATE])
@@ -334,10 +367,12 @@ class OfferedToolTests(RunData, TransactionTestCase):
         )
         call = PydanticAIToolWrapper(tool, inject_params=inject).callable_function
         try:
-            async_to_sync(call)(SimpleNamespace(deps=deps), **arguments)
+            answer = async_to_sync(call)(SimpleNamespace(deps=deps), **arguments)
         except PermissionError:
             went_through = False
         else:
+            # Other errors come back as text for the model.
+            self.assertIsInstance(answer, dict, answer)
             went_through = True
         self.assertEqual(bool(offered), went_through, name)
         return went_through

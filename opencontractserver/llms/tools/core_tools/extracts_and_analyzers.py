@@ -401,7 +401,7 @@ def start_extract(
         "name": extract.name,
         "fieldset_id": fieldset.id,
         "fieldset_name": fieldset.name,
-        "document_count": len(target_ids),
+        "document_count": extract.documents.count(),
         "corpus_action_id": corpus_action.id if corpus_action else None,
         "status": EXTRACT_STATUS_QUEUED,
     }

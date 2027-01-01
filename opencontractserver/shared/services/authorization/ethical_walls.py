@@ -26,7 +26,8 @@ from collections import defaultdict
 from collections.abc import Iterable
 from typing import Any
 
-from django.db.models import Model, Q, QuerySet
+from django.db.models import BigIntegerField, Case, Model, Q, QuerySet, When
+from django.db.models.functions import Cast
 from walls import barriers
 from walls.ctypes import get_content_type
 from walls.models import Wall, WallObject
@@ -42,6 +43,8 @@ from opencontractserver.shared.request_memo import current_scope, request_memo
 from opencontractserver.types.enums import PermissionTypes as P
 
 from .actions import VERBS, components
+
+_KEY = BigIntegerField()  # Of every model that a wall can be around.
 
 
 def _codenames(model: type[Model], action: P) -> frozenset[str]:
@@ -237,12 +240,17 @@ def _rows_behind(
     """
     memo, key = request_memo("rows behind walls"), (walls, model)
     if key not in memo:
-        around = WallObject.objects.filter(
-            wall__in=walls, content_type=get_content_type(model)
-        )
-        as_key = model._meta.pk.to_python
-        found = tuple(map(as_key, around.values_list("object_pk", flat=True)))
-        closed = Q(pk__in=found)
+        ctype = get_content_type(model)
+        around = WallObject.objects.filter(wall__in=walls, content_type=ctype)
+        keys = around.values_list("object_pk", flat=True)[: MAX_WALLED_IDS + 1]
+        found = tuple(map(model._meta.pk.to_python, keys))
+        if len(found) <= MAX_WALLED_IDS:
+            closed = Q(pk__in=found)
+        else:
+            # The column holds keys of every kind, and the database may convert one
+            # before it looks at the type.
+            as_key = Case(When(content_type=ctype, then=Cast("object_pk", _KEY)))
+            closed = Q(pk__in=around.annotate(key=as_key).values("key"))
         through_parents = False
         for parent, via in barriers.cascades_for(model) if walls else ():
             pks = _rows_behind(walls, parent)

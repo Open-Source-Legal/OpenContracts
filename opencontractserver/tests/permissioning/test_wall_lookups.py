@@ -109,14 +109,23 @@ class WallLookupTests(SurfaceCase):
         self.assertNotIn("walls_", sql)
         self.assertEqual(lookups(3), (once, sql))
         with patch.object(ethical_walls, "MAX_WALLED_IDS", 0):
-            # The list asks again which documents are in the matter.
-            again, large = lookups(3)
-            self.assertEqual(again, once)
-            self.assertGreater(
-                large.count("documents_documentpath"),
-                sql.count("documents_documentpath"),
-            )
+            many, sql = lookups(3)
+            self.assertIn("walls_", sql)
+            self.assertGreater(many, 3)
         self.assertFalse(rows.exists())
+
+    def test_a_wall_around_many_rows_lists_none_of_them(self):
+        rows = [self.matter, self.other_matter]
+        barriers.screen("S", [self.conflicted], rows)
+        for limit, listed in ((2, True), (1, False)):
+            with (
+                self.subTest(limit=limit),
+                patch.object(ethical_walls, "MAX_WALLED_IDS", limit),
+                answering(RequestFactory().get("/")),
+            ):
+                found = Corpus.objects.visible_to_user(self.conflicted)
+                self.assertFalse(found.filter(pk__in=[row.pk for row in rows]).exists())
+                self.assertEqual("walls_wallobject" not in str(found.query), listed)
 
     def test_a_change_of_rights_forgets_them(self):
         with answering(RequestFactory().get("/")):

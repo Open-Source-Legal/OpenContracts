@@ -301,10 +301,20 @@ class ExtractService(BaseService):
         from opencontractserver.tasks.extract_orchestrator_tasks import run_extract
 
         extract.started = timezone.now()
-        extract.save(update_fields=["started", "modified"])
+        extract.error = None
+        extract.save(update_fields=["started", "error", "modified"])
         transaction.on_commit(
             lambda: run_extract.s(str(extract.pk), user.pk).apply_async()
         )
+
+    NOT_RUN = "The run did not begin: whoever started it may not run it any more."
+
+    @classmethod
+    def call_off(cls, extract: "Extract") -> None:
+        """For a queued run that its person may no longer start. It counts as failed, and
+        somebody else can start it again."""
+        extract.error = cls.NOT_RUN
+        extract.save(update_fields=["error", "modified"])
 
     @classmethod
     def delete_column(cls, user, column_pk) -> ServiceResult[None]:

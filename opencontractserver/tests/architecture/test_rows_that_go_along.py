@@ -120,6 +120,15 @@ ASKED_ELSEWHERE = {
     f"{_SERVER}/lite/recovery.py::_discard_partial_parse": "After a crash.",
 }
 
+# Another ``delete()`` in any of these functions is a new one to read.
+DELETES_TWICE = {
+    f"{_SERVER}/users/tasks.py::sync_remote_user",
+    f"{_SERVER}/users/tasks.py::ensure_valid_auth0_token",
+    f"{_SERVER}/utils/cleanup.py::delete_analysis_and_annotations",
+    f"{_SERVER}/annotations/label_set_seeds.py::reverse_migration",
+    f"{_SERVER}/corpuses/template_seeds.py::reverse_migration",
+}
+
 # Why whoever gets the copy may read the original, where the function does not ask itself.
 COPIES = {
     f"{_SERVER}/corpuses/models.py::add_document": (
@@ -274,13 +283,12 @@ def _going_along(model) -> set[str]:
 
 def test_every_delete_says_what_asks_about_the_rest():
     assert_only(
-        dict.fromkeys(ALONE, ["delete"])
-        | {where: ["delete"] for where in ASKED_ELSEWHERE},
+        {
+            where: ["delete"] * (2 if where in DELETES_TWICE else 1)
+            for where in (*ALONE, *ASKED_ELSEWHERE)
+        },
         iter_authorization_consumers(),
-        lambda source: {
-            (function, what): (line, function, what)
-            for line, function, what in deletes(source)
-        }.values(),
+        deletes,
         "Ask BaseService.require_deletable about the rows that go along, or say here what "
         "does",
     )
