@@ -1,9 +1,10 @@
 """Corpus-row CRUD for the corpus service layer.
 
 ``CorpusService`` owns operations on the :class:`Corpus` row itself —
-deletion, visibility changes, markdown-description versioning, the
-create-time creator-permission grant, and the update-time embedder guard. It
-also owns the lookup of a corpus by its slugs (``get_by_slug``).
+deletion, visibility changes, markdown-description versioning, the grants of its
+creator (given at creation, taken back when the creator changes), and the
+update-time embedder guard. It also owns the lookup of a corpus by its slugs
+(``get_by_slug``).
 This closes the design-doc §3 Problem 3 gap: corpus *contents* had a service
 (:mod:`opencontractserver.corpuses.services.corpus_documents` and siblings)
 but the corpus *row* had none, so its business logic lived inline in
@@ -665,3 +666,15 @@ class CorpusService(BaseService):
             ],
         )
         cls.log_action("Granted creator permissions on", corpus, user)
+
+    @classmethod
+    def withdraw_creator_permissions(
+        cls, former_creator_id: int, corpus: Corpus
+    ) -> None:
+        """Take back what somebody was granted on a corpus that is no longer theirs.
+
+        ``Corpus.save`` calls this when the creator changes. The new one needs no grants.
+        Nothing tells those that came with the role from any that were meant to outlast
+        it, so all of them go. Grants to groups stay, and the corpus can be shared again.
+        """
+        set_permissions_for_obj_to_user(former_creator_id, corpus, [])
