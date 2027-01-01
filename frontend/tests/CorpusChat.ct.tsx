@@ -1345,6 +1345,44 @@ test.describe("CorpusChat", () => {
     await component.unmount();
   });
 
+  test("nothing goes on in a request that is closed", async ({
+    mount,
+    page,
+  }) => {
+    const component = await openStoppedChat(mount, page, chatMessagesMock);
+    await expect(page.getByText("Server question")).toBeVisible();
+    await lastSocket(page, "record");
+    // A call without any text before it.
+    for (const [type, data] of [
+      ["ASYNC_START", {}],
+      ["ASYNC_THOUGHT", { tool_name: "delete_doc", args: {} }],
+      [
+        "ASYNC_APPROVAL_NEEDED",
+        { pending_tool_call: { name: "delete_doc", arguments: {} } },
+      ],
+    ] as const) {
+      await lastSocket(page, {
+        type,
+        content: type === "ASYNC_THOUGHT" ? "Looking for it" : "",
+        data: { ...data, message_id: 14 },
+      });
+    }
+    const ticker = page.getByTestId("streaming-thought-ticker");
+    await expect(ticker).toBeVisible();
+    await lastSocket(page, {
+      type: "ASYNC_ERROR",
+      content: "",
+      data: {
+        message_id: 14,
+        error: "Ask again",
+        error_type: "REQUEST_CLOSED",
+      },
+    });
+    await expect(page.getByText("Ask again")).toBeVisible();
+    await expect(ticker).toHaveCount(0);
+    await component.unmount();
+  });
+
   test("a request stays in the chat that it belongs to", async ({
     mount,
     page,

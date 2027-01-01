@@ -557,7 +557,9 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
               data?.error_type === WS_ERROR_REQUEST_CLOSED &&
               data.message_id
             ) {
-              updateMessageApprovalStatus(data.message_id, "closed");
+              updateMessageApprovalStatus(data.message_id, "closed", {
+                isComplete: true,
+              });
               if (!asksSomethingElse(data.message_id)) stopWaiting();
               setChat((prev) => [...prev, assistantReply(data.error ?? "")]);
               break;

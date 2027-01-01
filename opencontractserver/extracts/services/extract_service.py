@@ -118,10 +118,14 @@ class ExtractService(BaseService):
         )
         corpus_id = extract.corpus_id
         while True:
-            hold_row(Corpus.objects.filter(pk=corpus_id))
-            moved_to = place.first()
-            if moved_to == corpus_id:
-                return lock_current(extract)
+            with transaction.atomic():
+                hold_row(Corpus.objects.filter(pk=corpus_id))
+                moved_to = place.first()
+                if moved_to == corpus_id:
+                    return lock_current(extract)
+                # Let go of the corpus that it has left. Whoever holds the other one
+                # can be waiting for this.
+                transaction.set_rollback(True)
             corpus_id = moved_to
 
     @classmethod

@@ -7,12 +7,13 @@ matter in between, which changes the public flag of everything in it.
 import io
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from threading import Event
 from typing import Any
 from unittest import skipUnless
 from unittest.mock import patch
 
 from django.contrib.auth.models import AnonymousUser
-from django.db import connection, transaction
+from django.db import OperationalError, connection, transaction
 from django.test import TransactionTestCase
 from rest_framework.test import APIRequestFactory
 
@@ -27,13 +28,15 @@ from opencontractserver.corpuses.models import (
     CorpusActionTrigger,
 )
 from opencontractserver.corpuses.services import CorpusService
+from opencontractserver.corpuses.services.data_story import (
+    get_or_create_default_profile_fieldset,
+)
 from opencontractserver.corpuses.services.visibility import CorpusVisibilityService
 from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.extracts.services import extract_service
 from opencontractserver.pipeline.base.parser import BaseParser
 from opencontractserver.pipeline.base.thumbnailer import BaseThumbnailGenerator
-from opencontractserver.shared.db_utils import lock_current
 from opencontractserver.shared.decorators import corpus_analyzer_task
 from opencontractserver.tasks.analyzer_tasks import mark_analysis_complete
 from opencontractserver.tasks.corpus_tasks import process_corpus_action
@@ -481,22 +484,11 @@ class TwoChangesOfAnExtractTests(TransactionTestCase):
         self.assertEqual(self.rows.get().corpus, self.here)
         self.assertEqual(self.extract.documents.get(), self.document)
 
-    def test_a_request_that_has_changed_the_corpus_goes_on_with_its_extract(self):
-        """Documents are added in between. Both need the corpus and the extract."""
-        action = self.an_action()
-        self.rows.update(corpus_action=action)
-
-        def set_up():
-            lock_current(self.here).save()
-            waiting = pool.submit(add)
-            wait_for_a_blocked_query()
-            service = extract_service.ExtractService
-            found, _ = service.for_action(
-                action, self.here, self.fits_both, self.owner.pk
-            )
-            found.documents.add(self.document)
-            found.save()
-            return waiting
+    def test_a_request_that_changes_the_corpus_and_sets_it_up(self):
+        """Documents are added to the extract of the setup in between."""
+        fieldset, _ = get_or_create_default_profile_fieldset(self.owner)
+        action = self.an_action(fieldset)
+        self.rows.update(fieldset=fieldset, corpus_action=action)
 
         def add():
             try:
@@ -504,11 +496,54 @@ class TwoChangesOfAnExtractTests(TransactionTestCase):
             finally:
                 connection.close()
 
+        def change(query) -> dict:
+            corpus = to_global_id("CorpusType", self.here.pk)
+            return execute_as(self.owner, query, corpus=corpus)["answer"]
+
+        with ThreadPoolExecutor(1) as pool, patch.object(run_extract, "delay") as run:
+            with transaction.atomic():  # ``ATOMIC_REQUESTS``
+                renamed = change("""mutation ($corpus: String!) {
+                        answer: updateCorpus(id: $corpus, title: "New") { ok } }""")
+                adding = pool.submit(add)
+                wait_for_a_blocked_query()
+                set_up = change("""mutation ($corpus: ID!) {
+                        answer: setupCorpusIntelligence(corpusId: $corpus) { ok } }""")
+            self.assertTrue(adding.result(timeout=10)["ok"])
+        self.assertTrue(renamed["ok"] and set_up["ok"])
+        run.assert_called_once_with(self.extract.pk, self.owner.pk)
+        self.assertIsNotNone(self.rows.get().started)
+        self.assertEqual(self.extract.documents.get(), self.document)
+
+    def test_the_corpus_that_it_has_left_is_free(self):
+        """Another one can be waiting for it, with the lock of the new corpus."""
+        locked, done = Event(), Event()
+
+        def change():
+            try:
+                with transaction.atomic():
+                    service = extract_service.ExtractService
+                    found = service.lock_editable(self.owner, self.extract.pk)
+                    locked.set()
+                    done.wait(10)
+                    return found and found.corpus
+            finally:
+                connection.close()
+
         with ThreadPoolExecutor(1) as pool:
             with transaction.atomic():
-                waiting = set_up()
-            self.assertTrue(waiting.result(timeout=10)["ok"])
-        self.assertEqual(self.extract.documents.get(), self.document)
+                self.assertTrue(self.move_by_mutation()["ok"])
+                changing = pool.submit(change)
+                wait_for_a_blocked_query()
+            self.assertTrue(locked.wait(10))
+            rows = Corpus.objects.without_tree_fields().select_for_update(nowait=True)
+            try:
+                with transaction.atomic():
+                    rows.get(pk=self.here.pk)
+                with self.assertRaises(OperationalError), transaction.atomic():
+                    rows.get(pk=self.there.pk)
+            finally:
+                done.set()
+            self.assertEqual(changing.result(timeout=10), self.there)
 
     def test_a_malformed_id_reads_like_any_other_that_is_not_there(self):
         answers = [
@@ -524,11 +559,11 @@ class TwoChangesOfAnExtractTests(TransactionTestCase):
         self.assertFalse(answers[0]["ok"])
         self.assertEqual(*answers)
 
-    def an_action(self) -> CorpusAction:
+    def an_action(self, fieldset=None) -> CorpusAction:
         return CorpusAction.objects.create(
             name="Profile",
             corpus=self.here,
-            fieldset=self.fits_both,
+            fieldset=fieldset or self.fits_both,
             trigger=CorpusActionTrigger.ADD_DOCUMENT,
             creator=self.owner,
         )
