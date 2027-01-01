@@ -285,7 +285,8 @@ class DocumentService:
     @classmethod
     @transaction.atomic
     def change_creator(cls, document: Document, creator: User) -> None:
-        """Give ``document`` to ``creator``. Load it again before you check it.
+        """Give ``document`` to ``creator``. Load it again before you check it. A slug
+        that was changed on ``document`` is saved along, as the admin form needs.
 
         The versions that belonged to the same person go along, because the next one
         will belong to the creator of the first (``add_version``). That person loses
@@ -297,16 +298,19 @@ class DocumentService:
         """
         from opencontractserver.documents.models import Document
 
-        versions = list(
-            Document.objects.select_for_update()
-            .filter(version_tree_id=document.version_tree_id)
-            .order_by("pk")
-        )
+        stored = Document.objects.values_list("version_tree_id", flat=True)
+        tree = Document.objects.filter(version_tree_id=stored.get(pk=document.pk))
+        locked = tree.select_for_update().order_by("pk")
+        # This waits for an upload, and does not see the version that it adds.
+        list(locked.values_list("pk"))
+        versions = list(locked)
         former_id = next(v.creator_id for v in versions if v.pk == document.pk)
         if former_id == creator.pk:
             return
-        # ``document`` first. Its slug is the one in use, so another version makes way.
+        # ``document`` first. It keeps its slug, and another version makes way.
         for version in sorted(versions, key=lambda v: v.pk != document.pk):
+            if version.pk == document.pk:
+                version.slug = document.slug
             if version.creator_id == former_id:
                 version.creator = creator
                 if Document.objects.filter(creator=creator, slug=version.slug).exists():

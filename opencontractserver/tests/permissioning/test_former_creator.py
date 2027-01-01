@@ -1,7 +1,13 @@
 """What is left to somebody whose corpus or document now belongs to another person."""
 
+from concurrent.futures import ThreadPoolExecutor
+from unittest import skipUnless
+from unittest.mock import patch
+from uuid import uuid4
+
 from django.contrib.auth.models import Group
-from django.test import TestCase
+from django.db import connection, transaction
+from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
 from walls.models import AuditEvent
 from walls.shortcuts import assign_perm
@@ -14,7 +20,11 @@ from opencontractserver.documents.versioning import import_document
 from opencontractserver.shared.services.authorization.corpus_actions import (
     triggered_actions,
 )
-from opencontractserver.tests.helpers import execute_as, submit_admin_form
+from opencontractserver.tests.helpers import (
+    execute_as,
+    submit_admin_form,
+    wait_for_a_blocked_query,
+)
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import User
 from opencontractserver.utils.ids import to_global_id
@@ -187,7 +197,7 @@ class EverySaveTests(FormerCreatorCase):
         self.assertEqual(token.why_invalid(), CorpusAccessToken.ISSUER_LEFT)
 
 
-class DocumentTests(TestCase):
+class TwoVersions(TransactionTestCase):
     """A document of two versions, in a corpus that all of them may edit."""
 
     def setUp(self):
@@ -228,6 +238,8 @@ class DocumentTests(TestCase):
             if document.user_can(user, action)
         }
 
+
+class DocumentTests(TwoVersions, TestCase):
     def test_every_version_goes_along(self):
         """Whichever of them the administrator opens."""
         for version in self.versions:
@@ -278,6 +290,26 @@ class DocumentTests(TestCase):
         self.assertEqual(self.second.slug, kept)
         self.assertEqual(len({taken.slug, self.first.slug, self.second.slug, ""}), 4)
 
+    def test_a_new_slug_wins_over_that_of_another_version(self):
+        """One form can change the creator and the slug."""
+        wanted = self.first.slug
+        submit_admin_form(self.client, self.second, creator=self.new.pk, slug=wanted)
+        self.assertEqual(self.owners(), [self.new, self.new])
+        for version in self.versions:
+            version.refresh_from_db()
+        self.assertEqual(self.second.slug, wanted)
+        self.assertNotIn(self.first.slug, (wanted, ""))
+
+    def test_the_versions_are_those_of_the_stored_document(self):
+        """One form can change the creator and the version tree."""
+        submit_admin_form(
+            self.client, self.second, creator=self.new.pk, version_tree_id=uuid4()
+        )
+        for version in self.versions:
+            version.refresh_from_db()
+            self.assertEqual(version.creator, self.new)
+            self.assertEqual(self.rights(self.former, version), set())
+
     def test_a_version_of_somebody_else_stays_theirs(self):
         """In an earlier release a version belonged to its uploader."""
         Document.objects.filter(pk=self.second.pk).update(creator=self.colleague)
@@ -324,3 +356,51 @@ class DocumentTests(TestCase):
     def test_the_form_warns_before_the_change(self):
         url = reverse("admin:documents_document_change", args=(self.second.pk,))
         self.assertContains(self.client.get(url), "moves every version")
+
+
+@skipUnless(connection.vendor == "postgresql", "SQLite has no row locks")
+class UploadDuringTheChangeTests(TwoVersions):
+    """The former creator uploads a version while an administrator takes the document."""
+
+    def setUp(self):
+        self.enterContext(patch("opencontractserver.documents.signals.chain"))
+        super().setUp()
+
+    def at_once(self, first, second):
+        """``second`` starts while ``first`` is not committed, and waits for it."""
+
+        def elsewhere():
+            try:
+                second()
+            finally:
+                connection.close()
+
+        with ThreadPoolExecutor(1) as pool:
+            with transaction.atomic():
+                first()
+                waiting = pool.submit(elsewhere)
+                wait_for_a_blocked_query()
+                self.assertFalse(waiting.done())
+            waiting.result(timeout=10)
+
+    def upload(self):
+        self.write(self.former, "Signed")
+
+    def change(self):
+        DocumentService.change_creator(self.second, self.new)
+
+    def assert_all_is_the_new_creators(self):
+        self.assertEqual(self.owners(), [self.new] * 3)
+        for version in Document.objects.filter(
+            version_tree_id=self.first.version_tree_id
+        ):
+            self.assertEqual(self.rights(self.former, version), set())
+
+    def test_an_upload_that_was_first(self):
+        self.at_once(self.upload, self.change)
+        self.assert_all_is_the_new_creators()
+
+    def test_an_upload_that_was_second(self):
+        """It was allowed when it started."""
+        self.at_once(self.change, self.upload)
+        self.assert_all_is_the_new_creators()
