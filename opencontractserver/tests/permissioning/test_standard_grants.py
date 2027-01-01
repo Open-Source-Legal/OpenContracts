@@ -72,7 +72,7 @@ class StandardGrantsTests(TestCase):
             for actor in actors:
                 for action in P:
                     with self.subTest(row=row, actor=actor.username, action=action):
-                        allowed = standard.can_access(actor, row, action)
+                        allowed = standard.holds(actor, row, action)
                         scope = standard.authorized(type(row), actor, action)
                         self.assertEqual(rows.filter(scope).exists(), allowed)
                     if allowed and row == self.corpus:
@@ -117,8 +117,8 @@ class StandardGrantsTests(TestCase):
             annotation_rights.parent_rights(*args), annotation_rights.Rights(read=True)
         )
         self.assertFalse(policy.creation_paths(user, self.corpus.pk).exists())
-        self.assertFalse(notes.can_access_note(user, note, P.UPDATE))
-        self.assertTrue(notes.can_access_note(user, note, P.READ))
+        self.assertFalse(notes.can_change_note(user, note, P.UPDATE))
+        self.assertTrue(notes.can_read_note(user, note))
         path.is_deleted = True
         path.save()
         self.assertEqual(
@@ -128,7 +128,7 @@ class StandardGrantsTests(TestCase):
         path.save()
         grant(user, doc, [P.CRUD])
         self.assertTrue(policy.creation_paths(user, self.corpus.pk).exists())
-        self.assertTrue(notes.can_access_note(user, note, P.UPDATE))
+        self.assertTrue(notes.can_change_note(user, note, P.UPDATE))
         self.assertTrue(annotation_rights.can_change_row(user, row, P.UPDATE))
         rows = policy.document_rows(Annotation, doc, self.corpus.pk, user)
         self.assertIn(P.UPDATE, shown_rights(rows, user)[row.pk])
@@ -142,13 +142,13 @@ class StandardGrantsTests(TestCase):
         grant(user, doc, [P.READ])
         self.assertEqual(shown_rights([row], user)[row.pk], {P.READ})
         self.assertFalse(annotation_rights.can_change_row(user, row, P.UPDATE))
-        self.assertFalse(notes.can_access_note(user, note, P.UPDATE))
+        self.assertFalse(notes.can_change_note(user, note, P.UPDATE))
         self.assertFalse(
             annotation_rights.can_change_row(AnonymousUser(), row, P.UPDATE)
         )
         row.structural = True
         self.assertFalse(annotation_rights.can_change_row(self.owner, row, P.UPDATE))
-        self.assertFalse(notes.can_access_note(AnonymousUser(), note, P.UPDATE))
+        self.assertFalse(notes.can_change_note(AnonymousUser(), note, P.UPDATE))
         self.assertFalse(
             policy.creation_paths(AnonymousUser(), self.corpus.pk).exists()
         )

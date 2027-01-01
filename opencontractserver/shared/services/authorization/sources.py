@@ -19,7 +19,6 @@ from .roles import is_creator
 from .standard import (
     authorized,
     authorized_rows,
-    can_access,
     holds,
     readable,
     readable_rows,
@@ -114,10 +113,22 @@ def can_change_column(user, column, action):
     if fieldset.corpus is not None:
         return fieldset.corpus.user_can(user, action)
     if action == P.DELETE:
-        return is_creator(user, column) and can_access(user, fieldset, P.UPDATE)
+        return is_creator(user, column) and holds(user, fieldset, P.UPDATE)
     if action in (P.CRUD, P.ALL) and not is_creator(user, column):
         return False
-    return can_access(user, fieldset, action)
+    return holds(user, fieldset, action)
+
+
+def changeable_columns(rows, user, action):
+    """``can_change_column`` for ``rows`` that ``user`` can read, as a query."""
+    schemas = authorized_rows(
+        Fieldset, user, P.UPDATE if action == P.DELETE else action
+    )
+    of_a_schema = Q(fieldset__corpus__isnull=True, fieldset__in=schemas)
+    if action in (P.DELETE, P.CRUD, P.ALL):
+        of_a_schema &= Q(creator_id=user.pk)
+    corpuses = authorized_rows(Corpus, user, action)
+    return rows.filter(Q(fieldset__corpus__in=corpuses) | of_a_schema)
 
 
 def extract_details(user, corpus_id=None):

@@ -16,6 +16,7 @@ from opencontractserver.types.enums import PermissionTypes as P
 from . import ethical_walls
 from .roles import is_creator, site_admin
 from .standard import (
+    authorized,
     grant_ids,
     granted_to_groups,
     holds,
@@ -83,11 +84,19 @@ def _started(conversation, user) -> bool:
     return is_creator(user, conversation) and conversation.pk not in lost_threads(user)
 
 
-def can_change(user, conversation, action):
+def can_change_conversation(user, conversation, action):
     """Any action but READ. Authorship counts as in ``_started``."""
     if is_creator(user, conversation) and not _started(conversation, user):
         return False
     return holds(user, conversation, action)
+
+
+def changeable_conversations(rows, user, action):
+    """``can_change_conversation`` for many of them, as a query."""
+    rows = rows.filter(authorized(Conversation, user, action))
+    if not user.is_authenticated:
+        return rows
+    return rows.exclude(creator=user, pk__in=lost_threads(user))
 
 
 # What the methods of moderation do to a thread, and to a message in it.

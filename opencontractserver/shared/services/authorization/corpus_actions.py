@@ -35,8 +35,8 @@ from .retrieval import retrievable
 from .roles import site_admin
 from .sources import source_visible
 from .standard import (
+    authorized,
     authorized_rows,
-    can_access,
     holds,
     readable,
     readable_rows,
@@ -87,6 +87,18 @@ def can_change_action(user, action, verb):
     return all(holds(user, action, needed) for needed in wanted - {P.DELETE})
 
 
+def changeable_actions(rows, user, verb):
+    """``can_change_action`` for many of them, as a query."""
+    wanted = components(verb)
+    if P.DELETE in wanted:
+        rows = rows.filter(corpus__in=authorized_rows(Corpus, user, P.UPDATE))
+        if not site_admin(user):
+            rows = rows.filter(run_on_all_corpuses=False)
+    for needed in wanted - {P.DELETE}:
+        rows = rows.filter(authorized(rows.model, user, needed))
+    return rows
+
+
 def can_use_resource(user, resource, corpus_id, *, global_action=False):
     """An action or a run may use a schema, analyzer or agent that is switched on.
 
@@ -130,7 +142,7 @@ def can_start(user, action):
 
 
 def _may_start(user, action):
-    return can_manage(user, action.corpus) and can_access(user, action, P.READ)
+    return can_manage(user, action.corpus) and holds(user, action, P.READ)
 
 
 def start_or_refuse(user, action):

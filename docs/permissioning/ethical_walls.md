@@ -129,7 +129,7 @@ give, and both consult walls too, because rules ask them about parents:
 
 - `shared/services/authorization/standard.py::authorized` builds the queryset
   predicate behind `Model.objects.visible_to_user(user)`.
-- `shared/services/authorization/standard.py::can_access` answers
+- `shared/services/authorization/standard.py::holds` answers
   `obj.user_can(user, permission)`.
 
 A rule that lets someone in for any other reason applies the walls around what the row belongs
@@ -365,7 +365,7 @@ Code that refuses a write asks one of these, which end in `refused` or `went_wit
 | --- | --- |
 | a row at hand | `BaseService.require_permission` |
 | for one row among those the person may change | `one_of` |
-| what stays with site administrators or authors | `roles.py::administers`, `authored`, `own_row` |
+| what stays with site administrators or authors | `roles.py::administers`, `owns`, `own_row` |
 | what a batch leaves out because the person cannot read it | `went_without` |
 
 Code that looks for one row to read uses one of these. The same lookup written out leaves no

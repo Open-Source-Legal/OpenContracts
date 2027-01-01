@@ -1,7 +1,7 @@
 """Roles for site administration and creator-only operations.
 
-``site_admin``, ``is_creator`` and ``owns`` only answer. Before a write, ask
-``administers``, ``authored`` or ``own_row``, which leave a record if they refuse.
+``site_admin`` and ``is_creator`` only answer. Before a write, ask ``administers``,
+``owns`` or ``own_row``, which leave a record if they refuse.
 """
 
 from django.contrib.auth.models import Permission
@@ -86,16 +86,14 @@ def administers(user, subject, action, *, pk=None) -> bool:
     return allowed
 
 
-def owns(user, row, action, *, admins=False) -> bool:
-    """``owned_rows`` for one loaded row."""
+def owns(user, row, action, *, admins=False, attempt=True) -> bool:
+    """``owned_rows`` for one loaded row, before a write that stays with the author.
+
+    ``attempt`` is that of ``may``.
+    """
     allowed = is_creator(user, row) or (admins and site_admin(user))
-    return allowed and not any(walled(user, row, each) for each in _held(action))
-
-
-def authored(user, row, action) -> bool:
-    """``owns`` before a write that stays with the author."""
-    allowed = owns(user, row, action)
-    if not allowed:
+    allowed = allowed and not any(walled(user, row, each) for each in _held(action))
+    if attempt and not allowed:
         refused(user, row, action)
     return allowed
 

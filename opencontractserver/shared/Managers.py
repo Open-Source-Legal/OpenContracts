@@ -150,7 +150,7 @@ class DocumentManager(BaseVisibilityManager):
     creation time via ``is_public`` auto-propagation
     (``Corpus.add_document`` / ``Corpus._propagate_public_status_to_documents``),
     so the public-corpus auto-inheritance is handled by
-    ``can_access``'s public-READ branch without needing
+    ``holds``'s public-READ branch without needing
     additional joins. Mirrors ``DocumentQuerySet.visible_to_user``
     (``shared/QuerySets.py``).
     """

@@ -9,7 +9,7 @@ from opencontractserver.types.enums import PermissionTypes
 
 from . import MALFORMED_KEY, codename, not_found, refused
 from .corpuses import covered_documents
-from .policies import allowed, can_change
+from .policies import allowed, can
 
 
 def is_readable(manager, pk, user, *, attempt=True):
@@ -82,7 +82,7 @@ def lookup(manager, pk, user, permission=None, *, attempt=True, wanted_for=None)
         return found
     if found is None:
         refused(user, model, permission, pk=pk)
-    elif not can_change(user, found, permission):
+    elif not can(user, found, permission, readable=True):
         refused(user, found, permission)
         return None
     return found

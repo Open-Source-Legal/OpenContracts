@@ -189,18 +189,9 @@ def _memory_is_walled(user, corpus, action):
     return document is not None and ethical_walls.walled(user, document, action)
 
 
-def can_read_contents(user, corpus):
-    """List or view folders, files and their history."""
-    return may(user, corpus, PermissionTypes.READ)
-
-
-def can_change_contents(user, corpus):
-    """Add, move, rename or restore a folder or file."""
-    return may(user, corpus, PermissionTypes.UPDATE)
-
-
 def can_access_folder(user, folder, action):
-    """The corpus decides about its folders. A wall can be around a folder alone."""
+    """The corpus decides about its folders, and a refusal names it. A wall can be around
+    a folder alone."""
     if not may(user, folder.corpus, action):
         return False
     if ethical_walls.walled(user, folder, action):
@@ -304,9 +295,9 @@ def document_record_error(user, corpus_id, document_id, action, records=None):
 def can_replace_document(user, path, *, attempt=True, whoever_wrote_it=False):
     """Put a new version at ``path``: by upload, or by restoring an earlier one.
 
-    Changing the corpus is checked separately, by ``can_change_contents``. The
-    document at the path must be the user's to change as well, or theirs from the
-    first version: a version from an earlier release belongs to its uploader.
+    UPDATE on the corpus is asked separately. The document at the path must be the user's
+    to change as well, or theirs from the first version: a version from an earlier release
+    belongs to its uploader.
     ``whoever_wrote_it`` leaves that out, for a caller with a rule of its own.
     An ethical wall stops all of them.
     """
@@ -328,11 +319,6 @@ def version_tree_owner_id(document):
         .values_list("creator_id", flat=True)
         .first()
     )
-
-
-def can_delete_contents(user, corpus):
-    """Delete folders or files, including permanent deletion and emptying trash."""
-    return may(user, corpus, PermissionTypes.DELETE)
 
 
 def can_view_moderators(user, corpus):

@@ -15,7 +15,7 @@ from django.db import transaction
 from opencontractserver.annotations.models import AnnotationLabel
 from opencontractserver.shared.services.authorization import refused
 from opencontractserver.shared.services.authorization.labels import label_reaches_beyond
-from opencontractserver.shared.services.authorization.roles import authored, is_creator
+from opencontractserver.shared.services.authorization.roles import is_creator, owns
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
@@ -47,7 +47,7 @@ class LabelService(BaseService):
             if not is_creator(user, label):
                 return ServiceResult.failure(cls.NOT_FOUND)
             return ServiceResult.failure(cls.READ_ONLY % action.value.lower())
-        if not authored(user, label, action):
+        if not owns(user, label, action):
             return ServiceResult.failure(cls.NOT_FOUND)
         if label_reaches_beyond(user, label, action):
             refused(user, label, action)

@@ -27,7 +27,7 @@ An audit of the codebase before the switch found a narrow surface:
 Everything else already bypassed guardian's read API. Visibility and
 single-object checks are composed directly on the permission tables in
 `opencontractserver/shared/services/authorization/standard.py`
-(`grant_ids`, `authorized`, `can_access`). Guardian was a schema and a write
+(`grant_ids`, `authorized`, `holds`). Guardian was a schema and a write
 helper more than a permission engine.
 
 Three things made it worth replacing:

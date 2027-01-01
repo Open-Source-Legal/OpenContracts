@@ -20,7 +20,11 @@ from typing import TYPE_CHECKING
 from django.db.models import Q, QuerySet
 
 from opencontractserver.shared.services.authorization import corpuses as access
-from opencontractserver.shared.services.authorization import ethical_walls, went_without
+from opencontractserver.shared.services.authorization import (
+    ethical_walls,
+    may,
+    went_without,
+)
 from opencontractserver.shared.services.authorization.roles import is_creator
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
@@ -185,7 +189,7 @@ class CorpusDocumentService(BaseService):
         """
         from opencontractserver.documents.models import Document
 
-        if not access.can_read_contents(user, corpus):
+        if not may(user, corpus, PermissionTypes.READ):
             return Document.objects.none()
 
         # Corpus READ stands in for document READ here (corpus-as-gate), but
@@ -238,7 +242,7 @@ class CorpusDocumentService(BaseService):
         """
         from opencontractserver.documents.models import Document
 
-        if not access.can_read_contents(user, corpus):
+        if not may(user, corpus, PermissionTypes.READ):
             return Document.objects.none()
 
         # Corpus READ confirmed (the corpus side of MIN). Now intersect with
@@ -412,7 +416,7 @@ class CorpusDocumentService(BaseService):
             Requires corpus UPDATE permission AND document READ permission
         """
         # Check corpus write permission
-        if not access.can_change_contents(user, corpus):
+        if not may(user, corpus, PermissionTypes.UPDATE):
             return (
                 None,
                 "",
@@ -482,7 +486,7 @@ class CorpusDocumentService(BaseService):
         from opencontractserver.documents.models import Document
 
         # Check corpus write permission
-        if not access.can_change_contents(user, corpus):
+        if not may(user, corpus, PermissionTypes.UPDATE):
             return (
                 0,
                 [],
@@ -544,7 +548,7 @@ class CorpusDocumentService(BaseService):
         Permissions:
             Requires corpus DELETE permission, and no wall around the document
         """
-        if not access.can_delete_contents(user, corpus):
+        if not may(user, corpus, PermissionTypes.DELETE):
             return (
                 False,
                 "Permission denied: You do not have delete access to this corpus",
@@ -596,7 +600,7 @@ class CorpusDocumentService(BaseService):
         )
         from opencontractserver.documents.models import Document
 
-        if not access.can_delete_contents(user, corpus):
+        if not may(user, corpus, PermissionTypes.DELETE):
             return 0, "Permission denied: You do not have delete access to this corpus"
 
         shown = cls.get_corpus_documents(user, corpus).filter(pk__in=document_ids)

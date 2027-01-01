@@ -296,7 +296,11 @@ class CorpusAccessToken(models.Model):
         if self.expires_at and timezone.now() >= self.expires_at:
             return self.EXPIRED
         if self.issued_by is not None and not owns(
-            self.issued_by, self.corpus, PermissionTypes.READ, admins=True
+            self.issued_by,
+            self.corpus,
+            PermissionTypes.READ,
+            admins=True,
+            attempt=False,
         ):
             return self.ISSUER_LEFT
         return ""

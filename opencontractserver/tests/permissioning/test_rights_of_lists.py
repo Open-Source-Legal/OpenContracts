@@ -23,10 +23,12 @@ from config.graphql.annotation_types import (
 )
 from config.graphql.core.pages import is_listed, list_as_pages, listed_with
 from config.graphql.core.permissions import resolve_my_permissions
+from opencontractserver.agents.models import AgentConfiguration
 from opencontractserver.analyzer.models import Analysis
 from opencontractserver.annotations.models import (
     Annotation,
     AnnotationLabel,
+    Note,
     Relationship,
     StructuralAnnotationSet,
 )
@@ -34,9 +36,16 @@ from opencontractserver.annotations.services import (
     AnnotationService,
     RelationshipService,
 )
-from opencontractserver.corpuses.models import Corpus, CorpusFolder
+from opencontractserver.badges.models import Badge
+from opencontractserver.conversations.models import Conversation
+from opencontractserver.corpuses.models import (
+    Corpus,
+    CorpusAction,
+    CorpusActionTrigger,
+    CorpusFolder,
+)
 from opencontractserver.documents.models import Document, DocumentPath
-from opencontractserver.extracts.models import Extract
+from opencontractserver.extracts.models import Column, Extract, Fieldset
 from opencontractserver.shared.db_utils import CompiledOnce
 from opencontractserver.shared.request_memo import answering, deciding
 from opencontractserver.shared.services.authorization.actions import VERBS
@@ -51,6 +60,7 @@ from opencontractserver.shared.services.authorization.standard import grant_ids
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tests.helpers import answer_as, execute_as, shown_rights
 from opencontractserver.tests.permissioning.test_policies import PolicyCase
+from opencontractserver.tests.permissioning.test_row_walls import permission
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import User
 from opencontractserver.utils.ids import to_global_id
@@ -228,6 +238,130 @@ class MixedPageTests(PolicyCase):
     def test_a_hold_on_one_document_leaves_the_others(self):
         barriers.hold("Kept", [self.parsed[0]], ["documents.update_document"])
         self.assert_each_gets_its_own_answer()
+
+
+class SpecialRowsTests(PolicyCase):
+    """Rows for which a rule has a case of its own. A query and a check say the same."""
+
+    rows_of_note: ClassVar[dict[str, Any]]
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        mine = {"creator": cls.owner}
+        schema = Fieldset.objects.create(name="Schema", is_public=True, **mine)
+        fields = Fieldset.objects.create(name="Fields", corpus=cls.corpus, **mine)
+        column = {"name": "Price", "output_type": "str"}
+        field = {**column, "data_type": "STRING", "is_manual_entry": True}
+        # Its author reads it by the public flag, without the corpus.
+        lost = Conversation.objects.create(
+            title="Lost",
+            is_public=True,
+            chat_with_corpus=cls.corpus,
+            conversation_type="thread",
+            creator=cls.former,
+        )
+        everywhere = {
+            "name": "Everywhere",
+            "corpus": cls.corpus,
+            "fieldset": schema,
+            "trigger": CorpusActionTrigger.ADD_DOCUMENT,
+            "run_on_all_corpuses": True,
+        }
+        cls.rows_of_note = {
+            "global agent": AgentConfiguration.objects.create(
+                name="Global", system_instructions="x", scope="GLOBAL", **mine
+            ),
+            "global badge": Badge.objects.create(
+                name="Global", description="x", icon="Star", is_public=True, **mine
+            ),
+            "column by another": Column.objects.create(
+                fieldset=schema, creator=cls.colleague, **column
+            ),
+            "column by the same": Column.objects.create(
+                fieldset=schema, **mine, **column
+            ),
+            "metadata field": Column.objects.create(
+                fieldset=fields, creator=cls.colleague, **field
+            ),
+            "action everywhere": CorpusAction.objects.create(**everywhere, **mine),
+            "thread about a lost matter": lost,
+            "note by another": Note.objects.create(
+                title="N",
+                document=cls.documents[0],
+                corpus=cls.corpus,
+                creator=cls.former,
+            ),
+            "note without a corpus": Note.objects.create(
+                title="N", document=cls.documents[0], **mine
+            ),
+            "moderator": cls.rows["conversations.corpusmoderator"],
+            "poster": cls.rows["corpuses.artifact"],
+        }
+        for shared, people in (
+            (schema, [cls.colleague, cls.former]),
+            (fields, [cls.stranger, cls.former]),
+            (cls.corpus, [cls.colleague]),
+            (cls.documents[0], [cls.colleague]),
+            (cls.rows_of_note["action everywhere"], [cls.colleague]),
+            (lost, [cls.former, cls.colleague]),
+        ):
+            for each in people:
+                set_permissions_for_obj_to_user(each, shared, [P.CRUD])
+
+    def answers(self, people, actions) -> dict[str, set[str]]:
+        """Who may change each row somehow, after a comparison of the two."""
+        found: dict[str, set[str]] = {name: set() for name in self.rows_of_note}
+        for name, row in self.rows_of_note.items():
+            model = type(row)
+            one = model._default_manager.filter(pk=row.pk)
+            for who in people:
+                user = self.users()[who]
+                for action in actions:
+                    with self.subTest(row=name, user=who, action=action):
+                        checked_one = can(user, one.get(), action)
+                        listed = list(BaseService.allowed(one, user, action))
+                        self.assertEqual(listed, [row] if checked_one else [])
+                        if checked_one and action != P.READ:
+                            found[name].add(f"{who} {action.value}")
+        return found
+
+    def test_a_query_and_a_check_agree(self):
+        found = self.answers(self.users(), (*VERBS, P.EDIT, P.CRUD, P.ALL))
+        # The cases that set these rows apart.
+        self.assertIn("superuser UPDATE", found["global agent"])
+        self.assertIn("superuser UPDATE", found["global badge"])
+        for name in ("global agent", "global badge"):
+            self.assertNotIn("owner UPDATE", found[name])
+        self.assertIn("colleague DELETE", found["column by another"])
+        self.assertIn("owner UPDATE", found["column by another"])
+        self.assertNotIn("owner DELETE", found["column by another"])
+        self.assertIn("owner DELETE", found["metadata field"])
+        self.assertFalse(
+            {each for each in found["metadata field"] if each.startswith("stranger")}
+        )
+        self.assertNotIn("colleague DELETE", found["action everywhere"])
+        self.assertIn("colleague UPDATE", found["action everywhere"])
+        self.assertIn("colleague UPDATE", found["thread about a lost matter"])
+        self.assertNotIn("former UPDATE", found["thread about a lost matter"])
+        self.assertIn("former UPDATE", found["note by another"])
+        self.assertIn("owner UPDATE", found["moderator"])
+        self.assertNotIn("colleague UPDATE", found["moderator"])
+
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_they_agree_under_holds(self):
+        """On one right to what the rows belong to, or to the rows themselves."""
+        places: list[Any] = [self.corpus, self.documents[0]]
+        places += [self.rows_of_note["column by another"].fieldset]
+        places += [self.rows_of_note["thread about a lost matter"]]
+        for place in places:
+            for action in (P.UPDATE, P.DELETE):
+                with self.subTest(hold=place, on=action), transaction.atomic():
+                    barriers.hold("Hold", [place], [permission(place, action)])
+                    self.answers(
+                        ("owner", "colleague", "former"), (P.UPDATE, P.DELETE, P.CRUD)
+                    )
+                    transaction.set_rollback(True)
 
 
 class ListedRowsTests(PolicyCase):

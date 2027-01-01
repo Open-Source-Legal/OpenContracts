@@ -65,7 +65,7 @@ from opencontractserver.shared.services.authorization import (
     corpus_actions as action_access,
 )
 from opencontractserver.shared.services.authorization.corpuses import active_paths
-from opencontractserver.shared.services.authorization.roles import administers, authored
+from opencontractserver.shared.services.authorization.roles import administers, owns
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tasks import fork_corpus
 from opencontractserver.types.enums import PermissionTypes
@@ -1636,7 +1636,7 @@ def _mutate_UpdateCorpusAction(
             raise CorpusAction.DoesNotExist
 
         # Check if user is the creator
-        if not authored(user, corpus_action, PermissionTypes.UPDATE):
+        if not owns(user, corpus_action, PermissionTypes.UPDATE):
             return payload_cls(
                 ok=False,
                 message="You can only update your own corpus actions",
