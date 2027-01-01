@@ -11,7 +11,7 @@ from unittest.mock import patch
 from urllib.parse import urlencode
 
 import pytest
-from asgiref.sync import sync_to_async
+from asgiref.sync import async_to_sync, sync_to_async
 from channels.db import database_sync_to_async
 from django.db import connection
 from django.test import override_settings
@@ -31,6 +31,7 @@ from opencontractserver.conversations.models import (
     Conversation,
     ConversationTypeChoices,
 )
+from opencontractserver.conversations.services import ConversationService
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.llms.agents.core_agents import MessageState
@@ -319,6 +320,32 @@ class ApprovalsAfterReconnectingTests(AgentApprovalCase):
         await socket.disconnect(timeout=5)
         self.assertEqual((await Note.objects.aget()).corpus_id, self.corpus.pk)
 
+    def test_requests_from_before_their_corpus_was_stored(self) -> None:
+        document = async_to_sync(self.document_in)(self.corpus)
+        for about, found in (
+            ({"chat_with_corpus": self.corpus}, True),
+            ({"chat_with_document": document}, False),
+        ):
+            with self.subTest(list(about)):
+                chat = Conversation.objects.create(
+                    creator=self.user,
+                    conversation_type=ConversationTypeChoices.CHAT,
+                    **about,
+                )
+                request = ChatMessage.objects.create(
+                    conversation=chat,
+                    creator=self.user,
+                    msg_type="LLM",
+                    data={"pending_tool_call": {"name": TOOL}},
+                )
+                answer = ConversationService.find_request(
+                    self.user,
+                    request.pk,
+                    document=about.get("chat_with_document"),
+                    corpus=self.corpus,
+                )
+                self.assertEqual(answer, request if found else None)
+
     @database_sync_to_async
     def document_in(self, corpus) -> Document:
         document = Document.objects.create(title="Lease", creator=self.user)
@@ -437,6 +464,8 @@ class MarkedToolTests(AgentApprovalCase):
 
         await socket.send_json_to({**answer, "approval_id": first})
         self.prompt = following["approval_id"]
+        frame = await self.answer(socket, request + 1)
+        self.assertEqual(frame["data"]["error_type"], WS_ERROR_REQUEST_CLOSED)
         frame = await self.answer(socket, request, approved=False)
         self.assertEqual(frame["data"]["decision"], "rejected", frame)
         await self.receive(socket, "ASYNC_FINISH")
@@ -446,6 +475,23 @@ class MarkedToolTests(AgentApprovalCase):
         self.prompt = first
         frame = await self.answer(socket, request)
         self.assertEqual(frame["data"]["error_type"], WS_ERROR_REQUEST_CLOSED)
+        await socket.disconnect(timeout=5)
+
+    async def test_a_client_that_does_not_name_the_prompt(self) -> None:
+        """It hears that this did not count, and the turn goes on without the call."""
+        await self.agent(READ_TOOL)
+        socket = await self.connect()
+        request = await self.asked(
+            socket, f"[Lister](/agents/lister) {LIST}", READ_TOOL
+        )
+        self.prompt = None
+        frame = await self.answer(socket, request)
+        self.assertEqual(frame["data"]["error_type"], WS_ERROR_REQUEST_CLOSED)
+        result = await self.receive(socket, "ASYNC_APPROVAL_RESULT")
+        self.assertEqual(result["data"]["decision"], "rejected")
+        finish = await self.receive(socket, "ASYNC_FINISH")
+        self.assertIn("rejected by user", finish["content"])
+        await self.receive(socket, "ASYNC_FINISH")
         await socket.disconnect(timeout=5)
 
     async def test_a_visitor_without_an_account(self) -> None:

@@ -17,6 +17,8 @@ interface StoredRequest {
   approval_decision?: string;
   pending_tool_call?: PendingApproval["toolCall"];
   requesting_agent?: PendingApproval["requestingAgent"];
+  /** On the reply of a mentioned agent */
+  pinned?: boolean;
   /** The corpus that the call is about; not stored before */
   corpus_id?: number | null;
 }
@@ -85,7 +87,9 @@ export function storedRequest(
   viewer: CreatorRef | null,
   corpusId?: string
 ): PendingApproval | null {
-  const last = messages[messages.length - 1];
+  // What a mentioned agent says is stored after the message that it belongs to.
+  const own = messages.filter((m) => !(m.data as StoredRequest | null)?.pinned);
+  const last = own[own.length - 1];
   if (!last || storedApprovalStatus(last) !== "awaiting") return null;
   if (last.creator && !isOwnedBy(last.creator, viewer)) return null;
   const data = last.data as StoredRequest;

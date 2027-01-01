@@ -139,7 +139,7 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
         # The prompt of a delegate that is open, and those that were answered. All of
         # one turn are shown with the same message, so that does not tell them apart.
         self._open_prompt: str | None = None
-        self._answered_prompts: set[str] = set()
+        self._answered_prompts: set[str | None] = set()
         # The ``delegate_to_<slug>`` tools that the agent was built with, for the
         # turn that mentioned those agents. The next question gets an agent
         # without them, so that they don't leak into a turn the user didn't
@@ -1611,8 +1611,12 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
             return
 
         prompt = payload.get("approval_id")
-        if prompt is not None:
-            await self._answer_delegate(str(prompt), llm_msg_id, approved)
+        prompt = None if prompt is None else str(prompt)
+        delegate = next(
+            (key for key in self._pending_approvals if key[0] == llm_msg_id), None
+        )
+        if prompt is not None or delegate is not None:
+            await self._answer_delegate(delegate, prompt, llm_msg_id, approved)
             return
 
         await self._submit_turn(
@@ -1621,29 +1625,39 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
         )
 
     async def _answer_delegate(
-        self, prompt: str, llm_msg_id: int, approved: bool
+        self,
+        delegate: tuple[int, int] | None,
+        prompt: str | None,
+        llm_msg_id: int,
+        approved: bool,
     ) -> None:
-        """Pass the decision to the delegate that asked with this very ``prompt``.
+        """Pass the decision to ``delegate``, if it asked with this very ``prompt``.
 
-        The approval lock permits just one at a time, and the next can be about another
-        call. A second answer to an earlier one decides nothing.
+        The approval lock permits just one prompt at a time, and the next can be about
+        another call. A second answer to an earlier one decides nothing.
         """
         if prompt in self._answered_prompts:
             return
-        if prompt != self._open_prompt:
+        if delegate is None or prompt != self._open_prompt:
             await self._report_closed_request(llm_msg_id)
-            return
-        self._answered_prompts.add(prompt)
-        ((_, agent_id), future), *_ = self._pending_approvals.items()
+            if delegate is None or prompt is not None:
+                return
+            # The client does not know prompts by their ID, and would not answer any
+            # better later on. So nothing is approved, and the turn goes on.
+            approved = False
+        self._answered_prompts.add(self._open_prompt)
         await self._send_safe(
             msg_type="ASYNC_APPROVAL_RESULT",
             data={
                 "message_id": llm_msg_id,
                 "decision": "approved" if approved else "rejected",
-                "requesting_agent_id": agent_id,
+                "requesting_agent_id": delegate[1],
             },
         )
-        if not future.done():  # It is, if the turn was cancelled meanwhile.
+        future = self._pending_approvals.get(delegate)
+        if (
+            future is not None and not future.done()
+        ):  # The turn can be cancelled by now.
             future.set_result({"approved": approved, "llm_message_id": llm_msg_id})
 
     async def _find_request(self, llm_msg_id: int) -> ChatMessage | None:

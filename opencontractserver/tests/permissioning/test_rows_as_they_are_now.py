@@ -514,6 +514,30 @@ class TwoChangesOfAnExtractTests(TransactionTestCase):
         self.assertIsNotNone(self.rows.get().started)
         self.assertEqual(self.extract.documents.get(), self.document)
 
+    def test_one_that_gets_a_corpus_meanwhile(self):
+        """It is locked with this one, which publishing waits for."""
+        self.rows.update(corpus=None)
+        found = Extract.objects.get(pk=self.extract.pk)
+        self.move()
+        with transaction.atomic():
+            service = extract_service.ExtractService
+            self.assertEqual(service._lock_with_corpus(found).corpus, self.there)
+            with ThreadPoolExecutor(1) as pool:
+                free = pool.submit(self.is_free, self.there).result(timeout=10)
+        self.assertFalse(free)
+
+    @staticmethod
+    def is_free(corpus) -> bool:
+        """Whether another connection can lock it."""
+        rows = Corpus.objects.without_tree_fields().select_for_update(nowait=True)
+        try:
+            with transaction.atomic():
+                return bool(rows.get(pk=corpus.pk))
+        except OperationalError:
+            return False
+        finally:
+            connection.close()
+
     def test_the_corpus_that_it_has_left_is_free(self):
         """Another one can be waiting for it, with the lock of the new corpus."""
         locked, done = Event(), Event()
@@ -535,12 +559,9 @@ class TwoChangesOfAnExtractTests(TransactionTestCase):
                 changing = pool.submit(change)
                 wait_for_a_blocked_query()
             self.assertTrue(locked.wait(10))
-            rows = Corpus.objects.without_tree_fields().select_for_update(nowait=True)
             try:
-                with transaction.atomic():
-                    rows.get(pk=self.here.pk)
-                with self.assertRaises(OperationalError), transaction.atomic():
-                    rows.get(pk=self.there.pk)
+                self.assertTrue(self.is_free(self.here))
+                self.assertFalse(self.is_free(self.there))
             finally:
                 done.set()
             self.assertEqual(changing.result(timeout=10), self.there)

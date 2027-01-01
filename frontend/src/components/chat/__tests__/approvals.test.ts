@@ -88,6 +88,12 @@ describe("storedRequest", () => {
     }
   });
 
+  it("is found behind what a mentioned agent said in the same turn", () => {
+    const pinned = { ...plain, creator: me, data: { pinned: true } };
+    expect(storedRequest([mine, pinned], me)).toMatchObject({ toolCall });
+    expect(storedRequest([mine, pinned, plain], me)).toBeNull();
+  });
+
   it("is not for others who read the chat", () => {
     for (const other of [{ id: toGlobalId("UserType", 2) }, null]) {
       expect(storedRequest([plain, mine], other)).toBeNull();

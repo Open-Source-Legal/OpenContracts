@@ -113,20 +113,16 @@ class ExtractService(BaseService):
         The corpus comes first: whoever publishes or deletes one locks it, and then its
         documents and its extracts.
         """
-        place = Extract.objects.filter(pk=extract.pk).values_list(
-            "corpus_id", flat=True
-        )
-        corpus_id = extract.corpus_id
         while True:
             with transaction.atomic():
-                hold_row(Corpus.objects.filter(pk=corpus_id))
-                moved_to = place.first()
-                if moved_to == corpus_id:
-                    return lock_current(extract)
-                # Let go of the corpus that it has left. Whoever holds the other one
-                # can be waiting for this.
+                hold_row(Corpus.objects.filter(pk=extract.corpus_id))
+                current = lock_current(extract)
+                if current.corpus_id == extract.corpus_id:
+                    return current
+                # Let go of both. Whoever holds the corpus that it is in now can be
+                # waiting for one of them.
                 transaction.set_rollback(True)
-            corpus_id = moved_to
+            extract = current
 
     @classmethod
     def editable_for_documents(cls, user, extract_id) -> "Extract":

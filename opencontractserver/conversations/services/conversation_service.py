@@ -156,6 +156,10 @@ class ConversationService(BaseService):
             pk=message_id,
             conversation__in=cls.resumable(user, document=document, corpus=corpus),
             data__has_key="pending_tool_call",
+        ).filter(
+            # What an older one is about is not known, unless the chat says so.
+            Q(data__has_key="corpus_id")
+            | Q(conversation__chat_with_corpus__isnull=False)
         )
         # An agent writes in the name of the person it talks to.
         mine = owned_rows(requests, user).first()
