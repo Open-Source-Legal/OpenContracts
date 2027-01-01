@@ -6,6 +6,7 @@ from django.db import transaction
 from django.db.models import Exists, OuterRef, QuerySet
 
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
+from opencontractserver.shared.db_utils import lock_current
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization import (
     one_of,
@@ -85,6 +86,25 @@ class ExtractService(BaseService):
             among=cells,
             required=True,
         )
+
+    @classmethod
+    def lock_editable(cls, user, extract_id) -> "Extract | None":
+        """An extract that ``user`` may change, locked until the transaction ends.
+
+        Its corpus stays the same until then, and decides which fieldsets go with it.
+        Publishing that corpus waits for the lock, so do not go on to anything that
+        refers to the corpus or to a document in it.
+        """
+        update = PermissionTypes.UPDATE
+        found = one_of(cls._editable(user), extract_id, user, update)
+        if found is None:
+            return None
+        try:
+            extract = lock_current(found)
+        except Extract.DoesNotExist:
+            return None
+        # It may have moved to another corpus before it was locked.
+        return None if cls.require_permission(extract, user, update) else extract
 
     @classmethod
     def editable_for_documents(cls, user, extract_id) -> "Extract":

@@ -50,7 +50,7 @@ from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.extracts.services import ExtractService
-from opencontractserver.shared.services.authorization import one_of, went_without
+from opencontractserver.shared.services.authorization import went_without
 from opencontractserver.shared.services.authorization.corpuses import (
     covered_documents,
 )
@@ -1140,6 +1140,7 @@ def m_delete_extract(
     )
 
 
+@transaction.atomic
 def _mutate_UpdateExtractMutation(
     payload_cls,
     root,
@@ -1170,20 +1171,16 @@ def _mutate_UpdateExtractMutation(
     except Exception:
         return payload_cls(ok=False, message=extract_not_found_msg, obj=None)
 
-    update = PermissionTypes.UPDATE
-    extract = one_of(extract_details(user), extract_pk, user, update)
-    if extract is None or BaseService.require_permission(extract, user, update):
+    # The corpus and the fieldset have to go together when they are saved.
+    extract = ExtractService.lock_editable(user, extract_pk)
+    if extract is None:
         return payload_cls(ok=False, message=extract_not_found_msg, obj=None)
 
-    # Only these are saved. The rest of the row may have changed since it was read.
-    changed = ["modified"]
     if title is not None:
         extract.name = title
-        changed.append("name")
 
     if error is not None:
         extract.error = error
-        changed.append("error")
 
     if corpus_id is not None:
         try:
@@ -1212,7 +1209,6 @@ def _mutate_UpdateExtractMutation(
                 obj=None,
             )
         extract.corpus = corpus
-        changed.append("corpus")
 
     if fieldset_id is not None or corpus_id is not None:
         try:
@@ -1237,9 +1233,8 @@ def _mutate_UpdateExtractMutation(
                 obj=None,
             )
         extract.fieldset = fieldset
-        changed.append("fieldset")
 
-    extract.save(update_fields=changed)
+    extract.save()
     extract.refresh_from_db()
 
     return payload_cls(ok=True, message="Extract updated successfully.", obj=extract)

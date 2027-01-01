@@ -1,12 +1,11 @@
 """What is left to somebody whose corpus or document now belongs to another person."""
 
-from concurrent.futures import ThreadPoolExecutor
 from unittest import skipUnless
 from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.auth.models import Group
-from django.db import connection, transaction
+from django.db import connection
 from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
 from walls.models import AuditEvent
@@ -22,8 +21,8 @@ from opencontractserver.shared.services.authorization.corpus_actions import (
 )
 from opencontractserver.tests.helpers import (
     execute_as,
+    run_while_uncommitted,
     submit_admin_form,
-    wait_for_a_blocked_query,
 )
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import User
@@ -366,23 +365,6 @@ class UploadDuringTheChangeTests(TwoVersions):
         self.enterContext(patch("opencontractserver.documents.signals.chain"))
         super().setUp()
 
-    def at_once(self, first, second):
-        """``second`` starts while ``first`` is not committed, and waits for it."""
-
-        def elsewhere():
-            try:
-                second()
-            finally:
-                connection.close()
-
-        with ThreadPoolExecutor(1) as pool:
-            with transaction.atomic():
-                first()
-                waiting = pool.submit(elsewhere)
-                wait_for_a_blocked_query()
-                self.assertFalse(waiting.done())
-            waiting.result(timeout=10)
-
     def upload(self):
         self.write(self.former, "Signed")
 
@@ -397,10 +379,10 @@ class UploadDuringTheChangeTests(TwoVersions):
             self.assertEqual(self.rights(self.former, version), set())
 
     def test_an_upload_that_was_first(self):
-        self.at_once(self.upload, self.change)
+        run_while_uncommitted(self.upload, self.change)
         self.assert_all_is_the_new_creators()
 
     def test_an_upload_that_was_second(self):
         """It was allowed when it started."""
-        self.at_once(self.change, self.upload)
+        run_while_uncommitted(self.change, self.upload)
         self.assert_all_is_the_new_creators()

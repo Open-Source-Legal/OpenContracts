@@ -3,6 +3,8 @@ Shared test helpers for OpenContracts backend tests.
 """
 
 import io
+from collections.abc import Callable
+from typing import Any
 
 from pypdf import PdfWriter
 
@@ -117,6 +119,30 @@ def shown_rights(rows, user) -> dict:
         row.pk: from_codenames(resolve_my_permissions(row, info), row._meta.model_name)
         for row in as_page(rows)
     }
+
+
+def run_while_uncommitted(first: Callable, second: Callable) -> Any:
+    """What ``second`` returns, which starts before ``first`` is committed and waits.
+
+    For a ``TransactionTestCase``. PostgreSQL only.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    from django.db import connection, transaction
+
+    def elsewhere():
+        try:
+            return second()
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(1) as pool:
+        with transaction.atomic():
+            first()
+            waiting = pool.submit(elsewhere)
+            wait_for_a_blocked_query()
+            assert not waiting.done()
+        return waiting.result(timeout=10)
 
 
 def wait_for_a_blocked_query(timeout: float = 10) -> None:
