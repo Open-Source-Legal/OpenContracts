@@ -32,7 +32,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from contextlib import aclosing
 from functools import partial
-from typing import Any
+from typing import Any, cast
 
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncWebsocketConsumer
@@ -50,11 +50,16 @@ from config.websocket.middleware import (
 from config.websocket.utils.auth_helpers import check_auth_and_close_if_failed
 from opencontractserver.agents.models import AgentConfiguration
 from opencontractserver.constants.context_guardrails import WS_ERROR_CONTEXT_EXHAUSTED
+from opencontractserver.constants.conversations import (
+    REQUEST_CLOSED_TEXT,
+    REQUEST_DECIDED_TEXT,
+    WS_ERROR_REQUEST_CLOSED,
+)
 from opencontractserver.constants.websocket import (
     AGENT_MAX_PENDING_TURNS,
     AGENT_TURN_DISCONNECT_GRACE_SECONDS,
 )
-from opencontractserver.conversations.models import MessageType
+from opencontractserver.conversations.models import ChatMessage, MessageType
 from opencontractserver.conversations.services import ConversationService
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
@@ -63,9 +68,11 @@ from opencontractserver.llms.agents.core_agents import (
     ApprovalNeededEvent,
     ApprovalResultEvent,
     ContentEvent,
+    CoreAgent,
     CoreConversationManager,
     ErrorEvent,
     FinalEvent,
+    MessageState,
     ResumeEvent,
     SourceEvent,
     ThoughtEvent,
@@ -74,6 +81,7 @@ from opencontractserver.llms.agents.mention_extractor import (
     ExtractedMention,
     extract_agent_mentions,
 )
+from opencontractserver.llms.exceptions import RequestClosed
 from opencontractserver.llms.tools.delegation_tools import (
     StreamRelay,
     build_delegation_tool,
@@ -926,6 +934,12 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
         if self.agent_config and self.agent_config.preferred_llm:
             agent_kwargs["agent_preferred_llm"] = self.agent_config.preferred_llm
 
+        # Unlike the instructions and tools, this takes nothing away from the persona of
+        # a default agent, so it counts for those as well.
+        marked = getattr(self.agent_config, "permission_required_tools", None)
+        if marked:
+            agent_kwargs["ask_first_tools"] = marked
+
         if config_tools or extra_tools:
             agent_kwargs["tools"] = [*config_tools, *(extra_tools or [])]
 
@@ -1574,7 +1588,8 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
     ) -> None:
         """Resolve a waiting delegate inline, or queue the conductor's resume."""
         approved: bool = bool(payload.get("approval_decision"))
-        llm_msg_id = payload.get("llm_message_id")
+        # The history has relay IDs, and the frames of this socket have bare ones.
+        llm_msg_id = primary_key(str(payload.get("llm_message_id")))
 
         if llm_msg_id is None:
             await self._send_safe(
@@ -1608,15 +1623,68 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
             background=background,
         )
 
-    async def _resume_after_approval(self, llm_msg_id: int, approved: bool) -> None:
-        """Continue a turn that paused for approval of the conductor's own tool."""
-        if self.agent is None:
+    async def _find_request(self, llm_msg_id: int) -> ChatMessage | None:
+        """The message that asked for approval, if the user may answer it here.
+
+        A new chat has its conversation from the first question on, and the client does
+        not hear which one. So a socket that comes back without one finds it by the
+        message. Nothing of a chat without an account is stored.
+        """
+        if not self.user_id:
+            return None
+        request = await database_sync_to_async(ConversationService.find_request)(
+            self.scope["user"], llm_msg_id, document=self.document, corpus=self.corpus
+        )
+        if request is None or self.conversation_id not in (
+            None,
+            request.conversation_id,
+        ):
+            return None
+        return request
+
+    async def _report_closed_request(self, llm_msg_id: int) -> None:
+        """Tell the client what was decided, or that nobody can decide it any more."""
+        request = await self._find_request(llm_msg_id)
+        manager = getattr(self.agent, "conversation_manager", None)
+        if request is None and isinstance(manager, CoreConversationManager):
+            request = await manager.find_request(llm_msg_id)
+        decision = ((request and request.data) or {}).get("approval_decision")
+        if decision:
             await self._send_safe(
-                msg_type="SYNC_CONTENT",
-                data={"error": "Agent not initialized for approval"},
+                msg_type="ASYNC_APPROVAL_RESULT",
+                content=REQUEST_DECIDED_TEXT.format(decision=decision),
+                data={
+                    "message_id": llm_msg_id,
+                    "decision": decision,
+                    # Nothing follows, as it does after a decision that counts.
+                    "already_decided": True,
+                },
             )
             return
-        if not await self._agent_fits():
+        await self._send_safe(
+            msg_type="ASYNC_ERROR",
+            data={
+                "error": REQUEST_CLOSED_TEXT,
+                "error_type": WS_ERROR_REQUEST_CLOSED,
+                "message_id": llm_msg_id,
+            },
+        )
+
+    async def _resume_after_approval(self, llm_msg_id: int, approved: bool) -> None:
+        """Continue a turn that paused for approval of the conductor's own tool.
+
+        An earlier connection may have asked. The request is stored with its message, so
+        a new agent for the same chat can go on with it.
+        """
+        if self.agent is None:
+            request = await self._find_request(llm_msg_id)
+            waits = MessageState.AWAITING_APPROVAL
+            if request is None or request.data.get("state") != waits:
+                await self._report_closed_request(llm_msg_id)
+                return
+            self.conversation_id = request.conversation_id
+            await self._initialize_agent()
+        elif not await self._agent_fits():
             # This is still the turn that the delegation tools were meant for.
             await self._initialize_agent(extra_tools=self._delegation_tools)
 
@@ -1626,20 +1694,26 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
         # dev/CI dep we don't want imported on the production cold path).
         from opencontractserver.utils.vcr_replay import maybe_vcr_cassette
 
+        answered = False
         try:
             with maybe_vcr_cassette():
-                stream = self.agent.resume_with_approval(
+                stream = cast(CoreAgent, self.agent).resume_with_approval(
                     llm_msg_id, approved, stream=True
                 )
                 async with aclosing(stream) as events:
                     async for event in events:
+                        answered = True
                         if not self._is_connected:
                             logger.debug(
                                 f"[Session {self.session_id}] Client disconnected during approval stream."
                             )
                             break
                         await self._handle_agent_event(event)
+            if not answered:  # Another connection was faster.
+                await self._report_closed_request(llm_msg_id)
 
+        except RequestClosed:
+            await self._report_closed_request(llm_msg_id)
         except Exception as e:
             if not self._is_connected:
                 logger.debug(

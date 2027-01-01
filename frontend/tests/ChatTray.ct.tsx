@@ -211,7 +211,6 @@ const createChatMessagesMock = (
     query: GET_CHAT_MESSAGES,
     variables: {
       conversationId,
-      limit: 10,
     },
   },
   result: {

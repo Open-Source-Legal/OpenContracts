@@ -92,6 +92,7 @@ from opencontractserver.llms.context_guardrails import (
 )
 from opencontractserver.llms.exceptions import (
     AgentRunStopped,
+    RequestClosed,
     ToolConfirmationRequired,
 )
 from opencontractserver.llms.model_factory import abuild_agent_model
@@ -113,6 +114,7 @@ from opencontractserver.llms.tools.pydantic_ai_tools import (
     ApprovedCall,
     PydanticAIDependencies,
     PydanticAIToolFactory,
+    asks_first,
     tool_error,
 )
 from opencontractserver.llms.tools.tool_factory import (
@@ -346,6 +348,34 @@ def _tools_in_scope(
         if scope.allows_tool(get_tool_name(tool) or "")
         and not (public and getattr(tool, "requires_approval", False))
     ]
+
+
+def _with_questions(tools: list[Callable], config: AgentConfig) -> list[Callable]:
+    """``tools``, where those that the agent marks ask a person before every call.
+
+    With nobody there to answer, the run would end at the question. So it gets none of
+    the tools that ask.
+    """
+    from opencontractserver.llms.tools.tool_registry import ToolFunctionRegistry
+
+    canonical = ToolFunctionRegistry.get().canonical_name
+    marked = set(map(canonical, config.ask_first_tools))
+    tools = [
+        asks_first(tool) if canonical(get_tool_name(tool) or "") in marked else tool
+        for tool in tools
+    ]
+    if config.can_ask:
+        return tools
+    return [tool for tool in tools if not getattr(tool, "requires_approval", False)]
+
+
+def _sources_of(tool_name: str, result: Any) -> list[SourceNode]:
+    """What an answer can cite from the result of a search, or of ``ask_document``."""
+    if tool_name == "ask_document" and isinstance(result, dict):
+        result = result.get("sources")
+    elif tool_name not in ("similarity_search", "search_exact_text"):
+        return []
+    return [_to_source_node(hit) for hit in result] if isinstance(result, list) else []
 
 
 def _build_tools_from_registry(
@@ -937,6 +967,7 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
         force_llm_id: Optional[int] = kwargs.pop("force_llm_id", None)
         force_user_msg_id: Optional[int] = kwargs.pop("force_user_msg_id", None)
         initial_timeline: Optional[list[dict]] = kwargs.pop("initial_timeline", None)
+        initial_sources: list[SourceNode] = kwargs.pop("initial_sources", [])
         deps: Any = kwargs.pop("deps", None)
         message_history: Optional[list[Any]] = kwargs.pop("message_history", None)
         if kwargs:
@@ -972,7 +1003,7 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
                 user_msg_id, llm_msg_id = await self._initialise_llm_message(message)
 
         accumulated_content: str = ""
-        accumulated_sources: list[SourceNode] = []
+        accumulated_sources: list[SourceNode] = list(initial_sources)
         final_usage_data: dict[str, Any] | None = None
 
         # Re-hydrate the historical context for Pydantic-AI, if any exists.
@@ -1778,6 +1809,7 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
                     corpus_action_id=self.config.corpus_action_id,
                     conversation_id=self.agent_deps.conversation_id,
                 )
+                override_tools = _with_questions(override_tools, self.config)
 
             # Build the final tool list, preferring override tools over seeded
             final_tools = deduplicate_tools(
@@ -1937,28 +1969,11 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
         ``async for`` regardless of approval outcome.
         """
 
-        from django.core.exceptions import ObjectDoesNotExist
-
-        # The paused message is resolved INSIDE this agent's conversation so
-        # a caller can never approve or reject another conversation's message
-        # by id. Ephemeral sessions (``persist=False`` sub-agents, anonymous
-        # chat) have no conversation: their placeholder ids are synthetic
-        # in-memory counters, never ``ChatMessage`` rows, so there is nothing
-        # to resume against and the lookup fails closed instead of matching
-        # an unrelated row by primary-key coincidence.
-        conversation_id = self.get_conversation_id()
-        if conversation_id is None:
-            raise ValueError(
-                f"ChatMessage {llm_message_id} not found: this agent has no "
-                "persisted conversation, so approval-gated tool calls cannot "
-                "be resumed for it"
-            )
-        try:
-            paused_msg = await ChatMessage.objects.aget(
-                id=llm_message_id, conversation_id=conversation_id
-            )
-        except ObjectDoesNotExist:
-            raise ValueError(f"ChatMessage {llm_message_id} not found")
+        # Only among the requests to this user in this chat, so that nobody approves or
+        # rejects another one by its ID.
+        paused_msg = await self.conversation_manager.find_request(llm_message_id)
+        if paused_msg is None:
+            raise RequestClosed(f"ChatMessage {llm_message_id} not found")
 
         paused_data = paused_msg.data or {}
         current_state = paused_data.get("state")
@@ -1989,7 +2004,7 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
                 logger.info("Message was already processed, likely a duplicate request")
                 # Return empty generator to avoid error
                 return
-            raise ValueError(
+            raise RequestClosed(
                 f"Message is not awaiting approval (state: {current_state})"
             )
 
@@ -2150,7 +2165,7 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
             # 1) The LLM's original tool call (ModelResponse)
             tool_call_part = ToolCallPart(
                 tool_name=tool_name,
-                args=json.dumps(pending.get("arguments", {}), default=str),
+                args=json.dumps(tool_args, default=str),
                 tool_call_id=tool_call_id,
             )
             resume_history.append(ModelResponse(parts=[tool_call_part]))
@@ -2212,7 +2227,7 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
             # build initial_timeline entries for DB persistence.
             # ----------------------------------------------------------
             finished_name = tool_name
-            finished_args = json.dumps(pending.get("arguments", {}), default=str)
+            finished_args = json.dumps(tool_args, default=str)
             finished_result = json.dumps(tool_result, default=str)
             if next_call and next_call.tool_args.get(SUB_TOOLS_CARRIED_OUT):
                 # The tool itself goes on. What is done is the call in it.
@@ -2267,6 +2282,13 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
             # ----------------------------------------------
 
             answer: FinalEvent | None = None
+            sources = _sources_of(tool_name, result)
+            if sources:
+                yield SourceEvent(
+                    sources=sources,
+                    user_message_id=user_message_id,
+                    llm_message_id=resumed_llm_id,
+                )
 
             if tool_succeeded:
                 continuation_prompt = (
@@ -2292,6 +2314,7 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
                 deps=self.agent_deps,
                 message_history=resume_history,
                 initial_timeline=initial_timeline,
+                initial_sources=sources,
             ):
                 if isinstance(ev, FinalEvent):
                     ev.metadata["approval_decision"] = status_str
@@ -2313,6 +2336,33 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
                 logger.exception("Failed to patch approval_decision on resumed msg")
 
             return
+
+    def only_reads(self, tool_name: str) -> bool:
+        """Whether this is a tool that asks because the agent marks it, and that writes
+        nothing. Such a call can be made again, as the person saw it."""
+        tool = _get_function_tools(self.pydantic_ai_agent).get(tool_name)
+        function = getattr(tool, "function", None)
+        core_tool = getattr(function, "core_tool", None)
+        return getattr(function, "asks_if_marked", False) and not getattr(
+            core_tool, "requires_write_permission", False
+        )
+
+    async def read_again(self, tool_name: str, arguments: dict[str, Any]) -> Any:
+        """What an approved call finds now, or ``None`` if that fails. Nothing that was
+        approved after it waits for this."""
+        try:
+            result = await self.execute_approved_call(
+                ApprovedCall(tool_name, arguments)
+            )
+        except AgentRunStopped:
+            raise
+        except PermissionError as e:
+            return tool_error(tool_name, e)  # The stored part is not for them any more.
+        except Exception:
+            logger.warning("Could not read again with %s", tool_name, exc_info=True)
+            return None
+        failed = isinstance(result, str) and result.startswith(TOOL_ERROR_PREFIX)
+        return None if failed else result
 
     def _check_tool_requires_approval(self, tool_name: str) -> bool:
         """Check if a tool requires approval before execution.
@@ -3051,6 +3101,7 @@ class PydanticAIDocumentAgent(PydanticAICoreAgent):
             document=context.document,
             corpus=context.corpus,
         )
+        effective_tools = _with_questions(effective_tools, config)
         tool_names = [get_tool_name(t) for t in effective_tools]
         logger.info(
             "Creating pydantic-ai agent: model=%s, tools=%s",
@@ -3376,6 +3427,9 @@ class PydanticAICorpusAgent(PydanticAICoreAgent):
             # those in.  An approval is used once: the name goes when the call starts.
             approved = config._approved_metadata
             carried_out = list(approved.get(SUB_TOOLS_CARRIED_OUT) or [])
+            # The same for the sub-agent: with the whole of what it read.
+            finished: list[dict[str, Any]] = []
+            approved_sources: list[dict[str, Any]] = []
 
             doc_agent = await _agents_api.for_document(
                 document=target_document.id,
@@ -3387,15 +3441,31 @@ class PydanticAICorpusAgent(PydanticAICoreAgent):
                 # Each approval is for one call, so the next one asks again.
                 skip_approval_gate=False,
                 run_scope=kwargs.get("run_scope"),
+                ask_first_tools=config.ask_first_tools,
+                can_ask=config.can_ask,
             )
+            sub_agent = cast(PydanticAICoreAgent, doc_agent)
+
+            def finish(done: dict[str, Any], whole: Any) -> None:
+                if whole is not None:
+                    done = {**done, "result": json.dumps(whole, default=str)}
+                finished.append(done)
+                approved_sources.extend(
+                    source.to_dict() for source in _sources_of(done["name"], whole)
+                )
+
+            for done in carried_out:
+                whole = None
+                if "read" in done:
+                    # Only a part of it is stored, and has to do if this fails.
+                    whole = await sub_agent.read_again(done["name"], done["read"])
+                finish(done, whole)
             if approved.get(SUB_TOOL_NAME):
                 call = ApprovedCall(
                     approved[SUB_TOOL_NAME], approved.get(SUB_TOOL_ARGUMENTS) or {}
                 )
                 try:
-                    result = await cast(
-                        PydanticAICoreAgent, doc_agent
-                    ).execute_approved_call(call)
+                    result = await sub_agent.execute_approved_call(call)
                 finally:
                     if call.started:
                         del approved[SUB_TOOL_NAME]
@@ -3405,9 +3475,16 @@ class PydanticAICorpusAgent(PydanticAICoreAgent):
                     )
                     for each in (call.arguments, result)
                 )
-                carried_out.append(
-                    {"name": call.name, "arguments": arguments, "result": outcome}
-                )
+                entry: dict[str, Any] = {
+                    "name": call.name,
+                    "arguments": arguments,
+                    "result": outcome,
+                }
+                reads = sub_agent.only_reads(call.name)
+                if reads:
+                    entry["read"] = call.arguments
+                carried_out.append(entry)
+                finish(entry, result if reads else None)
 
             # Side-channel observer from AgentConfig (set by WebSocket layer)
             observer_cb = getattr(config, "stream_observer", None)
@@ -3420,7 +3497,7 @@ class PydanticAICorpusAgent(PydanticAICoreAgent):
             try:
                 # The sub-agent starts over, because it keeps no conversation.
                 async for ev in doc_agent.stream(
-                    question + _note_about_carried_out(carried_out)
+                    question + _note_about_carried_out(finished)
                 ):
                     # Capture content
                     if getattr(ev, "type", "") == "content":
@@ -3525,7 +3602,7 @@ class PydanticAICorpusAgent(PydanticAICoreAgent):
 
             return DocAnswer(
                 answer=accumulated_answer,
-                sources=captured_sources,
+                sources=approved_sources + captured_sources,
                 timeline=[
                     entry
                     for done in carried_out
@@ -3643,6 +3720,7 @@ class PydanticAICorpusAgent(PydanticAICoreAgent):
         effective_tools = _tools_in_scope(
             effective_tools, kwargs.get("run_scope"), corpus=context.corpus
         )
+        effective_tools = _with_questions(effective_tools, config)
 
         pydantic_ai_agent_instance = make_pydantic_ai_agent(
             model=await abuild_agent_model(config.model_name),

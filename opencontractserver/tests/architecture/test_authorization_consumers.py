@@ -71,6 +71,10 @@ CHECKED_FOR_THE_USER = {
     "opencontractserver/llms/agents/agent_factory.py::create_corpus_agent": [
         "Corpus by id"
     ],
+    # Whom an agent asked in its own chat. Whether they may do it, the tool checks.
+    "opencontractserver/llms/agents/core_agents.py::find_request": [
+        "ChatMessage by creator"
+    ],
     f"{_TOOLS}/core_tools/annotations.py::duplicate_annotations_with_label": [
         "Annotation by id"
     ],

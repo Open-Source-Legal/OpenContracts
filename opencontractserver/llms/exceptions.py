@@ -13,6 +13,14 @@ class AgentRunStopped(Exception):
     """
 
 
+class RequestClosed(ValueError):
+    """Nobody can answer this request for approval any more.
+
+    Somebody answered it, or whoever asked is not waiting. The agent would have to ask
+    again.
+    """
+
+
 class ToolConfirmationRequired(Exception):
     """Internal signal that a tool invocation requires human approval.
 

@@ -842,9 +842,10 @@ When a tool requiring approval is called, the framework:
 3. **Persists state** in the database with `state=AWAITING_APPROVAL`
 4. **Waits for human decision** via `resume_with_approval()`
 
-`PydanticAICoreAgent.resume_with_approval()` resolves the pending message **inside the agent's own conversation** (`ChatMessage` filtered by `conversation_id`), so a decision can never approve or reject another conversation's message by id. Two consequences:
+`PydanticAICoreAgent.resume_with_approval()` resolves the pending message **inside the agent's own chat, and among the requests to its user** (`CoreConversationManager.find_request`), so a decision can never approve or reject another one by its ID.
 
-- **Ephemeral sessions cannot resume.** `persist=False` sub-agents (`llms/tools/delegation_tools.py`) and anonymous chat build a `CoreConversationManager` with no conversation; their placeholder ids are synthetic in-memory counters, never `ChatMessage` rows. A decision for such a session raises `ValueError("... has no persisted conversation ...")` instead of matching an unrelated row by primary-key coincidence. Today this is moot in practice: every `requires_approval=True` tool in `llms/tools/tool_registry.py` also sets `requires_write_permission=True`, and write tools are filtered out for anonymous users, so only a delegated sub-agent acting for a writer can reach the gate — and that path never completed a resume before the conversation scoping either (it looked up the synthetic id against the global table). Making ephemeral sub-agents resumable (resolving the paused message from the manager's in-memory buffer) is a separate feature.
+- **A chat without a conversation goes on from memory.** That is the chat of an anonymous visitor, and the one of an @-mentioned agent (`llms/tools/delegation_tools.py` builds it with `storage_backend="ephemeral"`). It ends with its connection, and so do its requests.
+- **Any connection to the chat can answer a stored request.** `UnifiedAgentConsumer._resume_after_approval` finds it with `ConversationService.find_request`, also if the client does not know the ID of its new chat yet, and builds an agent for it. If nobody can answer any more, the client gets `ASYNC_ERROR` with the `error_type` `REQUEST_CLOSED`, and if it was decided before, `ASYNC_APPROVAL_RESULT` with the decision and `already_decided` (`docs/architecture/websocket/protocol.md`). After a reload the chats show the request that they stopped at (`frontend/src/components/chat/approvals.ts`).
 - **Actor identity is bound, not argued.** Moderation tools name their actor `moderator_id`, one of the `TOOL_ACTOR_IDENTITY_PARAMS` (`constants/tools.py`) that `build_inject_params_for_context()` fills from the factory's `user_id` and hides from the LLM; caller arguments cannot substitute another moderator. Any new actor-identity parameter must be added to that set.
 
 Upon approval/rejection:
@@ -859,6 +860,10 @@ Upon approval/rejection:
    - **Ends the conversation turn**
 
 ##### Flagging Tools for Approval
+
+An agent can also be told to ask for more tools than those that are flagged in code: the ones in `AgentConfiguration.permission_required_tools`. Before each call of them it asks in every chat, as the agent that was chosen, as the default agent of a corpus, and when it is @-mentioned. The agents of documents that it asks (`ask_document`) do the same. Callers of the API pass `ask_first_tools`. Results of an approved search are cited like those of any other (`_sources_of`). The agent of a document starts over after an approval, so what an approved call read there is read again for it (`only_reads`, `read_again`), while a call that writes is made once. A `structured_response` cannot ask: it ends without a result where an agent would.
+
+Nobody can answer where an agent replies in a thread. There it gets no tool that asks (`can_ask=False`), flagged or listed. See [Unattended runs](#unattended-runs) for corpus actions.
 
 ```python
 from opencontractserver.llms import tools
@@ -983,10 +988,10 @@ The full implementation of approval gating lives in two files:
 
 The `resume_with_approval()` method performs strict state validation:
 
-1. Loads the paused `ChatMessage` from database by `llm_message_id`
+1. Finds the paused message of its chat by `llm_message_id`
 2. Checks `data['state']` is exactly `AWAITING_APPROVAL`
 3. Handles duplicate requests gracefully (returns empty generator if already completed/cancelled)
-4. Raises `ValueError` for invalid states
+4. Raises `RequestClosed` (a `ValueError`) if it is not there, or does not wait
 5. Records the decision, before anything is carried out (`CoreConversationManager.record_decision`). The row changes only while it still waits, so if the same conversation is open twice, one request acts on the decision and the other one gets an empty generator
 
 A decided message is finished: `data['state']` is `completed` or `cancelled`, `data['approval_decision']` is `approved` or `rejected`, and its text says so too. It looks the same while the call runs, after it, and if the worker stops in between, because the chat shows a decided message with its decision and never offers it again. What is missing in the last case is the answer: the user has to look whether the call was made, and can ask again.

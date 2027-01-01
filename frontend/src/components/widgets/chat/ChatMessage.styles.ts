@@ -9,6 +9,7 @@
  */
 import styled from "styled-components";
 import { motion } from "framer-motion";
+import type { ApprovalStatus } from "../../chat/types";
 
 import {
   OS_LEGAL_COLORS,
@@ -343,7 +344,7 @@ export const TimelineIndicator = styled.div<{ $isSelected?: boolean }>`
 `;
 
 export const ApprovalIndicator = styled.div<{
-  $status: "approved" | "rejected" | "awaiting";
+  $status: ApprovalStatus;
   $isSelected?: boolean;
 }>`
   position: absolute;

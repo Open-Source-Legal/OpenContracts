@@ -229,6 +229,8 @@ def generate_agent_response(
                     system_prompt=agent_config.system_instructions,
                     agent_preferred_llm=agent_config.preferred_llm,
                     conversation=conversation,
+                    ask_first_tools=agent_config.permission_required_tools,
+                    can_ask=False,  # The thread shows the answer, and no questions.
                 )
             elif document:
                 agent = await agent_api.for_document(
@@ -237,6 +239,8 @@ def generate_agent_response(
                     system_prompt=agent_config.system_instructions,
                     agent_preferred_llm=agent_config.preferred_llm,
                     conversation=conversation,
+                    ask_first_tools=agent_config.permission_required_tools,
+                    can_ask=False,  # The thread shows the answer, and no questions.
                 )
             else:
                 raise ValueError(

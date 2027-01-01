@@ -274,12 +274,13 @@ test.describe("ChatMessage — selection", () => {
 
 test.describe("ChatMessage — approval status pill", () => {
   const APPROVAL_CASES: Array<{
-    status: "approved" | "rejected" | "awaiting";
+    status: "approved" | "rejected" | "awaiting" | "closed";
     label: string;
   }> = [
     { status: "approved", label: "Approved" },
     { status: "rejected", label: "Rejected" },
     { status: "awaiting", label: "Awaiting Approval" },
+    { status: "closed", label: "No Longer Open" },
   ];
 
   // Playwright has no native `test.each`. The `for...of` loop below registers

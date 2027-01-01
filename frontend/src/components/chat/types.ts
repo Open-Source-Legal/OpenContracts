@@ -47,6 +47,8 @@ export interface MessageData {
     };
     /** Approval decision echo from backend */
     decision?: string;
+    /** That decision was made before, so nothing follows it here */
+    already_decided?: boolean;
     /** Approval decision used in document chat flow */
     approval_decision?: string;
     /** Error description from backend */
@@ -103,6 +105,12 @@ export interface CompactionNotice {
   tokensAfter: number;
   contextWindow: number;
 }
+
+/**
+ * What became of a request for approval. `closed` is one that nobody can answer any
+ * more, so the agent has to be asked again.
+ */
+export type ApprovalStatus = "approved" | "rejected" | "awaiting" | "closed";
 
 /**
  * Shape of a pending approval surfaced to the user when an agent tool call

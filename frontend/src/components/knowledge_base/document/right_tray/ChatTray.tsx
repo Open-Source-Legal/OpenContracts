@@ -34,16 +34,13 @@ import {
   ChatMessageProps,
   StreamingThoughtTicker,
 } from "../../../widgets/chat/ChatMessage";
-import { useLazyQuery, useQuery, useReactiveVar } from "@apollo/client";
+import { useQuery, useReactiveVar } from "@apollo/client";
 import {
   GET_CONVERSATIONS,
   GetConversationsInputs,
   GetConversationsOutputs,
-  GET_CHAT_MESSAGES,
-  GetChatMessagesOutputs,
-  GetChatMessagesInputs,
 } from "../../../../graphql/queries";
-import { userObj } from "../../../../graphql/cache";
+import { backendUserObj, userObj } from "../../../../graphql/cache";
 import { getWebSocketUrl } from "../utils";
 import { useRateLimitNotice } from "../../../../hooks/useRateLimitNotice";
 import { useWebSocketAuth } from "../../../../hooks/useWebSocketAuth";
@@ -80,7 +77,9 @@ import type {
 } from "../../../chat/types";
 import { ApprovalDialog } from "../../../chat/ApprovalDialog";
 import { RateLimitNotice } from "../../../chat/RateLimitNotice";
-import { ReopenApprovalButton } from "./ApprovalOverlay";
+import { ReopenApprovalButton } from "../../../chat/ReopenApprovalButton";
+import { storedApprovalStatus, storedRequest } from "../../../chat/approvals";
+import { useChatHistory } from "../../../chat/useChatHistory";
 import type { PendingApproval } from "../../../chat/types";
 import { DocumentConversationListView } from "./ConversationListView";
 import { adjustTextareaHeight } from "./chatUtils";
@@ -173,7 +172,7 @@ export const ChatTray: React.FC<ChatTrayProps> = ({
     setChatSourceState,
   } = useChatSourceState();
 
-  // For messages from server (via the new GET_CHAT_MESSAGES query)
+  // For messages from server (useChatHistory)
   const [serverMessages, setServerMessages] = useState<ChatMessageProps[]>([]);
 
   // Mirror pendingApproval in a ref so the WebSocket onmessage closure (which
@@ -211,12 +210,6 @@ export const ChatTray: React.FC<ChatTrayProps> = ({
     fetchPolicy: "network-only",
     skip: !user_obj, // Skip loading conversations for anonymous users
   });
-
-  // Lazy query for loading messages of a specific conversation
-  const [fetchChatMessages, { data: msgData }] = useLazyQuery<
-    GetChatMessagesOutputs,
-    GetChatMessagesInputs
-  >(GET_CHAT_MESSAGES);
 
   const { chatTrayState, setChatTrayState } = useUISettings();
 
@@ -290,12 +283,7 @@ export const ChatTray: React.FC<ChatTrayProps> = ({
    * On server data load, we map messages to local ChatMessageProps and
    * also store any 'sources' in the chatSourcesAtom (so pins and selection work).
    */
-  useEffect(() => {
-    if (!msgData?.chatMessages) {
-      return;
-    }
-    const messages = msgData.chatMessages;
-
+  const loadMessages = useChatHistory(selectedConversationId, (messages) => {
     // First, register them in our chatSourcesAtom if they have sources.
     // `srvMsgData.timeline` is intentionally not forwarded — ChatSourceAtom
     // does not persist timelines, and the live chat array carries them via
@@ -326,18 +314,7 @@ export const ChatTray: React.FC<ChatTrayProps> = ({
             sources?: WebSocketSources[];
             timeline?: TimelineEntry[];
             message_id?: string;
-            approval_decision?: string;
             state?: string;
-            pending_tool_call?: {
-              name: string;
-              arguments: any;
-              tool_call_id?: string;
-            };
-            // Single source of truth: ``PendingApproval.requestingAgent``
-            // (see ``components/chat/types.ts``). Keeps this persisted-message
-            // cast in lock-step with the live WebSocket frame shape so a
-            // future field addition on the canonical type flows through here.
-            requesting_agent?: PendingApproval["requestingAgent"];
           }
         | undefined;
 
@@ -345,18 +322,10 @@ export const ChatTray: React.FC<ChatTrayProps> = ({
       const lifecycleState =
         ((msg as any).state as string | undefined) || msgData?.state;
 
-      let approvalStatus: "approved" | "rejected" | "awaiting" | undefined;
-      if (msgData?.approval_decision === "approved") {
-        approvalStatus = "approved";
-      } else if (msgData?.approval_decision === "rejected") {
-        approvalStatus = "rejected";
-      } else if (lifecycleState === "awaiting_approval") {
-        approvalStatus = "awaiting";
-      }
+      const approvalStatus = storedApprovalStatus(msg);
 
       const isCompleteFlag =
-        lifecycleState !== "in_progress" &&
-        lifecycleState !== "awaiting_approval";
+        lifecycleState !== "in_progress" && approvalStatus !== "awaiting";
 
       const mappedMsg = {
         messageId: msg.id,
@@ -376,27 +345,19 @@ export const ChatTray: React.FC<ChatTrayProps> = ({
         agentConfiguration: msg.agentConfiguration ?? null,
       } as any;
 
-      // If this message is awaiting approval and we haven't already set
-      // pendingApproval, prime the overlay so users can act immediately.
-      // Only set it if the message is truly still awaiting (not already processed)
-      if (
-        approvalStatus === "awaiting" &&
-        msgData?.pending_tool_call &&
-        !pendingApproval &&
-        !msgData?.approval_decision // Don't show modal if already has a decision
-      ) {
-        setPendingApproval({
-          messageId: msg.id.toString(),
-          toolCall: msgData.pending_tool_call,
-          requestingAgent: msgData.requesting_agent ?? null,
-        });
-        setShowApprovalModal(true);
-      }
-
       return mappedMsg;
     });
     setServerMessages(mapped);
-  }, [msgData]);
+
+    // Go on where the chat stopped, unless a live request is open already.
+    const request = pendingApproval
+      ? null
+      : storedRequest(messages, backendUserObj());
+    if (request) {
+      setPendingApproval(request);
+      setShowApprovalModal(true);
+    }
+  });
 
   // Add this effect to handle clicks outside the expanded elements
   useEffect(() => {
@@ -513,14 +474,6 @@ export const ChatTray: React.FC<ChatTrayProps> = ({
       // open the cached conversation and immediately refresh first page
       loadConversation(chatTrayState.conversationId);
       setShowLoad(false);
-      // explicit refresh to ensure new messages are fetched even if cached
-      fetchChatMessages({
-        variables: {
-          conversationId: chatTrayState.conversationId,
-          limit: 10,
-        },
-        fetchPolicy: "network-only",
-      });
     } else if (chatTrayState.isNewChat) {
       startNewChat();
     }
@@ -640,14 +593,7 @@ export const ChatTray: React.FC<ChatTrayProps> = ({
     setPendingApproval(null);
 
     // Fetch messages with proper variables
-    fetchChatMessages({
-      variables: {
-        conversationId,
-        limit: 10,
-      },
-      // Add fetchPolicy to ensure we always get fresh data
-      fetchPolicy: "network-only",
-    });
+    void loadMessages(conversationId);
   };
 
   /**
@@ -1210,6 +1156,7 @@ export const ChatTray: React.FC<ChatTrayProps> = ({
             pendingApproval={pendingApproval}
             onHide={() => setShowApprovalModal(false)}
             onDecision={sendApprovalDecision}
+            connected={wsReady}
           />
         )}
       </AnimatePresence>

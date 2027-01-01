@@ -5566,8 +5566,6 @@ export const GET_MY_CORPUSES = gql`
 export interface GetChatMessagesInputs {
   conversationId: string;
   orderBy?: string; // e.g. "created_at"
-  limit?: number;
-  cursor?: string;
 }
 
 export interface ChatMessageNode {

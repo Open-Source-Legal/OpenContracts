@@ -32,7 +32,8 @@ import {
   deriveTimelineEntryType,
 } from "../../../widgets/chat/timelineEntryFactory";
 import { CHAT_AUTOSCROLL_THRESHOLD_PX } from "../../../../assets/configurations/constants";
-import type { PendingApproval } from "../../../chat/types";
+import { isSameId } from "../../../../utils/idValidation";
+import type { ApprovalStatus, PendingApproval } from "../../../chat/types";
 
 export interface UseChatStreamHandlersParams {
   setChat: React.Dispatch<React.SetStateAction<ChatMessageProps[]>>;
@@ -51,7 +52,7 @@ export interface UseChatStreamHandlersReturn {
   /** Update approval status of a message in both serverMessages and chat arrays. */
   updateMessageApprovalStatus: (
     messageId: string,
-    status: "approved" | "rejected"
+    status: Exclude<ApprovalStatus, "awaiting">
   ) => void;
   /**
    * Append a streaming token to the current assistant message (creating one if
@@ -119,9 +120,9 @@ export function useChatStreamHandlers({
   messagesContainerRef,
 }: UseChatStreamHandlersParams): UseChatStreamHandlersReturn {
   const updateMessageApprovalStatus = useCallback(
-    (messageId: string, status: "approved" | "rejected") => {
+    (messageId: string, status: Exclude<ApprovalStatus, "awaiting">) => {
       setPendingApproval((current) => {
-        if (current?.messageId === messageId) {
+        if (isSameId(current?.messageId, messageId)) {
           return null;
         }
         return current;
@@ -129,7 +130,7 @@ export function useChatStreamHandlers({
 
       setServerMessages((prev) =>
         prev.map((msg) => {
-          if (msg.messageId === messageId) {
+          if (isSameId(msg.messageId, messageId)) {
             return { ...msg, approvalStatus: status, isComplete: true };
           }
           return msg;
@@ -138,7 +139,7 @@ export function useChatStreamHandlers({
 
       setChat((prev) =>
         prev.map((msg) => {
-          if (msg.messageId === messageId) {
+          if (isSameId(msg.messageId, messageId)) {
             return { ...msg, approvalStatus: status, isComplete: true };
           }
           return msg;

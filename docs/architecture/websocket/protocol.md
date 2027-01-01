@@ -71,7 +71,7 @@ interface MessageData {
 | `ASYNC_THOUGHT` | server→client | Reasoning / tool-planning trace; appended to the message timeline. |
 | `ASYNC_SOURCES` | server→client | Citation `sources` array; enables source pin / citation UI. |
 | `ASYNC_APPROVAL_NEEDED` | server→client | Sub-agent or tool call needs human approval. Frontend shows the approval modal. `data.requesting_agent` (when present) attributes the request to a `@mentioned` sub-agent rather than the conductor. |
-| `ASYNC_APPROVAL_RESULT` | server→client | Echoes the user's approval decision back. |
+| `ASYNC_APPROVAL_RESULT` | server→client | The decision that counts for `data.message_id`. With `data.already_decided` it was made before, on another connection for instance: nothing follows, and `content` tells the user. |
 | `ASYNC_RESUME` | server→client | Resumes streaming after an approval gate. |
 | `ASYNC_FINISH` | server→client | Final content + sources + timeline; marks the message complete. |
 | `ASYNC_ERROR` | server→client | LLM/tool error; UI shows error state. |
@@ -92,6 +92,8 @@ For approval gates, the client replies with an approval decision:
 ```json
 { "approval_decision": true, "llm_message_id": 123 }
 ```
+
+The ID is the one in the frame or the relay ID of the stored message. The answer can come over another connection than the request: the server finds the request by its ID, and the connection goes on with its chat. Only the user who was asked can answer. If nobody can any more, the client gets `ASYNC_ERROR` with `error_type = WS_ERROR_REQUEST_CLOSED`. Chats of visitors are not stored, so their requests end with the connection.
 
 The client can refresh its token and respond to a waiting sub-agent while an answer streams, even when the question queue is full. If several sub-agents ask for approval in parallel, the server shows one prompt at a time. It sends the decision for that prompt before presenting the next one.
 
@@ -148,6 +150,7 @@ When the user `@mentions` an agent (rich-mention agent delegation), the conducto
 | Invalid context (no `corpus_id` / `document_id` / `agent_id`) | Close immediately. |
 | Malformed JSON in receive | `SYNC_CONTENT` error message. |
 | LLM context exhausted | `ASYNC_ERROR` with `error = WS_ERROR_CONTEXT_EXHAUSTED` (see `opencontractserver.constants.context_guardrails`). |
+| Approval that can't be given any more | `ASYNC_ERROR` with `error_type = WS_ERROR_REQUEST_CLOSED` (see `opencontractserver.constants.conversations`) and the `message_id` of the request. |
 | LLM/tool failure | `ASYNC_ERROR` with `data.error` populated. |
 
 ## Permissions & Rate Limiting

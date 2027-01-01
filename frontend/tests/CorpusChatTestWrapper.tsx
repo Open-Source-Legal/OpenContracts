@@ -5,7 +5,8 @@ import { Provider as JotaiProvider } from "jotai";
 import { MemoryRouter } from "react-router-dom";
 import { MotionConfig } from "framer-motion";
 import { CorpusChat } from "../src/components/corpuses/CorpusChat";
-import { authToken, userObj } from "../src/graphql/cache";
+import { authToken, backendUserObj, userObj } from "../src/graphql/cache";
+import type { UserType } from "../src/types/graphql-api";
 import { relayStylePagination } from "@apollo/client/utilities";
 
 // Module-level init: the WebSocket effect in CorpusChat needs authToken/userObj
@@ -19,6 +20,7 @@ userObj({
   email: "test@example.com",
   username: "testuser",
 });
+backendUserObj({ id: "test-user" } as UserType);
 
 const createTestCache = () =>
   new InMemoryCache({

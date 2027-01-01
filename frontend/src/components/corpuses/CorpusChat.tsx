@@ -21,7 +21,7 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { useLazyQuery, useQuery, useReactiveVar } from "@apollo/client";
+import { useQuery, useReactiveVar } from "@apollo/client";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertCircle,
@@ -35,6 +35,7 @@ import { Button } from "@os-legal/ui";
 import {
   CONVERSATION_TYPE,
   WS_ERROR_CONTEXT_EXHAUSTED,
+  WS_ERROR_REQUEST_CLOSED,
 } from "../../assets/configurations/constants";
 import { OS_LEGAL_COLORS } from "../../assets/configurations/osLegalStyles";
 
@@ -42,9 +43,6 @@ import {
   GET_CORPUS_CONVERSATIONS,
   GetCorpusConversationsInputs,
   GetCorpusConversationsOutputs,
-  GET_CHAT_MESSAGES,
-  GetChatMessagesInputs,
-  GetChatMessagesOutputs,
 } from "../../graphql/queries";
 
 import {
@@ -53,7 +51,7 @@ import {
   ConnectionStatus,
 } from "../knowledge_base/document/ChatContainers";
 
-import { userObj } from "../../graphql/cache";
+import { backendUserObj, userObj } from "../../graphql/cache";
 import { IconButton } from "../knowledge_base/document/FilterContainers";
 import {
   useChatSourceState,
@@ -99,8 +97,17 @@ import {
   InputRow,
 } from "./corpus_chat/styles";
 import { ApprovalDialog } from "../chat/ApprovalDialog";
+import { ReopenApprovalButton } from "../chat/ReopenApprovalButton";
+import {
+  assistantReply,
+  storedApprovalStatus,
+  storedRequest,
+  toPendingApproval,
+} from "../chat/approvals";
+import { useChatHistory } from "../chat/useChatHistory";
+import { isSameId } from "../../utils/idValidation";
 import { RateLimitNotice } from "../chat/RateLimitNotice";
-import type { PendingApproval } from "../chat/types";
+import type { ApprovalStatus, PendingApproval } from "../chat/types";
 import { CorpusConversationListView } from "./corpus_chat/ConversationListView";
 import { useChatMentionPicker } from "../../hooks/useChatMentionPicker";
 import {
@@ -229,6 +236,13 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
     pendingApprovalRef.current = pendingApproval;
   }, [pendingApproval]);
 
+  /** There is no answer to wait for, and no request to decide, in this chat any more. */
+  const stopWaiting = useCallback((): void => {
+    setPendingApproval(null);
+    setShowApprovalModal(false);
+    setIsProcessing(false);
+  }, []);
+
   /**
    * Update approval status on a message in both chat and serverMessages arrays.
    * Mirrors the updateMessageApprovalStatus helper of the document chat
@@ -237,14 +251,14 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
   const updateMessageApprovalStatus = useCallback(
     (
       messageId: string,
-      status: "awaiting" | "approved" | "rejected",
+      status: ApprovalStatus,
       opts?: { isComplete?: boolean }
     ): void => {
       const patch: Partial<ChatMessageProps> = { approvalStatus: status };
       if (opts?.isComplete) patch.isComplete = true;
 
       const mapper = (msg: ChatMessageProps) =>
-        msg.messageId === messageId ? { ...msg, ...patch } : msg;
+        isSameId(msg.messageId, messageId) ? { ...msg, ...patch } : msg;
       setChat((prev) => prev.map(mapper));
       setServerMessages((prev) => prev.map(mapper));
     },
@@ -270,14 +284,6 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
       },
       fetchPolicy: "network-only",
     }
-  );
-
-  // Lazy query for loading messages of a specific conversation
-  const [
-    fetchChatMessages,
-    { data: msgData, loading: loadingMessages, fetchMore: fetchMoreMessages },
-  ] = useLazyQuery<GetChatMessagesOutputs, GetChatMessagesInputs>(
-    GET_CHAT_MESSAGES
   );
 
   // messages container ref for scrolling
@@ -313,10 +319,7 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
   /**
    * On server data load, map messages to local ChatMessageProps and store any 'sources' in chatSourcesAtom.
    */
-  useEffect(() => {
-    if (!msgData?.chatMessages) return;
-    const messages = msgData.chatMessages;
-
+  const loadMessages = useChatHistory(selectedConversationId, (messages) => {
     messages.forEach((srvMsg) => {
       const d = (srvMsg as any).data || {};
       const sArr = d.sources as WebSocketSources[] | undefined;
@@ -345,6 +348,7 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
         hasSources: !!sArr?.length,
         hasTimeline: !!tArr?.length,
         timeline: tArr || [],
+        approvalStatus: storedApprovalStatus(msg),
         isComplete: true,
         // Rich-mention agent delegation: forward backend-resolved mention
         // metadata + agent attribution to ChatMessage's MarkdownMessageRenderer.
@@ -353,7 +357,16 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
       } as ChatMessageProps;
     });
     setServerMessages(mapped);
-  }, [msgData]);
+
+    // Go on where the chat stopped, unless a live request is open already.
+    const request = pendingApprovalRef.current
+      ? null
+      : storedRequest(messages, backendUserObj());
+    if (request) {
+      setPendingApproval(request);
+      setShowApprovalModal(true);
+    }
+  });
 
   // Debounce the title filter input
   useEffect(() => {
@@ -439,7 +452,7 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
             appendStreamingTokenToChat(content, data?.message_id);
             if (
               currentApproval &&
-              data?.message_id === currentApproval.messageId
+              isSameId(data?.message_id, currentApproval.messageId)
             ) {
               setPendingApproval(null);
             }
@@ -452,38 +465,13 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
             break;
           case "ASYNC_APPROVAL_NEEDED":
             if (data?.pending_tool_call && data?.message_id) {
-              // For sub-agent approvals (ask_document), show the inner
-              // tool name/args, and the document they are about, so the user
-              // understands what is being approved.
-              const toolCall = { ...data.pending_tool_call };
-              let documentName: string | undefined;
-              if (toolCall.name === "ask_document") {
-                const subName = toolCall.arguments?._sub_tool_name;
-                if (typeof subName === "string" && subName.length > 0) {
-                  const { _sub_tool_document: title, document_id: id } =
-                    toolCall.arguments;
-                  documentName = title
-                    ? String(title)
-                    : id != null
-                      ? `#${id}`
-                      : undefined;
-                  toolCall.name = subName;
-                  const subArgs = toolCall.arguments?._sub_tool_arguments;
-                  toolCall.arguments =
-                    subArgs && typeof subArgs === "object"
-                      ? (subArgs as Record<string, unknown>)
-                      : {};
-                }
-              }
-              setPendingApproval({
-                messageId: data.message_id,
-                toolCall,
-                documentName,
-                // Rich-mention agent delegation (Task 14): when the approval
-                // originates from a sub-agent invocation, surface its
-                // identity in the modal alongside the tool name.
-                requestingAgent: data.requesting_agent ?? null,
-              });
+              setPendingApproval(
+                toPendingApproval(
+                  data.message_id,
+                  data.pending_tool_call,
+                  data.requesting_agent
+                )
+              );
               setShowApprovalModal(true);
 
               // Mark the message as awaiting approval
@@ -491,20 +479,24 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
             }
             break;
           case "ASYNC_APPROVAL_RESULT":
-            // Informational – the backend echoes the decision back.
             if (
               currentApproval &&
-              data?.message_id === currentApproval.messageId
+              isSameId(data?.message_id, currentApproval.messageId)
             ) {
               setPendingApproval(null);
               setShowApprovalModal(false);
-              if (data?.decision) {
-                updateMessageApprovalStatus(
-                  data.message_id,
-                  data.decision as "approved" | "rejected",
-                  { isComplete: true }
-                );
-              }
+            }
+            // The first decision counts, whatever was clicked here.
+            if (data?.decision && data.message_id) {
+              updateMessageApprovalStatus(
+                data.message_id,
+                data.decision as "approved" | "rejected",
+                { isComplete: true }
+              );
+            }
+            if (data?.already_decided) {
+              stopWaiting();
+              setChat((prev) => [...prev, assistantReply(content)]);
             }
             break;
           case "ASYNC_RESUME":
@@ -542,12 +534,27 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
             }
             if (
               currentApproval &&
-              data?.message_id === currentApproval.messageId
+              isSameId(data?.message_id, currentApproval.messageId)
             ) {
               setPendingApproval(null);
             }
             break;
           case "ASYNC_ERROR":
+            if (
+              data?.error_type === WS_ERROR_REQUEST_CLOSED &&
+              data.message_id
+            ) {
+              updateMessageApprovalStatus(data.message_id, "closed");
+              if (
+                currentApproval &&
+                isSameId(data.message_id, currentApproval.messageId)
+              ) {
+                stopWaiting();
+              }
+              setChat((prev) => [...prev, assistantReply(data.error ?? "")]);
+              setIsProcessing(false);
+              break;
+            }
             if (data?.error_type === WS_ERROR_CONTEXT_EXHAUSTED) {
               setContextExhausted(true);
               setIsProcessing(false);
@@ -574,14 +581,7 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
             const messageId = data?.message_id ?? crypto.randomUUID();
             setChat((prev) => [
               ...prev,
-              {
-                messageId,
-                user: "Assistant",
-                content,
-                timestamp: new Date().toLocaleString(),
-                isAssistant: true,
-                isComplete: true,
-              },
+              assistantReply(content || data?.error || "", messageId),
             ]);
 
             const sourcesToPass =
@@ -714,15 +714,10 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
     setShowLoad(false);
     setChat([]);
     setServerMessages([]);
+    stopWaiting();
     setContextExhausted(false);
 
-    fetchChatMessages({
-      variables: {
-        conversationId,
-        limit: 10,
-      },
-      fetchPolicy: "network-only",
-    });
+    void loadMessages(conversationId);
   };
 
   /**
@@ -737,6 +732,7 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
     setShowLoad(false);
     setChat([]);
     setServerMessages([]);
+    stopWaiting();
     // Force WebSocket reconnection even when deps haven't changed
     // (e.g. anonymous user where isNewChat is already true).
     wsReconnect();
@@ -1085,7 +1081,7 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
       try {
         const messageData = {
           approval_decision: approved,
-          llm_message_id: parseInt(pendingApproval.messageId),
+          llm_message_id: pendingApproval.messageId,
         };
 
         console.log(
@@ -1177,6 +1173,7 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
                 setIsNewChat(false);
                 setChat([]);
                 setServerMessages([]);
+                stopWaiting();
               }}
               whileHover={{ scale: 1.02 }}
               whileTap={{ scale: 0.98 }}
@@ -1187,6 +1184,11 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
             <NavigationTitle>
               {selectedConversationId ? "Conversation" : "New Chat"}
             </NavigationTitle>
+            <ReopenApprovalButton
+              pendingApproval={pendingApproval}
+              showApprovalModal={showApprovalModal}
+              setShowApprovalModal={setShowApprovalModal}
+            />
             <IconButton
               onClick={(e: React.MouseEvent) => {
                 e.preventDefault();
@@ -1625,6 +1627,7 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
             pendingApproval={pendingApproval}
             onHide={() => setShowApprovalModal(false)}
             onDecision={sendApprovalDecision}
+            connected={wsReady}
           />
         )}
       </AnimatePresence>

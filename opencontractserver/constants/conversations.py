@@ -11,3 +11,14 @@ MAX_MESSAGE_LENGTH: int = 50_000
 AWAITING_APPROVAL_TEXT = "Awaiting user approval for tool execution."
 APPROVED_TEXT = "The user approved this tool call."
 REJECTED_TEXT = "The user rejected this tool call."
+
+# What the client of an agent chat is told about a request for approval that nobody can
+# answer any more. The frontend has the kind too (``constants.ts``).
+WS_ERROR_REQUEST_CLOSED: str = "REQUEST_CLOSED"
+REQUEST_DECIDED_TEXT = (
+    "This request was already {decision}, for example in another window."
+)
+REQUEST_CLOSED_TEXT = (
+    "This request for approval can't be answered any more. If you still need it, "
+    "please ask again."
+)

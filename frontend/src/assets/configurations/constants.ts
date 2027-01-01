@@ -390,6 +390,8 @@ export const CONVERSATION_TYPE = {
 
 // WebSocket error type constants (matches backend WS_ERROR_* constants)
 export const WS_ERROR_CONTEXT_EXHAUSTED = "CONTEXT_EXHAUSTED";
+/** Nobody can answer this request for approval any more. */
+export const WS_ERROR_REQUEST_CLOSED = "REQUEST_CLOSED";
 
 // Chat send/scroll tuning constants (used by ChatTray's stream/send handler hooks)
 /**

@@ -332,6 +332,68 @@ describe("useChatAgentMessageHandler", () => {
     });
   });
 
+  it("says so when nobody can answer a request any more", () => {
+    const { result, harness, streamHandlers } = setupHook();
+    harness.showApprovalModal = true;
+    deliver(result.current, {
+      type: "ASYNC_ERROR",
+      content: "",
+      data: {
+        message_id: 12,
+        error: "Ask again",
+        error_type: "REQUEST_CLOSED",
+      },
+    });
+    expect(streamHandlers.updateMessageApprovalStatus).toHaveBeenCalledWith(
+      12,
+      "closed"
+    );
+    expect(streamHandlers.finalizeStreamingResponse).not.toHaveBeenCalled();
+    expect(harness.showApprovalModal).toBe(false);
+    expect(harness.wsError).toBeNull();
+    expect(harness.chat.map((message) => message.content)).toEqual([
+      "Ask again",
+    ]);
+  });
+
+  it("shows what another tab decided, whatever was clicked in this one", () => {
+    const { result, harness, streamHandlers } = setupHook();
+    // The dialog closed with the click, so no request is pending here any more.
+    deliver(result.current, {
+      type: "ASYNC_APPROVAL_RESULT",
+      content: "This request was already approved.",
+      data: { message_id: 12, decision: "approved", already_decided: true },
+    });
+    expect(streamHandlers.updateMessageApprovalStatus).toHaveBeenCalledWith(
+      12,
+      "approved"
+    );
+    expect(harness.chat.map((message) => message.content)).toEqual([
+      "This request was already approved.",
+    ]);
+  });
+
+  it("matches a request from the history with the frames about it", () => {
+    const { result, harness, updateRef } = setupHook();
+    updateRef({ messageId: btoa("MessageType:12"), toolCall: { name: "t" } });
+    deliver(result.current, {
+      type: "ASYNC_APPROVAL_RESULT",
+      content: "",
+      data: { message_id: 12, decision: "approved" },
+    });
+    expect(harness.pendingApproval).toBeNull();
+  });
+
+  it("shows the error of a reply that has no text", () => {
+    const { result, harness } = setupHook();
+    deliver(result.current, {
+      type: "SYNC_CONTENT",
+      content: "",
+      data: { error: "This thread is locked" },
+    });
+    expect(harness.chat[0].content).toBe("This thread is locked");
+  });
+
   it("ASYNC_RESUME is a no-op (does not throw or call handlers)", () => {
     const { result, streamHandlers, harness } = setupHook();
     deliver(result.current, { type: "ASYNC_RESUME", content: "" });

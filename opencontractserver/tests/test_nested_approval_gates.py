@@ -28,8 +28,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from asgiref.sync import async_to_sync, sync_to_async
 from django.contrib.auth import get_user_model
+from django.core.files.base import ContentFile
 from django.test import TransactionTestCase
-from pydantic_ai.messages import ToolReturnPart
+from pydantic_ai.messages import (
+    ModelResponse,
+    TextPart,
+    ToolCallPart,
+    ToolReturnPart,
+)
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
 from opencontractserver.annotations.models import Note
@@ -48,11 +54,13 @@ from opencontractserver.llms.agents.core_agents import (
     ErrorEvent,
     FinalEvent,
     MessageState,
+    SourceEvent,
     UnifiedStreamEvent,
 )
 from opencontractserver.llms.agents.pydantic_ai_agents import PydanticAIDocumentAgent
 from opencontractserver.llms.exceptions import ToolConfirmationRequired
 from opencontractserver.llms.tools.tool_factory import CoreTool
+from opencontractserver.llms.tools.tool_registry import TOOLS_REQUIRING_APPROVAL
 from opencontractserver.shared.services.authorization.corpus_actions import RunScope
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
@@ -1113,7 +1121,7 @@ class TestNestedApprovalGates(TransactionTestCase):
 
 
 @pytest.mark.serial
-class ApprovedSubAgentCallTests(TransactionTestCase):
+class SubAgentCase(TransactionTestCase):
     """A corpus agent and its document agent, both real, on scripted models."""
 
     DESCRIBE = "update_document_description"
@@ -1210,6 +1218,8 @@ class ApprovedSubAgentCallTests(TransactionTestCase):
         data = ChatMessage.objects.get(pk=event.llm_message_id).data
         return data["state"], data.get("approval_decision")
 
+
+class ApprovedSubAgentCallTests(SubAgentCase):
     def test_each_approval_carries_out_the_call_that_was_shown(self):
         describe = (self.DESCRIBE, {"new_description": "A lease"})
         note = (self.NOTE, {"title": "Rent", "content": "Rent is 10"})
@@ -1372,6 +1382,220 @@ class ApprovedSubAgentCallTests(TransactionTestCase):
         self.assertEqual(self.description(), "Original")
         self.decide(first)
         self.assertEqual(self.description(), "A lease")
+
+
+@pytest.mark.serial
+class AskFirstTests(SubAgentCase):
+    """``AgentConfiguration.permission_required_tools``, for the tools of all kinds: of
+    the registry, the search that an agent brings itself, and those of its documents."""
+
+    HITS = [
+        {"annotation_id": 7, "content": "Rent is 10", "document_id": 1, "page": 1},
+        {"annotation_id": 8, "content": "For a year", "document_id": 1, "page": 2},
+    ]
+    NOTES = {"ask_first_tools": ["notes"]}
+    SEARCH = (
+        "opencontractserver.llms.vector_stores.pydantic_ai_vector_stores"
+        ".PydanticAIAnnotationVectorStore.similarity_search"
+    )
+
+    def one_call(self, name, **arguments):
+        """A model of the corpus agent that calls this tool, and then answers."""
+
+        async def model(messages, info):
+            self.offered = {tool.name for tool in info.function_tools}
+            parts = [part for message in messages for part in message.parts]
+            if any(isinstance(part, ToolReturnPart) for part in parts):
+                yield "Finished"
+            else:
+                yield {0: DeltaToolCall(name, json.dumps(arguments))}
+
+        return patch.object(self, "corpus_model", model)
+
+    def test_a_marked_tool_asks_and_then_runs(self):
+        for name in ("get_corpus_description", "list_documents"):
+            with self.subTest(name), self.one_call(name):
+                event = self.start(ask_first_tools=[name])
+                self.assertIsInstance(event, ApprovalNeededEvent)
+                self.assertEqual(event.pending_tool_call["name"], name)
+                *_, final = self.decide(event)
+                self.assertEqual(final.accumulated_content, "Finished")
+                self.assertEqual(self.state(event), ("completed", "approved"))
+
+                *_, final = self.run_agent(self.corpus_agent().stream("Describe"))
+                self.assertEqual(final.accumulated_content, "Finished")
+
+    def test_an_approved_search_has_its_sources(self):
+        with (
+            self.one_call("similarity_search", query="rent", k=2),
+            patch(self.SEARCH, AsyncMock(return_value=self.HITS)) as search,
+        ):
+            event = self.start(ask_first_tools=["similarity_search"])
+            self.assertIsInstance(event, ApprovalNeededEvent)
+            self.assertEqual(
+                event.pending_tool_call["arguments"], {"query": "rent", "k": 2}
+            )
+            search.assert_not_awaited()
+            events = self.decide(event)
+        search.assert_awaited_once_with("rent", k=2, modalities=None)
+        found = [[7, 8]]
+        shown = [e.sources for e in events if isinstance(e, SourceEvent)]
+        self.assertEqual([[s.annotation_id for s in each] for each in shown], found)
+        saved = ChatMessage.objects.get(pk=events[-1].llm_message_id).data["sources"]
+        self.assertEqual([[s["annotation_id"] for s in saved]], found)
+
+        with patch(self.SEARCH, AsyncMock(return_value=self.HITS)) as search:
+            with self.one_call("similarity_search", query="rent"):
+                event = self.start(ask_first_tools=["similarity_search"])
+                *_, final = self.decide(event, approved=False)
+        search.assert_not_awaited()
+        self.assertEqual(final.sources, [])
+
+    def test_the_agent_of_a_document_asks_as_well(self):
+        marked = ["similarity_search"]
+        search = ("similarity_search", {"query": "rent"})
+        with patch(self.SEARCH, AsyncMock(return_value=self.HITS)) as found:
+            event = self.start(search, "The rent is 10", ask_first_tools=marked)
+            self.assertEqual(self.shown(event)[0], "similarity_search")
+            found.assert_not_awaited()
+            *_, final = self.decide(event)
+        found.assert_awaited_once()
+        self.assertIn("The rent is 10", self.told)
+        self.assertEqual([s.annotation_id for s in final.sources], [7, 8])
+
+    def test_what_was_read_reaches_the_agent_of_a_document_as_a_whole(self):
+        """The request that is stored holds only a part of it."""
+        text = "Rent is 10. " * FINISHED_CALL_MAX_CHARS + "It ends in May."
+        self.document.txt_extract_file.save("lease.txt", ContentFile(text.encode()))
+        hits = [{**self.HITS[0], "annotation_id": pk} for pk in range(7, 10)]
+        for hit in hits:
+            hit["content"] = "Rent is 10. " * (FINISHED_CALL_MAX_CHARS // 12)
+        read = ("load_document_text", {"refresh": True})
+        with patch(self.SEARCH, AsyncMock(return_value=hits)):
+            first = self.start(
+                read,
+                ("similarity_search", {"query": "rent"}),
+                "It is a lease",
+                ask_first_tools=[read[0], "similarity_search"],
+            )
+            self.assertEqual(self.shown(first), read)
+            second = self.decide(first)[-1]
+            self.assertIn("It ends in May.", self.prompts[-1])
+            self.assertEqual(self.shown(second)[0], "similarity_search")
+            stored = ChatMessage.objects.get(pk=second.llm_message_id).data
+            self.assertLess(len(json.dumps(stored)), 3 * FINISHED_CALL_MAX_CHARS)
+
+            *_, final = self.decide(second)
+        for part in ("It ends in May.", *(f'"annotation_id": {n}' for n in (7, 8, 9))):
+            self.assertIn(part, self.prompts[-1])
+        self.assertEqual([s.annotation_id for s in final.sources], [7, 8, 9])
+
+    def test_a_repeated_read_that_fails_stops_nothing(self):
+        """The agent gets the part that is stored, unless it may not read it now."""
+        search = ("similarity_search", {"query": "rent"})
+        note = (self.NOTE, {"title": "Rent", "content": "Rent is 10"})
+        for error, told in (
+            (RuntimeError("The service is down"), self.HITS[0]["content"]),
+            (PermissionError("Not any more"), "Not any more"),
+        ):
+            with self.subTest(type(error).__name__):
+                Note.objects.all().delete()
+                answers = AsyncMock(side_effect=[self.HITS, error])
+                with patch(self.SEARCH, answers):
+                    first = self.start(
+                        search, note, "Noted", ask_first_tools=[search[0]]
+                    )
+                    second = self.decide(first)[-1]
+                    self.assertEqual(self.shown(second), note)
+                    *_, final = self.decide(second)
+                self.assertEqual(answers.await_count, 2)
+                self.assertEqual(Note.objects.get().content, "Rent is 10")
+                self.assertEqual(final.content, "Finished")
+                self.assertIn("Noted", self.told)
+                self.assertIn(told, self.prompts[-1])
+                hidden = self.HITS[0]["content"] in self.prompts[-1].split(self.NOTE)[0]
+                self.assertEqual(hidden, isinstance(error, RuntimeError))
+
+    def test_the_model_sees_its_own_arguments_only(self):
+        """What the approval is about is added to them, and is not its doing."""
+        calls = []
+
+        async def model(messages, info):
+            calls.extend(
+                json.loads(part.args)
+                for message in messages
+                for part in message.parts
+                if isinstance(part, ToolCallPart)
+            )
+            async for delta in SubAgentCase.corpus_model(self, messages, info):
+                yield delta
+
+        with patch.object(self, "corpus_model", model):
+            self.decide(self.start(("get_document_notes", {}), "A lease", **self.NOTES))
+        self.assertEqual([set(each) for each in calls], [{"document_id", "question"}])
+
+    def test_a_structured_answer_does_not_go_past_the_question(self):
+        """Nobody can be asked during one, so it ends without a result."""
+        name = "get_corpus_description"
+        ran = []
+
+        async def describe(corpus_id: int) -> str:
+            """Describe the corpus."""
+            ran.append(corpus_id)
+            return "Leases"
+
+        tool = CoreTool.from_function(describe, name=name, description="Describe")
+
+        async def model(messages, info):
+            if name not in {tool.name for tool in info.function_tools}:
+                return ModelResponse([TextPart("No tool")])
+            if isinstance(messages[-1].parts[-1], ToolReturnPart):
+                return ModelResponse([TextPart("Leases")])
+            return ModelResponse([ToolCallPart(name, {})])
+
+        def answer(**options):
+            agent = self.corpus_agent(tools=[tool], **options)
+            with patch(
+                "opencontractserver.llms.agents.pydantic_ai_agents.abuild_agent_model",
+                return_value=FunctionModel(model),
+            ):
+                return async_to_sync(agent.structured_response)("Describe", str)
+
+        self.assertEqual(answer(), "Leases")
+        self.assertEqual(ran, [self.corpus.pk])
+        self.assertIsNone(answer(ask_first_tools=[name]))
+        self.assertEqual(answer(ask_first_tools=[name], can_ask=False), "No tool")
+        self.assertEqual(ran, [self.corpus.pk])
+
+    def test_a_mark_can_be_another_name_of_the_tool(self):
+        event = self.start(("get_document_notes", {}), **self.NOTES)
+        self.assertEqual(self.shown(event)[0], "get_document_notes")
+
+    def test_without_anybody_to_ask_no_tool_asks(self):
+        with self.one_call("list_documents"):
+            self.run_agent(self.corpus_agent().stream("List them"))
+            usual = self.offered
+            agent = self.corpus_agent(
+                can_ask=False, ask_first_tools=["get_corpus_description"]
+            )
+            *_, final = self.run_agent(agent.stream("List them"))
+        self.assertEqual(final.accumulated_content, "Finished")
+        self.assertEqual(
+            usual - self.offered,
+            {"get_corpus_description"} | (usual & TOOLS_REQUIRING_APPROVAL),
+        )
+        self.assertIn("update_corpus_description", usual - self.offered)
+
+        offered = []
+
+        async def document_model(messages, info):
+            offered.append({tool.name for tool in info.function_tools})
+            yield "It is a lease"
+
+        with patch.object(self, "document_model", document_model):
+            self.run_agent(self.corpus_agent(can_ask=False).stream("Describe"))
+        self.assertIn("load_document_text", offered[0])
+        self.assertFalse(offered[0] & TOOLS_REQUIRING_APPROVAL)
 
 
 @pytest.mark.serial

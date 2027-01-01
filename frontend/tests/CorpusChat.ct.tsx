@@ -105,7 +105,6 @@ const chatMessagesMock: MockedResponse = {
     query: GET_CHAT_MESSAGES,
     variables: {
       conversationId: TEST_CONVERSATION_ID,
-      limit: 10,
     },
   },
   result: {
@@ -167,7 +166,6 @@ const chatMessagesWithAgentMentionMock: MockedResponse = {
     query: GET_CHAT_MESSAGES,
     variables: {
       conversationId: TEST_CONVERSATION_ID,
-      limit: 10,
     },
   },
   result: {
@@ -1143,6 +1141,175 @@ test.describe("CorpusChat", () => {
     await component.unmount();
   });
 
+  /** A chat whose agent stopped to ask its user, as the server stores it. */
+  const REQUEST_ID = btoa("MessageType:12");
+  const stoppedChatMock: MockedResponse = {
+    ...chatMessagesMock,
+    result: {
+      data: {
+        chatMessages: [
+          {
+            __typename: "ChatMessageType",
+            id: REQUEST_ID,
+            msgType: "LLM",
+            agentType: null,
+            agentConfiguration: null,
+            content: "Awaiting user approval for tool execution.",
+            // What it waits for is in the data.
+            state: "COMPLETED",
+            data: {
+              state: "awaiting_approval",
+              pending_tool_call: {
+                name: "delete_doc",
+                arguments: { document_id: 7 },
+              },
+            },
+            createdAt: "2026-01-01T12:00:00Z",
+            creator: {
+              __typename: "UserType",
+              id: "test-user",
+              slug: null,
+              username: "testuser",
+              email: null,
+            },
+            mentionedResources: [],
+          },
+        ],
+      },
+    },
+  };
+  const openStoppedChat = async (
+    mount: any,
+    page: any,
+    ...messages: MockedResponse[]
+  ) => {
+    const component = await mount(
+      <CorpusChatTestWrapper
+        mocks={[...Array(4).fill(conversationsWithDataMock), ...messages]}
+        corpusId={TEST_CORPUS_ID}
+      />
+    );
+    await page.getByText("First Conversation").click({ timeout: 20000 });
+    return component;
+  };
+  /** Record what the last socket sends, drop it, or let it receive a frame. */
+  const lastSocket = (page: any, action: string | object) =>
+    page.evaluate((what: string | object) => {
+      const sockets = Array.from(
+        (window as any).WebSocketInstances as Set<any>
+      );
+      const socket = sockets[sockets.length - 1];
+      if (what === "record") {
+        socket.send = (text: string) => {
+          (window as any).sent = JSON.parse(text);
+        };
+      } else if (what === "drop") {
+        socket.readyState = 3;
+        socket.onclose?.({ code: 1006 });
+      } else {
+        socket.onmessage?.({ data: JSON.stringify(what) });
+      }
+    }, action);
+
+  test("a stored request can be answered after a reload", async ({
+    mount,
+    page,
+  }) => {
+    const component = await openStoppedChat(mount, page, stoppedChatMock);
+    await expect(page.getByText("Tool: delete_doc")).toBeVisible({
+      timeout: 10000,
+    });
+    // One that was put aside can be taken up again.
+    await page.getByRole("button", { name: "Close approval modal" }).click();
+    await expect(page.getByText("Tool: delete_doc")).not.toBeVisible();
+    await page.getByRole("button", { name: "Pending Approval" }).click();
+
+    const approve = page.getByRole("button", { name: "Approve", exact: true });
+    await expect(approve).toBeEnabled();
+    await lastSocket(page, "drop");
+    await expect(page.getByText("Reconnecting…")).toBeVisible();
+    await expect(approve).toBeDisabled();
+    await expect(approve).toBeEnabled({ timeout: 15000 });
+
+    await lastSocket(page, "record");
+    await approve.click();
+    expect(await page.evaluate(() => (window as any).sent)).toEqual({
+      approval_decision: true,
+      llm_message_id: REQUEST_ID,
+    });
+
+    const text = "This request for approval can't be answered any more.";
+    await lastSocket(page, {
+      type: "ASYNC_ERROR",
+      content: "",
+      data: { message_id: 12, error: text, error_type: "REQUEST_CLOSED" },
+    });
+    await expect(page.getByText(text)).toBeVisible();
+    await expect(page.getByText("No Longer Open").first()).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Pending Approval" })
+    ).toHaveCount(0);
+
+    await component.unmount();
+  });
+
+  test("the chat goes on after another tab decided first", async ({
+    mount,
+    page,
+  }) => {
+    const component = await openStoppedChat(mount, page, stoppedChatMock);
+    await lastSocket(page, "record");
+    await page.getByRole("button", { name: "Reject", exact: true }).click();
+    await lastSocket(page, { type: "ASYNC_START", content: "", data: {} });
+    const input = page.locator("textarea");
+    await expect(input).toBeDisabled();
+
+    const text = "This request was already approved.";
+    await lastSocket(page, {
+      type: "ASYNC_APPROVAL_RESULT",
+      content: text,
+      data: { message_id: 12, decision: "approved", already_decided: true },
+    });
+    await expect(page.getByText(text)).toBeVisible();
+    await expect(page.getByText("Approved", { exact: true })).not.toHaveCount(
+      0
+    );
+    await expect(page.getByText("Rejected", { exact: true })).toHaveCount(0);
+    await expect(input).toBeEnabled();
+
+    await component.unmount();
+  });
+
+  test("a request stays in the chat that it belongs to", async ({
+    mount,
+    page,
+  }) => {
+    const component = await openStoppedChat(
+      mount,
+      page,
+      { ...stoppedChatMock, delay: 1000 },
+      stoppedChatMock
+    );
+    const back = page.getByRole("button", {
+      name: "Back to conversation list",
+    });
+    const request = page.getByText("Tool: delete_doc");
+    // The user has left for a new chat by the time that the messages arrive.
+    await back.click();
+    await page.getByRole("button", { name: "New Chat" }).first().click();
+    await expect(page.locator("textarea")).toBeEnabled();
+    await page.waitForTimeout(1500);
+    await expect(request).toHaveCount(0);
+    await expect(page.getByText("Awaiting user approval")).toHaveCount(0);
+
+    await back.click();
+    await page.getByText("First Conversation").click();
+    await expect(request).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText("Awaiting user approval")).toBeVisible();
+
+    await component.unmount();
+  });
+
   test("approval modal shows requesting_agent attribution when present", async ({
     mount,
     page,
@@ -1251,7 +1418,6 @@ test.describe("CorpusChat", () => {
         query: GET_CHAT_MESSAGES,
         variables: {
           conversationId: TEST_CONVERSATION_ID,
-          limit: 10,
         },
       },
       result: {
@@ -2254,7 +2420,6 @@ test.describe("CorpusChat", () => {
         query: GET_CHAT_MESSAGES,
         variables: {
           conversationId: TEST_CONVERSATION_ID,
-          limit: 10,
         },
       },
       result: {
