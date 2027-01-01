@@ -45,6 +45,9 @@ User = get_user_model()
 
 logger = logging.getLogger(__name__)
 
+# For documents that are mocks, or in no corpus. ``test_hidden_rows.py`` has the rule.
+CAN_OPEN = "opencontractserver.tasks.doc_tasks.can_open"
+
 
 class DocumentPipelineRoutingTestCase(SimpleTestCase):
     def test_post_conversion_chain_stages_route_to_doc_parse(self):
@@ -475,6 +478,7 @@ class MarkDocumentFailedTestCase(TestCase):
             _create_document_processing_failed_notification(mock_doc, "Test error")
             mock_create.assert_not_called()
 
+    @patch(CAN_OPEN, new=lambda *_: True)
     def test_create_failed_notification_uses_description_fallback(self):
         """Test that description is used as title fallback."""
         # Create a mock document with empty title but with description (longer than 50 chars)
@@ -504,6 +508,7 @@ class MarkDocumentFailedTestCase(TestCase):
                 "A very long description that exceeds the fifty cha",
             )
 
+    @patch(CAN_OPEN, new=lambda *_: True)
     def test_create_failed_notification_uses_untitled_fallback(self):
         """Test that 'Untitled' is used when no title or description."""
         # Create a mock document with no title or description
@@ -527,6 +532,7 @@ class MarkDocumentFailedTestCase(TestCase):
             self.assertEqual(call_kwargs["data"]["document_title"], "Untitled")
 
 
+@patch(CAN_OPEN, new=lambda *_: True)
 class CreateDocumentProcessedNotificationsTestCase(TestCase):
     """Tests for _create_document_processed_notifications."""
 

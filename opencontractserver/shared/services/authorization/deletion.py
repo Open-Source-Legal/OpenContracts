@@ -66,12 +66,13 @@ def cascade_of(label: str):
 
 
 @deciding()
-def reaches_a_hold(user, row) -> bool:
-    """Whether deleting ``row`` also deletes a record of something that has to stay.
+def reaching_a_hold(user, rows):
+    """One of the loaded ``rows``, of one model, that cannot be deleted without deleting a
+    record of something that has to stay, or ``None``.
 
     That is anything about a document or a corpus that a wall keeps ``user`` from
     deleting, and any row whose own deletion a wall names. A legal hold keeps everyone
-    from it. No query while walls do not apply.
+    from it. No query while walls do not apply, and no more of them for more rows.
     """
 
     def kept(child, matters):
@@ -81,13 +82,19 @@ def reaches_a_hold(user, row) -> bool:
         if ethical_walls.is_named(user, child, P.DELETE):
             yield "pk", ethical_walls.walled_rows(child, user, P.DELETE)
 
-    return any(
-        child._base_manager.filter(
-            **{lookup: row.pk, f"{field}__in": closed.values("pk")}
-        ).exists()
-        for child, lookup, matters in cascade_of(row._meta.label)
-        for field, closed in kept(child, matters)
-    )
+    by_pk = {row.pk: row for row in rows}
+    if not by_pk:
+        return None
+    label = next(iter(by_pk.values()))._meta.label
+    for child, lookup, matters in cascade_of(label):
+        for field, closed in kept(child, matters):
+            records = child._base_manager.filter(
+                **{f"{lookup}__in": list(by_pk), f"{field}__in": closed.values("pk")}
+            )
+            pk = records.values_list(lookup, flat=True).first()
+            if pk is not None:
+                return by_pk[pk]
+    return None
 
 
 @deciding()

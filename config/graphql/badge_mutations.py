@@ -42,6 +42,8 @@ from config.graphql.core.scalars import JSONString
 from config.graphql.ratelimits import RateLimits, graphql_ratelimit
 from opencontractserver.badges.models import Badge, UserBadge
 from opencontractserver.corpuses.models import Corpus
+from opencontractserver.shared.services.authorization import refused
+from opencontractserver.shared.services.authorization.ethical_walls import walled
 from opencontractserver.shared.services.authorization.roles import administers
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
@@ -712,6 +714,18 @@ def _mutate_RevokeBadgeMutation(payload_cls, root, info, user_badge_id):
                     ok=False,
                     message="User badge not found",
                 )
+            # Not ``get_or_none``: administrators also take back the badges that came
+            # with the installation, which are not public.
+            for row, action in (
+                (badge, PermissionTypes.UPDATE),
+                (user_badge, PermissionTypes.DELETE),
+            ):
+                if walled(user, row, action):
+                    refused(user, row, action)
+                    return RevokeBadgeMutation(
+                        ok=False,
+                        message="User badge not found",
+                    )
 
             user_badge.delete()
 

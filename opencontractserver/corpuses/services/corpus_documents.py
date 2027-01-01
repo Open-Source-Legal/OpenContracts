@@ -82,6 +82,21 @@ class CorpusDocumentService(BaseService):
         ).exists()
 
     @classmethod
+    def _may_file(cls, user: User, document: Document, corpus: Corpus) -> bool:
+        """``_check_document_in_corpus`` for whoever moves, renames or trashes it.
+
+        That changes the corpus, and the caller asks for the right to. A wall around
+        the document keeps them from it, and they get the answer for a document that the
+        corpus does not have, as for many documents at once.
+        """
+        from opencontractserver.documents.models import Document
+
+        if ethical_walls.walled(user, document, PermissionTypes.READ):
+            went_without(user, Document, [document.pk])
+            return False
+        return cls._check_document_in_corpus(document, corpus)
+
+    @classmethod
     def _build_corpus_documents_queryset(
         cls,
         corpus: Corpus,
@@ -527,13 +542,15 @@ class CorpusDocumentService(BaseService):
             (success, error_message)
 
         Permissions:
-            Requires corpus DELETE permission
+            Requires corpus DELETE permission, and no wall around the document
         """
         if not access.can_delete_contents(user, corpus):
             return (
                 False,
                 "Permission denied: You do not have delete access to this corpus",
             )
+        if not cls._may_file(user, document, corpus):
+            return False, "Document not found in corpus"
 
         try:
             deleted_paths = corpus.remove_document(document=document, user=user)

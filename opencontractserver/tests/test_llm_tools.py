@@ -304,18 +304,26 @@ class TestLLMTools(TestCase):
         )
 
         # Test basic retrieval
-        result = get_document_summary(self.doc.id, self.corpus.id)
+        result = get_document_summary(self.doc.id, self.corpus.id, user_id=self.user.id)
         self.assertEqual(result, summary_content)
 
         # Test truncation from start
         result = get_document_summary(
-            self.doc.id, self.corpus.id, truncate_length=20, from_start=True
+            self.doc.id,
+            self.corpus.id,
+            truncate_length=20,
+            from_start=True,
+            user_id=self.user.id,
         )
         self.assertEqual(result, summary_content[:20])
 
         # Test truncation from end
         result = get_document_summary(
-            self.doc.id, self.corpus.id, truncate_length=15, from_start=False
+            self.doc.id,
+            self.corpus.id,
+            truncate_length=15,
+            from_start=False,
+            user_id=self.user.id,
         )
         self.assertEqual(result, summary_content[-15:])
 
@@ -328,7 +336,9 @@ class TestLLMTools(TestCase):
         )
         self.corpus.add_document(document=doc_no_summary, user=self.user)
 
-        result = get_document_summary(doc_no_summary.id, self.corpus.id)
+        result = get_document_summary(
+            doc_no_summary.id, self.corpus.id, user_id=self.user.id
+        )
         self.assertEqual(result, "")
 
     def test_get_document_summary_invalid_document(self):
@@ -336,12 +346,12 @@ class TestLLMTools(TestCase):
         with self.assertRaisesRegex(
             ValueError, "Document with id=999999 does not exist"
         ):
-            get_document_summary(999999, self.corpus.id)
+            get_document_summary(999999, self.corpus.id, user_id=self.user.id)
 
     def test_get_document_summary_invalid_corpus(self):
         """Test retrieving summary for non-existent corpus."""
         with self.assertRaisesRegex(ValueError, "Corpus with id=999999 does not exist"):
-            get_document_summary(self.doc.id, 999999)
+            get_document_summary(self.doc.id, 999999, user_id=self.user.id)
 
     def test_get_document_summary_versions(self):
         """Test retrieving version history."""
@@ -357,7 +367,9 @@ class TestLLMTools(TestCase):
         )
 
         # Get all versions
-        versions = get_document_summary_versions(self.doc.id, self.corpus.id)
+        versions = get_document_summary_versions(
+            self.doc.id, self.corpus.id, user_id=self.user.id
+        )
         self.assertEqual(len(versions), 3)
 
         # Check ordering (newest first)
@@ -385,7 +397,9 @@ class TestLLMTools(TestCase):
             )
 
         # Get only 3 most recent
-        versions = get_document_summary_versions(self.doc.id, self.corpus.id, limit=3)
+        versions = get_document_summary_versions(
+            self.doc.id, self.corpus.id, limit=3, user_id=self.user.id
+        )
         self.assertEqual(len(versions), 3)
         self.assertEqual(versions[0]["version"], 5)
         self.assertEqual(versions[1]["version"], 4)
@@ -405,7 +419,11 @@ class TestLLMTools(TestCase):
 
         # Get diff
         diff_info = get_document_summary_diff(
-            self.doc.id, self.corpus.id, from_version=1, to_version=2
+            self.doc.id,
+            self.corpus.id,
+            from_version=1,
+            to_version=2,
+            user_id=self.user.id,
         )
 
         # Check structure
@@ -432,7 +450,11 @@ class TestLLMTools(TestCase):
 
         with self.assertRaisesRegex(ValueError, "Revision version .* not found"):
             get_document_summary_diff(
-                self.doc.id, self.corpus.id, from_version=1, to_version=5
+                self.doc.id,
+                self.corpus.id,
+                from_version=1,
+                to_version=5,
+                user_id=self.user.id,
             )
 
     def test_update_document_summary(self):
@@ -505,7 +527,9 @@ class TestLLMTools(TestCase):
 
         # Retrieve each version
         for i, expected_content in enumerate(contents, 1):
-            result = get_document_summary_at_version(self.doc.id, self.corpus.id, i)
+            result = get_document_summary_at_version(
+                self.doc.id, self.corpus.id, i, user_id=self.user.id
+            )
             self.assertEqual(result, expected_content)
 
     def test_get_document_summary_at_version_invalid(self):
@@ -515,7 +539,9 @@ class TestLLMTools(TestCase):
         )
 
         with self.assertRaisesRegex(ValueError, "Version 5 not found"):
-            get_document_summary_at_version(self.doc.id, self.corpus.id, 5)
+            get_document_summary_at_version(
+                self.doc.id, self.corpus.id, 5, user_id=self.user.id
+            )
 
     # ------------------------------------------------------------------
     # Tests for document description helpers
@@ -1608,12 +1634,18 @@ class AsyncTestDocumentSummary(TransactionTestCase):
         )
 
         # Test retrieval
-        result = await aget_document_summary(self.doc.id, self.corpus.id)
+        result = await aget_document_summary(
+            self.doc.id, self.corpus.id, user_id=self.user.id
+        )
         self.assertEqual(result, "Async test summary content")
 
         # Test truncation
         result = await aget_document_summary(
-            self.doc.id, self.corpus.id, truncate_length=10, from_start=True
+            self.doc.id,
+            self.corpus.id,
+            truncate_length=10,
+            from_start=True,
+            user_id=self.user.id,
         )
         self.assertEqual(result, "Async test")
 
@@ -1632,7 +1664,9 @@ class AsyncTestDocumentSummary(TransactionTestCase):
                 corpus=self.corpus,
             )
 
-        versions = await aget_document_summary_versions(self.doc.id, self.corpus.id)
+        versions = await aget_document_summary_versions(
+            self.doc.id, self.corpus.id, user_id=self.user.id
+        )
         self.assertEqual(len(versions), 3)
         self.assertEqual(versions[0]["version"], 3)
 
@@ -1655,7 +1689,11 @@ class AsyncTestDocumentSummary(TransactionTestCase):
         )
 
         diff_info = await aget_document_summary_diff(
-            self.doc.id, self.corpus.id, from_version=1, to_version=2
+            self.doc.id,
+            self.corpus.id,
+            from_version=1,
+            to_version=2,
+            user_id=self.user.id,
         )
 
         self.assertEqual(diff_info["from_version"], 1)
@@ -1703,7 +1741,10 @@ class AsyncTestDocumentSummary(TransactionTestCase):
         )
 
         result = await aget_document_summary_at_version(
-            self.doc.id, self.corpus.id, version=1
+            self.doc.id,
+            self.corpus.id,
+            version=1,
+            user_id=self.user.id,
         )
         self.assertEqual(result, "Version 1 specific content")
 

@@ -216,7 +216,7 @@ class TestV2ExportUtilities(TestCase):
         )
 
         # Export
-        result = package_corpus_folders(self.corpus)
+        result = package_corpus_folders(self.corpus, user=self.user)
 
         # Verify
         self.assertEqual(len(result), 2)
@@ -242,7 +242,7 @@ class TestV2ExportUtilities(TestCase):
         moved.parent = newer_parent
         moved.save()
 
-        result = package_corpus_folders(self.corpus)
+        result = package_corpus_folders(self.corpus, user=self.user)
 
         self.assertEqual([f["name"] for f in result], ["Newer Parent", "Moved"])
         self.assertEqual(result[1]["parent_id"], str(newer_parent.pk))

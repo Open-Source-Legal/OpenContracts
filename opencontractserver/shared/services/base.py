@@ -28,7 +28,7 @@ import logging
 from typing import Any
 
 from opencontractserver.shared.services.authorization import may, not_found, refused
-from opencontractserver.shared.services.authorization.deletion import reaches_a_hold
+from opencontractserver.shared.services.authorization.deletion import reaching_a_hold
 from opencontractserver.shared.services.authorization.lookups import (
     find,
     is_readable,
@@ -233,8 +233,8 @@ class BaseService:
         action = getattr(permission, "value", permission)
         return f"Permission denied: cannot {action} this {type(instance).__name__}"
 
-    @staticmethod
-    def require_deletable(instance: Any, user: Any) -> str:
+    @classmethod
+    def require_deletable(cls, instance: Any, user: Any) -> str:
         """Return ``""`` unless deleting ``instance`` deletes something that must stay.
 
         Ask ``require_permission`` for DELETE first. This is about what the database
@@ -243,9 +243,15 @@ class BaseService:
         (``authorization/deletion.py``).
         Truthy on denial, like ``require_permission``.
         """
-        if not reaches_a_hold(user, instance):
+        return cls.require_all_deletable([instance], user)
+
+    @staticmethod
+    def require_all_deletable(rows: Any, user: Any) -> str:
+        """``require_deletable`` for all ``rows`` of one model, with the same queries."""
+        kept = reaching_a_hold(user, rows)
+        if kept is None:
             return ""
-        refused(user, instance, PermissionTypes.DELETE)
+        refused(user, kept, PermissionTypes.DELETE)
         return "This cannot be deleted, because records in it have to be kept."
 
     @staticmethod

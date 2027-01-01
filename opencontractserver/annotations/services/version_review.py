@@ -13,7 +13,7 @@ from typing import Any
 
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Prefetch, Q
 from django.utils import timezone
 
 from opencontractserver.annotations.compact_json import (
@@ -31,8 +31,12 @@ from opencontractserver.constants.annotations import UNSPACED_SCRIPT_RANGES
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.request_memo import request_memo
-from opencontractserver.shared.services.authorization import one_of
+from opencontractserver.shared.services.authorization import one_of, refused
 from opencontractserver.shared.services.authorization.corpuses import active_paths
+from opencontractserver.shared.services.authorization.ethical_walls import (
+    fence,
+    walled_rows,
+)
 from opencontractserver.shared.services.authorization.labels import (
     supplied_by_label_set,
 )
@@ -118,6 +122,7 @@ class AnnotationVersionReviewService(BaseService):
             return Annotation.objects.none()
         return cls.human_annotations(
             Annotation.objects.filter(
+                fence(Annotation, user),
                 document__in=cls.filter_visible(Document, user),
                 corpus__in=cls.filter_visible(Corpus, user),
             )
@@ -234,13 +239,12 @@ class AnnotationVersionReviewService(BaseService):
 
     @classmethod
     def review(cls, user, document_id, corpus_id):
+        """The decisions, each with its successor if ``user`` can read that."""
+        successors = cls._human_visible(user).select_related("annotation_label")
         return (
             cls._decisions(user, document_id, corpus_id)
-            .select_related(
-                "annotation__annotation_label",
-                "successor__annotation_label",
-                "reviewer",
-            )
+            .select_related("annotation__annotation_label", "reviewer")
+            .prefetch_related(Prefetch("successor", queryset=successors))
             .order_by("annotation__page", "annotation_id")
         )
 
@@ -540,16 +544,26 @@ class AnnotationVersionReviewService(BaseService):
     def carry_forward(
         cls, user, annotation_id, target_document_id, *, placement=None, label_id=None
     ):
-        """Approve a carried annotation, optionally re-placing it or changing its label."""
+        """Approve a carried annotation, optionally re-placing it or changing its label.
+
+        That changes the successor, which is an annotation like any other.
+        """
         decision, corpus = cls._lock_review(user, annotation_id, target_document_id)
         annotation, document = decision.annotation, decision.target_document
+        successor = decision.successor
+        if successor is not None and cls.require_permission(
+            successor, user, PermissionTypes.UPDATE
+        ):
+            raise PermissionDenied(
+                "The annotation that was carried over cannot change."
+            )
         label = annotation.annotation_label
         if label_id is not None and label_id != annotation.annotation_label_id:
             offered = supplied_by_label_set(user, corpus.label_set_id)
             label = AnnotationLabel.objects.filter(offered, pk=label_id).first()
             if label is None or label.label_type != annotation.annotation_type:
                 raise ValidationError("Choose a compatible label from this corpus.")
-        if placement is None and decision.successor is None:
+        if placement is None and successor is None:
             raise ValidationError(
                 "No unique exact match. Place this annotation on the new document."
             )
@@ -563,7 +577,6 @@ class AnnotationVersionReviewService(BaseService):
                 loaded=cls._load_placement_source(document),
             )
         )
-        successor = decision.successor
         if successor is None:
             decision.successor = cls._create_successor(
                 annotation, document, selected, label
@@ -585,11 +598,32 @@ class AnnotationVersionReviewService(BaseService):
         return decision
 
     @classmethod
+    def _edges_have_to_stay(cls, user, edges) -> bool:
+        """Whether one of ``edges`` may not go along with the annotation at its end.
+
+        A wall or a legal hold keeps it, or something that goes with it. So does it if
+        ``user`` can read it and may not delete it. An edge that is private to somebody
+        else's analysis or extract goes along, as when any other annotation is deleted.
+        """
+        if cls.require_all_deletable(edges, user):
+            return True
+        delete = PermissionTypes.DELETE
+        kept = walled_rows(Relationship, user, delete).filter(pk__in=edges.values("pk"))
+        readable = cls.allowed(edges, user, PermissionTypes.READ)
+        theirs = cls.allowed(edges, user, delete)
+        for rows in (kept, readable.exclude(pk__in=theirs.values("pk"))):
+            if (edge := rows.first()) is not None:
+                refused(user, edge, delete)
+                return True
+        return False
+
+    @classmethod
     @transaction.atomic
     def drop(cls, user, annotation_id, target_document_id):
         """Reject a carried annotation, removing any successor and edges it leaves empty.
 
-        The successor is an annotation like any other, so deleting it takes DELETE.
+        The successor is an annotation like any other, so deleting it takes DELETE. If
+        that or an edge has to stay (``_edges_have_to_stay``), so does everything.
         """
         decision, _ = cls._lock_review(user, annotation_id, target_document_id)
         if successor := decision.successor:
@@ -598,6 +632,8 @@ class AnnotationVersionReviewService(BaseService):
                     "Dropping an annotation that was carried over deletes it. That "
                     "requires delete permission on the document and corpus."
                 )
+            if kept := cls.require_deletable(successor, user):
+                raise PermissionDenied(kept)
             touching = list(
                 Relationship.objects.filter(
                     Q(source_annotations=successor) | Q(target_annotations=successor)
@@ -605,7 +641,17 @@ class AnnotationVersionReviewService(BaseService):
             )
             successor.delete()
             decision.successor = None
-            Relationship.objects.filter(pk__in=touching).filter(
+            left_empty = Relationship.objects.filter(pk__in=touching).filter(
                 Q(source_annotations__isnull=True) | Q(target_annotations__isnull=True)
-            ).delete()
+            )
+            edges = Relationship.objects.filter(
+                pk__in=list(left_empty.values_list("pk", flat=True))
+            )
+            if cls._edges_have_to_stay(user, edges):
+                # The transaction brings the successor back.
+                raise PermissionDenied(
+                    "Dropping this annotation would delete a relationship that has to "
+                    "stay."
+                )
+            edges.delete()
         return cls._close(decision, user, Decision.DROPPED)

@@ -38,6 +38,7 @@ from opencontractserver.annotations.models import (
     AuthorityNamespace,
     CorpusReference,
 )
+from opencontractserver.corpuses.models import Corpus
 from opencontractserver.enrichment import constants as C
 from opencontractserver.enrichment.data import mappings as _mappings
 from opencontractserver.enrichment.services.authority_permissions import (
@@ -52,6 +53,7 @@ from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 
 MANUAL = "manual"
+CORPUS_NOT_FOUND = "Corpus not found."
 
 # How many joined rows the detail projection returns per section (the registry
 # is small, but a heavily-cited authority can have many references/frontier
@@ -265,6 +267,10 @@ class AuthorityNamespaceService(BaseService):
             return NamespaceResult(
                 False, f"An authority with prefix '{prefix}' already exists."
             )
+        if authority_corpus_id and not cls.is_readable(
+            Corpus, authority_corpus_id, user
+        ):
+            return NamespaceResult(False, CORPUS_NOT_FOUND)
         ns = AuthorityNamespace(
             prefix=prefix,
             display_name=display_name,
@@ -314,6 +320,11 @@ class AuthorityNamespaceService(BaseService):
         if "license" in partial:
             ns.license = cls._clean(partial["license"])
         if "authority_corpus_id" in partial:
+            corpus_id = partial["authority_corpus_id"]
+            # A form sends along the one that is linked already.
+            another = corpus_id not in (None, ns.authority_corpus_id)
+            if another and not cls.is_readable(Corpus, corpus_id, user):
+                return NamespaceResult(False, CORPUS_NOT_FOUND)
             ns.authority_corpus_id = partial["authority_corpus_id"]
         if "is_global" in partial and partial["is_global"] is not None:
             ns.is_global = bool(partial["is_global"])

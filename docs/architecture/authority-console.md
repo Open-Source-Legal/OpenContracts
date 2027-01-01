@@ -244,7 +244,7 @@ service-layer invariant; the GraphQL surface is E001-clean).
 | `visible(user)` | all rows for an admin, else `.none()` — the queryset-gate peer to the node's `get_queryset`, which inlines the same `is_authority_admin` check |
 | `stats(user, search)` | faceted counts (`by_jurisdiction` / `by_authority_type` / `by_scope`); honours `search` but not the facet selects |
 | `detail(user, prefix)` | the string-join projection (aliases + in/out equivalences + frontier rows + reference counts + effective provider); `None` for non-admins or unknown prefix (opaque) |
-| `create(...)` | validates the prefix grammar, normalizes aliases, stamps `source="manual"` + `created_by`; surfaces the `is_global`⊕`authority_corpus` `ValidationError` as a clean error |
+| `create(...)` | validates the prefix grammar, normalizes aliases, stamps `source="manual"` + `created_by`; surfaces the `is_global`⊕`authority_corpus` `ValidationError` as a clean error. An `authority_corpus` has to be one that the caller can read, here and in `update` |
 | `update(pk, **partial)` | partial edit; always re-stamps `source="manual"` so the curator override wins over the shipped baseline |
 | `set_aliases(pk, aliases)` | the one alias writer (lowercase + de-dupe + sort) — delegates to `update` |
 | `delete(pk)` | refuses with a count-bearing error if any equivalence / frontier / reference row still references the prefix, so a delete never orphans dependents |

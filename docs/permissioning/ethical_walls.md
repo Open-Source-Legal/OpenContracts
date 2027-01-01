@@ -66,9 +66,10 @@ Annotations, relationships, notes and discussion threads follow, because their
 visibility is derived from corpus and document READ.
 
 Protect corpuses and documents, not what hangs off them. A wall around a single
-annotation, folder or thread hides that row wherever it is listed or searched, and says
-nothing about the text of the document or about the rows next to it. A folder still shows
-in the address of each document that is filed in it.
+annotation, folder or thread hides that row wherever it is listed, searched, named or
+exported, and says nothing about the text of the document or about the rows next to it. A
+citation goes with the annotation that cites. What is in such a folder shows at the top of
+the corpus, and the folder still shows in the address of each document that is filed in it.
 
 **When the corpus is deleted**, its documents stay. Every wall around the corpus is put
 around them first, trash and earlier versions included, and around the extracts, analyses,
@@ -108,15 +109,15 @@ document can still be moved to a corpus's trash, which changes the corpus. It
 cannot be deleted from there.
 
 A hold that lists `documents.remove_document` also keeps what else is recorded about the
-document. An analysis, extract, column, corpus action or corpus cannot be deleted while
-that would delete a result, metadata value, summary, path or relationship of a held
-document, or the note that a run was given it
-(`shared/services/authorization/deletion.py::reaches_a_hold`). Nor can another
+document. An analysis, extract, column, annotation, relationship, corpus action or corpus
+cannot be deleted while that would delete a result, metadata value, summary, path or
+relationship of a held document, or the note that a run was given it
+(`shared/services/authorization/deletion.py::reaching_a_hold`). Nor can another
 document that is linked to it. The same goes for anyone whom a screen keeps from the
 document. A citation belongs to the text that cites, so it keeps nothing. Deletions that
 the system makes by itself and those in the Django admin are not checked.
 
-People cannot trash or move a document that they are walled off from. Emptying the
+People cannot trash, move or rename a document that they are walled off from. Emptying the
 corpus, or deleting a folder with its contents, still trashes it with the rest. It can
 be restored.
 
@@ -181,7 +182,8 @@ condition. The expected behaviour of each surface is in
   of a label set include walled labels.
 - **A label on something that the person can read.** A wall around one label takes it out
   of every list of its set or analyzer, and nobody behind the wall can put it on
-  anything. Annotations that carry it still show it, also in an export.
+  anything, also with an import, or take it out of the set. Annotations that carry it
+  still show it, also in an export.
 - **A bulk upload without a corpus.** It goes to the uploader's personal corpus, but does
   not name it. The ingestion lists show its file name and owner, also when that corpus is
   behind a wall.

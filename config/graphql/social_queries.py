@@ -780,6 +780,18 @@ def _visible_annotations(user, corpus_pk: int | None):
     return AnnotationService.get_corpus_annotations(corpus_pk, user)
 
 
+def _messages_in_open_threads(user):
+    """The messages of people that count for ``user``.
+
+    Authors read what they wrote in a thread that is deleted or closed to them, but the
+    numbers are about the conversations that ``user`` can read.
+    """
+    return BaseService.filter_visible(ChatMessage, user).filter(
+        msg_type=MessageTypeChoices.HUMAN,
+        conversation__in=BaseService.filter_visible(Conversation, user),
+    )
+
+
 def _resolve_Query_leaderboard(
     root, info, metric, scope="all_time", corpus_id=None, limit=25
 ):
@@ -878,15 +890,8 @@ def _resolve_Query_leaderboard(
 
     elif metric == "messages":
         # Count messages per user
-        # Filter by visible conversations since ChatMessage doesn't inherit conversation visibility
-        visible_conversations = BaseService.filter_visible(
-            Conversation, info.context.user
-        )
-
-        message_query = ChatMessage.objects.filter(
-            creator__in=users,
-            msg_type=MessageTypeChoices.HUMAN,
-            conversation__in=visible_conversations,
+        message_query = _messages_in_open_threads(info.context.user).filter(
+            creator__in=users
         )
 
         if cutoff_date:
@@ -1127,13 +1132,7 @@ def _resolve_Query_community_stats(root, info, corpus_id=None):
     total_users = users.count()
 
     # Total messages
-    # Filter by visible conversations since ChatMessage doesn't
-    # inherit conversation visibility.
-    visible_conversations_stats = BaseService.filter_visible(Conversation, user)
-    message_query = ChatMessage.objects.filter(
-        msg_type=MessageTypeChoices.HUMAN,
-        conversation__in=visible_conversations_stats,
-    )
+    message_query = _messages_in_open_threads(user)
     if corpus_django_pk:
         message_query = message_query.filter(
             conversation__chat_with_corpus_id=corpus_django_pk

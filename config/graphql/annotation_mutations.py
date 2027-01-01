@@ -1113,6 +1113,9 @@ def _mutate_RemoveAnnotation(payload_cls, root, info, annotation_id):
                 message="Annotation not found or you do not have permission to access it",
             )
 
+        kept = BaseService.require_deletable(annotation_obj, user)
+        if kept:
+            return payload_cls(ok=False, message=kept)
         annotation_obj.delete()
         return payload_cls(ok=True, message="Annotation deleted successfully")
     except Exception as e:
@@ -1498,6 +1501,9 @@ def _mutate_RemoveRelationship(payload_cls, root, info, relationship_id):
                 message="Relationship not found or you do not have permission to access it",
             )
 
+        kept = BaseService.require_deletable(relationship_obj, user)
+        if kept:
+            return payload_cls(ok=False, message=kept)
         relationship_obj.delete()
         return payload_cls(ok=True, message="Relationship deleted successfully")
     except Exception as e:
@@ -1536,6 +1542,8 @@ def _mutate_RemoveRelationships(payload_cls, root, info, relationship_ids):
     )
     if relationships is None:
         return payload_cls(ok=False, message=not_found_msg)
+    if kept := BaseService.require_all_deletable(relationships, user):
+        return payload_cls(ok=False, message=kept)
     relationships.delete()
     return payload_cls(ok=True, message="Success")
 

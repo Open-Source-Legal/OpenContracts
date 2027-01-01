@@ -5,6 +5,7 @@ from django.db.models import Exists, OuterRef, Q
 
 from opencontractserver.corpuses.models import Corpus, CorpusFolder
 from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.shared.QuerySets import is_live
 from opencontractserver.types.enums import PermissionTypes
 
@@ -69,6 +70,13 @@ def covered_documents(user, corpus_id=None):
     if corpus_id is not None:
         paths = paths.filter(corpus_id=corpus_id)
     return Document.objects.filter(pk__in=paths.values("document_id"))
+
+
+def can_open(user, document):
+    """READ on the document itself, or on a corpus that has it now."""
+    covered = reachable_paths(user).filter(document=document)
+    shown = Q(pk__in=covered.values("document_id")) | readable(Document, user)
+    return Document.objects.filter(shown, pk=document.pk).exists()
 
 
 def readable_paths(user, corpus_id, *, history=False):
@@ -215,10 +223,41 @@ def folder_that_has_to_stay(user, folders, action):
 
 
 def folders_in(user, corpus_id):
-    """The folders of a corpus that ``user`` can read."""
+    """The folders that ``user`` can read, in a corpus that they can read.
+
+    ``corpus_id`` is one ID or a set of them, as in ``active_paths``.
+    """
+    lookup = "corpus_id__in" if isinstance(corpus_id, set) else "corpus_id"
     return CorpusFolder.objects.filter(
-        ethical_walls.fence(CorpusFolder, user), corpus_id=corpus_id
+        ethical_walls.fence(CorpusFolder, user), **{lookup: corpus_id}
     )
+
+
+def folder_paths(folders):
+    """The path of each of ``folders``, by ID, put together from their names.
+
+    ``folders`` are those that somebody can read, as ``(ID, ID of the parent, name)``.
+    A path starts below the nearest folder further up that is not one of them. If folders
+    are in each other, it starts with one of these.
+    """
+    names = {pk: (parent_id, name) for pk, parent_id, name in folders}
+    paths: dict[int, str] = {}
+    for folder in names:
+        todo: dict[int, None] = {}  # In this order, each of them once.
+        while folder in names and folder not in paths and folder not in todo:
+            todo[folder] = None
+            folder = names[folder][0]
+        path = paths.get(folder, "")
+        for pk in reversed(todo):
+            name = names[pk][1]
+            paths[pk] = path = f"{path}/{name}" if path else name
+    return paths
+
+
+def folder_paths_in(user, corpus_id):
+    """``folder_paths`` of all folders that ``user`` can read there, in one query."""
+    folders = without_tree_walk(folders_in(user, corpus_id))
+    return folder_paths(folders.values_list("pk", "parent_id", "name"))
 
 
 def document_record_error(user, corpus_id, document_id, action, records=None):

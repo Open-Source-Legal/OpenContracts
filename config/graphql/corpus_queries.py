@@ -36,6 +36,7 @@ from django.db.models.functions import Coalesce
 
 from config.graphql._util import strip_unset
 from config.graphql.core.filtering import setup_filterset
+from config.graphql.core.pages import as_page
 from config.graphql.core.relay import (
     get_node_from_global_id,
     resolve_django_connection,
@@ -493,9 +494,11 @@ def _resolve_Query_corpus_folders(root, info, corpus_id):
     from opencontractserver.corpuses.services import FolderCRUDService
 
     _, corpus_pk = from_global_id(corpus_id)
-    return FolderCRUDService.get_visible_folders_with_aggregates(
-        user=info.context.user,
-        corpus_id=int(corpus_pk),
+    return as_page(
+        FolderCRUDService.get_visible_folders_with_aggregates(
+            user=info.context.user,
+            corpus_id=int(corpus_pk),
+        )
     )
 
 

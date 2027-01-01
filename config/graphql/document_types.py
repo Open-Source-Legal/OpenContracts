@@ -75,6 +75,7 @@ from opencontractserver.documents.models import (
 from opencontractserver.documents.services import (
     DocumentAddressService,
     DocumentRelationshipService,
+    DocumentSummaryService,
     DocumentVersionService,
 )
 from opencontractserver.shared.request_memo import request_memo
@@ -213,11 +214,9 @@ def _resolve_DocumentType_processing_error(root, info):
 
 def _resolve_DocumentType_summary_revisions(root, info, corpus_id):
     """Returns all revisions for this document's summary in a specific corpus, ordered by version."""
-    _, corpus_pk = from_global_id(corpus_id)
-    rows = DocumentSummaryRevision.objects.filter(
-        document_id=root.pk, corpus_id=corpus_pk
+    return DocumentSummaryService.revisions(
+        info.context.user, root.pk, from_global_id(corpus_id)[1]
     )
-    return visible_model_queryset(rows, info).order_by("version")
 
 
 def _resolve_DocumentType_doc_annotations(root, info, **kwargs):
@@ -438,37 +437,26 @@ def _resolve_DocumentType_all_notes(root, info, corpus_id: str | None = None):
     return as_page(notes)
 
 
+def _latest_summary_revision(root, info, corpus_id):
+    """The newest summary of this document in a corpus, if the viewer can read both."""
+    from opencontractserver.corpuses.models import Corpus
+
+    corpus_pk = from_global_id(corpus_id)[1]
+    if not BaseService.is_readable(Corpus, corpus_pk, info.context.user):
+        return None
+    return _resolve_DocumentType_summary_revisions(root, info, corpus_id).last()
+
+
 def _resolve_DocumentType_current_summary_version(root, info, corpus_id):
     """Returns the current summary version number for a specific corpus."""
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.documents.models import DocumentSummaryRevision
-
-    _, corpus_pk = from_global_id(corpus_id)
-    # Verify user can access the corpus before returning version data.
-    if not BaseService.is_readable(Corpus, corpus_pk, info.context.user):
-        return 0
-    latest_revision = (
-        DocumentSummaryRevision.objects.filter(document_id=root.pk, corpus_id=corpus_pk)
-        .order_by("-version")
-        .first()
-    )
-
-    return latest_revision.version if latest_revision else 0
+    latest = _latest_summary_revision(root, info, corpus_id)
+    return latest.version if latest else 0
 
 
 def _resolve_DocumentType_summary_content(root, info, corpus_id):
     """Returns the current summary content for a specific corpus."""
-    from opencontractserver.corpuses.models import Corpus
-
-    _, corpus_pk = from_global_id(corpus_id)
-    try:
-        # IDOR-safe corpus fetch via service layer.
-        corpus = BaseService.get_or_none(Corpus, corpus_pk, info.context.user)
-        if corpus is None:
-            raise Corpus.DoesNotExist
-        return root.get_summary_for_corpus(corpus)
-    except Corpus.DoesNotExist:
-        return ""
+    latest = _latest_summary_revision(root, info, corpus_id)
+    return (latest.snapshot or "") if latest else ""
 
 
 def _resolve_DocumentType_version_number(root, info, corpus_id):
@@ -622,10 +610,10 @@ def _resolve_DocumentType_path_history(root, info, corpus_id):
     # once and index by pk so each node's predecessor (``parent_id``) is
     # resolved from memory — avoids the per-node ``.parent`` query that
     # produced an N+1 over the history depth.
-    path_records = list(
+    path_records = as_page(
         readable_paths(info.context.user, corpus_pk, history=True)
         .filter(document__version_tree_id=root.version_tree_id)
-        .select_related("folder", "creator")
+        .select_related("creator")
         .order_by("created")
     )
     records_by_id = {pr.id: pr for pr in path_records}
@@ -654,7 +642,9 @@ def _resolve_DocumentType_path_history(root, info, corpus_id):
             id=to_global_id("DocumentPathType", path_record.id),
             action=coerce_enum(enums.PathActionEnum, action),
             path=path_record.path,
-            folder=path_record.folder,
+            folder=resolve_visible_fk(
+                path_record, info, "folder_id", "CorpusFolderType"
+            ),
             timestamp=path_record.created,
             user=path_record.creator,
             version_number=path_record.version_number,

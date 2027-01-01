@@ -13,21 +13,25 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.base import ContentFile
-from django.test import TestCase
+from django.test import TestCase, override_settings
+from walls import barriers
 
 from config.graphql.schema import schema
 from config.graphql.testing import Client
+from opencontractserver.analyzer.models import Analysis, Analyzer
 from opencontractserver.annotations.compact_json import iter_page_annotations
 from opencontractserver.annotations.models import (
     SPAN_LABEL,
     Annotation,
     AnnotationVersionDecision,
+    Embedding,
     Relationship,
 )
 from opencontractserver.annotations.services.version_review import (
     AnnotationVersionReviewService as Review,
 )
 from opencontractserver.corpuses.models import Corpus
+from opencontractserver.documents.models import Document
 from opencontractserver.documents.versioning import import_document
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import to_global_id
@@ -498,6 +502,128 @@ class AnnotationVersionReviewTests(TestCase):
             )
         self.assertIsNone(Review.drop(reviewer, self.pay.pk, self.v2.pk).successor)
         self.assertFalse(Annotation.objects.filter(pk=successor.pk).exists())
+
+    def reviewer_behind(self, *rows):
+        """Somebody who may do everything here, but for a wall around ``rows``."""
+        reviewer = get_user_model().objects.create_user(username="reviewer")
+        for obj in (self.v1, self.v2, self.corpus):
+            set_permissions_for_obj_to_user(reviewer, obj, [PermissionTypes.CRUD])
+        return reviewer, barriers.screen("Screen", [reviewer], rows)
+
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_the_list_follows_the_walls_around_both_annotations(self):
+        successor = self.carried()["Pay promptly."].successor
+        reviewer, wall = self.reviewer_behind(successor)
+
+        def listed():
+            data = self.graphql(
+                """query($document: ID!, $corpus: ID!) {
+                  annotationVersionReview(documentId: $document, corpusId: $corpus) {
+                    annotation { rawText } successor { rawText }
+                  }
+                }""",
+                user=reviewer,
+                document=to_global_id("DocumentType", self.v2.pk),
+                corpus=to_global_id("CorpusType", self.corpus.pk),
+            )
+            return {
+                row["annotation"]["rawText"]: bool(row["successor"])
+                for row in data["annotationVersionReview"]
+            }
+
+        others = {"Notify the owner.": False, "Removed clause.": False}
+        self.assertEqual(listed(), {"Pay promptly.": False, **others})
+        wall.delete()
+        self.assertEqual(listed(), {"Pay promptly.": True, **others})
+        barriers.screen("Original", parties=[reviewer], objects=[self.pay])
+        self.assertEqual(listed(), others)
+        self.assertEqual(self.pending(reviewer), 2)
+        with self.assertRaises(PermissionDenied):
+            Review.carry_forward(reviewer, self.pay.pk, self.v2.pk)
+
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_approving_takes_update_on_the_successor(self):
+        successor = self.carried()["Pay promptly."].successor
+        other = self.label_named("Payment")
+        reviewer, wall = self.reviewer_behind(successor)
+        hold = barriers.hold("Kept", [successor], ["annotations.update_annotation"])
+        for user in (reviewer, self.user):
+            with self.assertRaisesMessage(PermissionDenied, "cannot change"):
+                Review.carry_forward(user, self.pay.pk, self.v2.pk, label_id=other.pk)
+        wall.delete()
+        hold.delete()
+        Review.carry_forward(reviewer, self.pay.pk, self.v2.pk, label_id=other.pk)
+        successor.refresh_from_db()
+        self.assertEqual(successor.annotation_label, other)
+
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_dropping_keeps_everything_if_an_edge_has_to_stay(self):
+        successor = self.carried()["Pay promptly."].successor
+        target = self.annotate("owner", 38, document=self.v2)
+        edges = []
+        for _ in range(2):
+            edge = Relationship.objects.create(
+                document=self.v2, corpus=self.corpus, creator=self.user
+            )
+            edge.source_annotations.add(successor)
+            edge.target_annotations.add(target)
+            edges.append(edge.pk)
+        kept = Relationship.objects.filter(pk__in=edges)
+        hold = barriers.hold("Kept", [kept[0]], ["annotations.remove_relationship"])
+        with self.assertRaisesMessage(PermissionDenied, "has to stay"):
+            Review.drop(self.user, self.pay.pk, self.v2.pk)
+        self.assertTrue(Annotation.objects.filter(pk=successor.pk).exists())
+        self.assertEqual(kept.count(), 2)
+        self.assertEqual(self.pending(), 3)
+        hold.delete()
+        Review.drop(self.user, self.pay.pk, self.v2.pk)
+        self.assertFalse(Annotation.objects.filter(pk=successor.pk).exists())
+        self.assertEqual(kept.count(), 0)
+
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_which_edges_go_along_with_a_dropped_annotation(self):
+        """One that is private to an analysis, unless it shows to the reviewer."""
+        successor = self.carried()["Pay promptly."].successor
+        target = self.annotate("owner", 38, document=self.v2)
+        analyst = get_user_model().objects.create_user(username="analyst")
+        analysis = Analysis.objects.create(
+            analyzer=Analyzer.objects.create(
+                id="tasks.a", task_name="tasks.a", creator=analyst
+            ),
+            analyzed_corpus=self.corpus,
+            creator=analyst,
+        )
+        edge = Relationship.objects.create(
+            document=self.v2,
+            corpus=self.corpus,
+            creator=analyst,
+            created_by_analysis=analysis,
+        )
+        edge.source_annotations.add(successor)
+        edge.target_annotations.add(target)
+        elsewhere = Document.objects.create(title="Other", creator=self.user)
+        Embedding.objects.create(
+            relationship=edge, document=elsewhere, embedder_path="x", creator=analyst
+        )
+
+        def refused():
+            with self.assertRaisesMessage(PermissionDenied, "has to stay"):
+                Review.drop(self.user, self.pay.pk, self.v2.pk)
+            self.assertTrue(Relationship.objects.filter(pk=edge.pk).exists())
+            self.assertTrue(Annotation.objects.filter(pk=successor.pk).exists())
+
+        set_permissions_for_obj_to_user(self.user, analysis, [PermissionTypes.READ])
+        refused()  # It shows to them, and deleting it is up to the analyst.
+        set_permissions_for_obj_to_user(self.user, analysis, [])
+        for kept, permission in (
+            (edge, "annotations.remove_relationship"),
+            (elsewhere, "documents.remove_document"),  # It goes with a vector of this.
+        ):
+            hold = barriers.hold("Kept", [kept], [permission])
+            refused()
+            hold.delete()
+        Review.drop(self.user, self.pay.pk, self.v2.pk)
+        self.assertFalse(Relationship.objects.filter(pk=edge.pk).exists())
 
     def test_nothing_is_reviewed_in_the_trash(self):
         successor = self.carried()["Pay promptly."].successor

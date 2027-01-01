@@ -79,7 +79,7 @@ class FolderDocumentService(BaseService):
 
         Validations:
             - User has corpus UPDATE permission
-            - Document belongs to corpus
+            - Document belongs to corpus, and is not behind a wall
             - Folder (if provided) belongs to corpus
         """
         from opencontractserver.documents.models import DocumentPath
@@ -92,7 +92,7 @@ class FolderDocumentService(BaseService):
             )
 
         # Validate document belongs to corpus
-        if not CorpusDocumentService._check_document_in_corpus(document, corpus):
+        if not CorpusDocumentService._may_file(user, document, corpus):
             return False, "Document does not belong to this corpus"
 
         # Validate folder belongs to corpus
@@ -225,7 +225,7 @@ class FolderDocumentService(BaseService):
 
         Validations:
             - User has corpus UPDATE permission
-            - Document belongs to corpus
+            - Document belongs to corpus, and is not behind a wall
             - ``new_name`` is non-empty
         """
         from opencontractserver.documents.models import DocumentPath
@@ -241,7 +241,7 @@ class FolderDocumentService(BaseService):
             )
 
         # Validate document belongs to corpus
-        if not CorpusDocumentService._check_document_in_corpus(document, corpus):
+        if not CorpusDocumentService._may_file(user, document, corpus):
             return False, "Document does not belong to this corpus", None, False
 
         if not new_name or not new_name.strip():
@@ -550,8 +550,10 @@ class FolderDocumentService(BaseService):
             corpus: Corpus context
 
         Returns:
-            CorpusFolder if document is in a folder, None if at root or no access
+            CorpusFolder if document is in a folder that ``user`` can read, None if
+            at root or no access
         """
+        from opencontractserver.corpuses.models import CorpusFolder
         from opencontractserver.documents.models import DocumentPath
 
         if not access.can_read_contents(user, corpus):
@@ -563,9 +565,11 @@ class FolderDocumentService(BaseService):
         # ``.get()`` raise an uncaught ``MultipleObjectsReturned`` (HTTP 500).
         # ``-created`` makes the choice deterministic (newest active path wins).
         path = (
-            DocumentPath.objects.select_related("folder")
-            .live(document=document, corpus=corpus)
+            DocumentPath.objects.live(document=document, corpus=corpus)
             .order_by("-created")
             .first()
         )
-        return path.folder if path else None
+        if path is None:
+            return None
+        # Nobody asked for the folder by its ID.
+        return cls.get_or_none(CorpusFolder, path.folder_id, user, attempt=False)

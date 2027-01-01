@@ -47,22 +47,32 @@ def source_details(rows, user, corpus_field, corpus_id=None):
     return rows.filter(parent | Q(**{f"{corpus_field}__isnull": True}))
 
 
-def source_visible(user, action=P.READ):
+def source_visible(user, action=P.READ, *, row=""):
     """Structural rows and row authors bypass the source gate, never the enclosing scope.
 
     What an extract quotes is in the name of whoever set the run off, such as with an
     upload, and that person may not be meant to see it. So authors have no say there.
+    ``row`` is for a query about something else: the lookup that leads to the row.
     """
     analyses = analyses_by_own_rights(user, action)
     extracts = extracts_by_own_rights(user, action)
     if action != P.READ:  # Nobody changes what they cannot open.
         analyses = source_details(analyses, user, "analyzed_corpus")
         extracts = source_details(extracts, user, "corpus")
-    analysis = Q(created_by_analysis__isnull=True) | Q(created_by_analysis__in=analyses)
-    extract = Q(created_by_extract__isnull=True) | Q(created_by_extract__in=extracts)
+
+    def where(**lookups):
+        return Q(**{f"{row}{lookup}": value for lookup, value in lookups.items()})
+
+    analysis, extract = (
+        where(**{f"{source}__isnull": True}) | where(**{f"{source}__in": rows})
+        for source, rows in (
+            ("created_by_analysis", analyses),
+            ("created_by_extract", extracts),
+        )
+    )
     if getattr(user, "is_authenticated", False):
-        analysis |= Q(creator=user)
-    return Q(structural=True) | (analysis & extract)
+        analysis |= where(creator=user)
+    return where(structural=True) | (analysis & extract)
 
 
 def fieldsets(rows, user):

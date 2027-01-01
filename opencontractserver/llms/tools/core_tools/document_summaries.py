@@ -2,7 +2,27 @@
 
 from typing import Any
 
-from ._helpers import _db_sync_to_async, require_user
+from opencontractserver.shared.services import BaseService
+from opencontractserver.shared.services.authorization.corpuses import documents_open_in
+
+from ._helpers import _db_sync_to_async, reader, require_user
+
+
+def _revisions(document_id: int, corpus_id: int, user_id: int | None):
+    """The versions of a summary that this person can read, the first one first.
+
+    ``ValueError`` for a corpus that they cannot read, or a document that they cannot
+    open in it.
+    """
+    from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.documents.services import DocumentSummaryService
+
+    user = reader(user_id)
+    if not BaseService.is_readable(Corpus, corpus_id, user):
+        raise ValueError(f"Corpus with id={corpus_id} does not exist.")
+    if not documents_open_in(user, corpus_id).filter(pk=document_id).exists():
+        raise ValueError(f"Document with id={document_id} does not exist.")
+    return DocumentSummaryService.revisions(user, document_id, corpus_id)
 
 
 def get_document_summary(
@@ -10,6 +30,7 @@ def get_document_summary(
     corpus_id: int,
     truncate_length: int | None = None,
     from_start: bool = True,
+    user_id: int | None = None,
 ) -> str:
     """Return the latest summary content for a document in a specific corpus.
 
@@ -23,32 +44,21 @@ def get_document_summary(
         If provided, returns at most this many characters.
     from_start: bool
         If True truncates from the beginning; otherwise from the end.
+    user_id: int | None
+        Whom the answer is for. ``None`` is an anonymous visitor.
 
     Returns
     -------
     str
-        The latest summary content, or empty string if none exists.
+        The latest summary that the user can read, or empty string if there is none.
 
     Raises
     ------
     ValueError
         If document or corpus doesn't exist.
     """
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.documents.models import Document
-
-    try:
-        doc = Document.objects.get(pk=document_id)
-    except Document.DoesNotExist as exc:
-        raise ValueError(f"Document with id={document_id} does not exist.") from exc
-
-    try:
-        corpus = Corpus.objects.get(pk=corpus_id)
-    except Corpus.DoesNotExist as exc:
-        raise ValueError(f"Corpus with id={corpus_id} does not exist.") from exc
-
-    # Use the model's method to get summary
-    content = doc.get_summary_for_corpus(corpus=corpus)
+    latest = _revisions(document_id, corpus_id, user_id).last()
+    content = (latest.snapshot or "") if latest else ""
 
     if truncate_length and truncate_length > 0:
         content = (
@@ -62,6 +72,7 @@ def get_document_summary_versions(
     document_id: int,
     corpus_id: int,
     limit: int | None = None,
+    user_id: int | None = None,
 ) -> list[dict[str, Any]]:
     """Get the version history for a document's summaries in a specific corpus.
 
@@ -73,6 +84,8 @@ def get_document_summary_versions(
         Primary key of the Corpus.
     limit: int | None, optional
         Maximum number of versions to return (most recent first).
+    user_id: int | None
+        Who reads it, filled in from the run. ``None`` is a visitor.
 
     Returns
     -------
@@ -84,14 +97,7 @@ def get_document_summary_versions(
     ValueError
         If document doesn't exist.
     """
-    from opencontractserver.documents.models import Document, DocumentSummaryRevision
-
-    if not Document.objects.filter(pk=document_id).exists():
-        raise ValueError(f"Document with id={document_id} does not exist.")
-
-    query = DocumentSummaryRevision.objects.filter(
-        document_id=document_id, corpus_id=corpus_id
-    ).order_by("-version")
+    query = _revisions(document_id, corpus_id, user_id).order_by("-version")
 
     if limit and limit > 0:
         query = query[:limit]
@@ -116,6 +122,7 @@ def get_document_summary_diff(
     corpus_id: int,
     from_version: int,
     to_version: int,
+    user_id: int | None = None,
 ) -> dict[str, Any]:
     """Get the diff between two summary versions.
 
@@ -129,6 +136,8 @@ def get_document_summary_diff(
         Starting version number.
     to_version: int
         Ending version number.
+    user_id: int | None
+        Who reads it, filled in from the run. ``None`` is a visitor.
 
     Returns
     -------
@@ -142,18 +151,12 @@ def get_document_summary_diff(
     """
     import difflib
 
-    from opencontractserver.documents.models import Document, DocumentSummaryRevision
+    from opencontractserver.documents.models import DocumentSummaryRevision
 
-    if not Document.objects.filter(pk=document_id).exists():
-        raise ValueError(f"Document with id={document_id} does not exist.")
-
+    revisions = _revisions(document_id, corpus_id, user_id)
     try:
-        from_rev = DocumentSummaryRevision.objects.get(
-            document_id=document_id, corpus_id=corpus_id, version=from_version
-        )
-        to_rev = DocumentSummaryRevision.objects.get(
-            document_id=document_id, corpus_id=corpus_id, version=to_version
-        )
+        from_rev = revisions.get(version=from_version)
+        to_rev = revisions.get(version=to_version)
     except DocumentSummaryRevision.DoesNotExist as exc:
         raise ValueError(
             f"Revision version {from_version} or {to_version} not found for "
@@ -257,6 +260,7 @@ def get_document_summary_at_version(
     document_id: int,
     corpus_id: int,
     version: int,
+    user_id: int | None = None,
 ) -> str:
     """Get the summary content at a specific version.
 
@@ -268,6 +272,8 @@ def get_document_summary_at_version(
         Primary key of the Corpus.
     version: int
         The version number to retrieve.
+    user_id: int | None
+        Who reads it, filled in from the run. ``None`` is a visitor.
 
     Returns
     -------
@@ -279,15 +285,11 @@ def get_document_summary_at_version(
     ValueError
         If document or version doesn't exist.
     """
-    from opencontractserver.documents.models import Document, DocumentSummaryRevision
+    from opencontractserver.documents.models import DocumentSummaryRevision
 
-    if not Document.objects.filter(pk=document_id).exists():
-        raise ValueError(f"Document with id={document_id} does not exist.")
-
+    revisions = _revisions(document_id, corpus_id, user_id)
     try:
-        revision = DocumentSummaryRevision.objects.get(
-            document_id=document_id, corpus_id=corpus_id, version=version
-        )
+        revision = revisions.get(version=version)
     except DocumentSummaryRevision.DoesNotExist as exc:
         raise ValueError(
             f"Version {version} not found for document_id={document_id}, corpus_id={corpus_id}"
@@ -302,6 +304,7 @@ async def aget_document_summary(
     corpus_id: int,
     truncate_length: int | None = None,
     from_start: bool = True,
+    user_id: int | None = None,
 ) -> str:
     """Async version of get_document_summary."""
     return await _db_sync_to_async(get_document_summary)(
@@ -309,6 +312,7 @@ async def aget_document_summary(
         corpus_id=corpus_id,
         truncate_length=truncate_length,
         from_start=from_start,
+        user_id=user_id,
     )
 
 
@@ -316,12 +320,14 @@ async def aget_document_summary_versions(
     document_id: int,
     corpus_id: int,
     limit: int | None = None,
+    user_id: int | None = None,
 ) -> list[dict[str, Any]]:
     """Async version of get_document_summary_versions."""
     return await _db_sync_to_async(get_document_summary_versions)(
         document_id=document_id,
         corpus_id=corpus_id,
         limit=limit,
+        user_id=user_id,
     )
 
 
@@ -330,6 +336,7 @@ async def aget_document_summary_diff(
     corpus_id: int,
     from_version: int,
     to_version: int,
+    user_id: int | None = None,
 ) -> dict[str, Any]:
     """Async version of get_document_summary_diff."""
     return await _db_sync_to_async(get_document_summary_diff)(
@@ -337,6 +344,7 @@ async def aget_document_summary_diff(
         corpus_id=corpus_id,
         from_version=from_version,
         to_version=to_version,
+        user_id=user_id,
     )
 
 
@@ -362,10 +370,12 @@ async def aget_document_summary_at_version(
     document_id: int,
     corpus_id: int,
     version: int,
+    user_id: int | None = None,
 ) -> str:
     """Async version of get_document_summary_at_version."""
     return await _db_sync_to_async(get_document_summary_at_version)(
         document_id=document_id,
         corpus_id=corpus_id,
         version=version,
+        user_id=user_id,
     )

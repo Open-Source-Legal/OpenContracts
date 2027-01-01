@@ -314,7 +314,7 @@ export interface CorpusFolderType {
   color: string;
   icon: string;
   tags: string; // JSON string, parse with JSON.parse() to get string[]
-  path: string; // Full path from root (e.g., "Legal/Contracts/2024")
+  path: string; // From the topmost folder the viewer can read (e.g., "Legal/Contracts/2024")
   documentCount: number; // Documents directly in this folder
   descendantDocumentCount: number; // Documents in this folder + all subfolders
   created: string; // ISO datetime string

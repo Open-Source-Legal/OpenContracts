@@ -16,6 +16,7 @@ from django.db import close_old_connections
 from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
+from walls import barriers
 
 from opencontractserver.annotations.models import (
     Annotation,
@@ -37,6 +38,7 @@ from opencontractserver.documents.readiness import (
     assess_document,
     assess_documents,
     effective_embedder,
+    repair_authorized,
     request_repair,
 )
 from opencontractserver.pipeline.embedders.test_embedder import TestEmbedder
@@ -413,6 +415,33 @@ class ReadinessTests(ReadinessFixtures, TestCase):
             EmbeddingRepair.objects.get(document=self.doc).status, "failed"
         )
         self.assertFalse(Embedding.objects.exists())
+
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_a_worker_repairs_for_as_long_as_it_could_upload(self):
+        account = WorkerAccount.create_with_user(name="scan", creator=self.user)
+        token, _key = CorpusAccessToken.create_token(
+            worker_account=account, corpus=self.corpus, issued_by=self.user
+        )
+        WorkerDocumentUpload.objects.create(
+            corpus=self.corpus, corpus_access_token=token, result_document=self.doc
+        )
+
+        def authorized(corpus=self.corpus):
+            live = CorpusAccessToken.objects.get(pk=token.pk)
+            return repair_authorized(self.doc, corpus, account.user, live)
+
+        self.assertTrue(authorized())
+        self.assertFalse(authorized(None))
+        for wall in (
+            lambda: barriers.screen("Worker", [account.user], [self.corpus]),
+            lambda: barriers.hold("Kept", [self.corpus], ["corpuses.update_corpus"]),
+        ):
+            around = wall()
+            self.assertFalse(authorized())
+            around.delete()
+        self.assertTrue(authorized())
+        WorkerDocumentUpload.objects.all().delete()
+        self.assertFalse(authorized())
 
     def test_completed_parse_and_unlocked_document_still_need_both_embedding_stages(
         self,

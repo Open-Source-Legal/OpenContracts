@@ -98,7 +98,7 @@ class DocumentLifecycleService(BaseService):
             (success, error_message)
 
         Permissions:
-            Requires corpus DELETE permission
+            Requires corpus DELETE permission, and no wall around the document
         """
         # Permission check
         if not access.can_delete_contents(user, corpus):
@@ -108,7 +108,7 @@ class DocumentLifecycleService(BaseService):
             )
 
         # Validate document belongs to corpus
-        if not CorpusDocumentService._check_document_in_corpus(document, corpus):
+        if not CorpusDocumentService._may_file(user, document, corpus):
             return False, "Document does not belong to this corpus"
 
         # The one primitive that knows when a document stops being published.

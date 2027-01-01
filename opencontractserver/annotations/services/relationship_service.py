@@ -21,10 +21,13 @@ from opencontractserver.shared.services.authorization.annotation_rights import (
 from opencontractserver.shared.services.authorization.annotations import (
     corpus_rows,
     document_rows,
+    rows_in_corpus,
+)
+from opencontractserver.shared.services.authorization.corpuses import (
+    documents_open_in,
 )
 from opencontractserver.shared.services.authorization.sources import (
     extract_annotation_ids,
-    source_visible,
 )
 
 
@@ -153,7 +156,8 @@ class RelationshipService(BaseService):
     @classmethod
     def get_relationship_summary(cls, document_id: int, corpus_id: int, user) -> dict:
         """
-        Get relationship counts by type.
+        Count the relationships of this corpus on the document by type, as far as the
+        lists show them to ``user``. Those of analyses count, and parser output does not.
         """
         from opencontractserver.annotations.models import Relationship
 
@@ -167,12 +171,10 @@ class RelationshipService(BaseService):
         ):
             return {"total": 0, "by_type": {}}
 
-        # Counts and label names of rows from a private analysis or extract stay out,
-        # as the rows do.
+        document = documents_open_in(user, corpus_id).filter(pk=document_id)
         summary = (
-            Relationship.objects.filter(
-                source_visible(user), document_id=document_id, corpus_id=corpus_id
-            )
+            rows_in_corpus(Relationship, user, corpus_id, document)
+            .filter(corpus_id=corpus_id)
             .values("relationship_label__text")
             .annotate(count=Count("id"))
         )

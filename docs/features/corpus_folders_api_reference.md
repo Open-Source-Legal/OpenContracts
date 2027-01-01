@@ -34,7 +34,7 @@ type CorpusFolderType {
   creator: UserType!
 
   # Computed fields
-  path: String!                    # Full path from root (e.g., "Legal/Contracts/2024")
+  path: String!                    # From the topmost readable folder (e.g., "Legal/Contracts/2024")
   documentCount: Int!              # Documents directly in this folder
   descendantDocumentCount: Int!   # Documents in this folder + all subfolders
   children: [CorpusFolderType!]!  # Immediate child folders
@@ -44,7 +44,8 @@ type CorpusFolderType {
 **Important Notes:**
 - `tags` returns a JSON string like `"[\"tag1\", \"tag2\"]"` - parse with `JSON.parse()` if needed
 - `myPermissions` inherits from parent corpus (folders don't have separate permissions)
-- `path` is a computed field showing the full folder path with "/" separators
+- `path` is a computed field showing the folder path with "/" separators. It starts below
+  the nearest folder further up that the viewer cannot read, and `parent` is null there
 
 ### DocumentType (New Field)
 

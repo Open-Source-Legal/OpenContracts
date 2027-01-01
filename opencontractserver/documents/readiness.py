@@ -314,13 +314,19 @@ def repair_authorized(document, corpus, user, token=None):
     if not user.is_active:
         return False
     if token:
+        from opencontractserver.worker_uploads.auth import (
+            TokenRefused,
+            require_live_token,
+        )
         from opencontractserver.worker_uploads.upload_recovery import receipts_for_token
 
-        return (
-            token.is_valid
-            and token.corpus_id == getattr(corpus, "pk", None)
-            and receipts_for_token(token).filter(result_document=document).exists()
-        )
+        if corpus is None:
+            return False
+        try:
+            require_live_token(token, corpus.pk)
+        except TokenRefused:
+            return False
+        return receipts_for_token(token).filter(result_document=document).exists()
     return not any(
         BaseService.require_permission(obj, user, PermissionTypes.UPDATE)
         for obj in (document, corpus)

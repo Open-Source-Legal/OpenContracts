@@ -6,11 +6,13 @@ A link gives away that both of its ends exist, so it needs access to both.
 from django.db.models import Exists, OuterRef, Q
 from django.db.models.functions import Coalesce
 
+from opencontractserver.annotations.models import Annotation
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
 
 from .corpuses import covered_by_row_corpus, filed_documents
-from .ethical_walls import fence
+from .ethical_walls import fence, walled_rows
+from .sources import source_visible
 from .standard import authorized_rows, readable_rows
 
 
@@ -62,9 +64,12 @@ def _missing_or_readable(field, rows):
     return Q(**{f"{field}__isnull": True}) | _readable(field, rows)
 
 
-def _source_is_readable(corpuses, documents):
-    """A structural annotation belongs to a set of them instead of a document. It
-    takes READ on one document that uses the set."""
+def _source_is_readable(user, corpuses, documents):
+    """The annotation that cites is open to ``user``, and so are its corpus and document.
+
+    A structural annotation belongs to a set of them instead of a document. It
+    takes READ on one document that uses the set. The query has the annotation at hand,
+    so what is asked of that itself needs no ``EXISTS``."""
     structure = documents.filter(
         structural_annotation_set=OuterRef("source_annotation__structural_set_id")
     )
@@ -72,18 +77,21 @@ def _source_is_readable(corpuses, documents):
         _readable("corpus", corpuses),
         _missing_or_readable("source_annotation__corpus", corpuses),
         _readable("source_annotation__document", documents) | Q(Exists(structure)),
+        source_visible(user, row="source_annotation__"),
+        ~Q(source_annotation__in=walled_rows(Annotation, user)),
     )
 
 
 def citations_by_source(rows, user):
     """Only the source is checked. The caller must hide targets the user cannot read."""
     return rows.filter(
-        *_source_is_readable(*_readable_rows(user)), fence(rows.model, user)
+        *_source_is_readable(user, *_readable_rows(user)), fence(rows.model, user)
     )
 
 
 def citations(rows, user):
-    """A ``CorpusReference`` needs READ on both documents themselves.
+    """A ``CorpusReference`` needs READ on the annotation that cites, and on both
+    documents themselves.
 
     Membership in a readable corpus is not enough here, on purpose. It is the
     one place inside a corpus that asks for more. A public document in a private
@@ -91,7 +99,7 @@ def citations(rows, user):
     """
     corpuses, documents = _readable_rows(user)
     return rows.filter(
-        *_source_is_readable(corpuses, documents),
+        *_source_is_readable(user, corpuses, documents),
         fence(rows.model, user),
         _missing_or_readable("target_document", documents),
         _missing_or_readable("target_corpus", corpuses),

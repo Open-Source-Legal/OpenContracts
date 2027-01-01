@@ -57,6 +57,13 @@ def get_user_or_none(user_id: int | None):
         return None
 
 
+def reader(user_id: int | None):
+    """The person for whom a tool reads, or a visitor."""
+    from django.contrib.auth.models import AnonymousUser
+
+    return get_user_or_none(user_id) or AnonymousUser()
+
+
 def require_user(user_id: int | None, caller: str):
     """Resolve ``user_id`` to a ``User`` or raise ``PermissionError``.
 

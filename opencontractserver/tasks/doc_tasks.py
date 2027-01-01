@@ -65,11 +65,14 @@ from opencontractserver.pipeline.utils import (
 )
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization.annotations import export_rows
-from opencontractserver.shared.services.authorization.ethical_walls import walled
+from opencontractserver.shared.services.authorization.corpuses import can_open
 from opencontractserver.shared.services.authorization.imports import (
     may_still_annotate,
 )
-from opencontractserver.shared.services.authorization.labels import can_ensure_label
+from opencontractserver.shared.services.authorization.labels import (
+    can_ensure_label,
+    offered_labels,
+)
 from opencontractserver.shared.services.authorization.standard import (
     readable_but_for_walls,
 )
@@ -387,7 +390,7 @@ def _create_document_processing_failed_notification(
     """
     Create a notification for document processing failure.
 
-    Notifies the document creator and whoever added this version.
+    Notifies the document creator and whoever added this version, if they can open it.
 
     Args:
         document: The failed document.
@@ -404,7 +407,7 @@ def _create_document_processing_failed_notification(
         doc_title = "Untitled"
 
     for recipient in _document_recipients(document):
-        if walled(recipient, document, PermissionTypes.READ):
+        if not can_open(recipient, document):
             continue
         try:
             notification = Notification.objects.create(
@@ -619,7 +622,8 @@ def _create_document_processed_notifications(
     """
     Create notifications for document processing completion.
 
-    Notifies the document creator, whoever added this version and all corpus owners.
+    Notifies the document creator, whoever added this version and all corpus owners, if
+    they can open it.
     Issue #624: Real-time notifications for document processing.
     """
     recipients = _document_recipients(document)
@@ -643,7 +647,7 @@ def _create_document_processed_notifications(
 
     # Create notification for each recipient
     for recipient in recipients:
-        if walled(recipient, document, PermissionTypes.READ):
+        if not can_open(recipient, document):
             continue
         try:
             notification = Notification.objects.create(
@@ -1377,8 +1381,6 @@ def retry_document_processing(user_id: int, doc_id: int) -> dict[str, Any]:
             - doc_id: The document ID
             - message: Status message
     """
-    from opencontractserver.types.enums import PermissionTypes
-
     logger.info(
         f"[retry_document_processing] Manual retry requested for doc {doc_id} "
         f"by user {user_id}"
@@ -1552,10 +1554,8 @@ def remap_pending_annotations(
         _trigger_corpus_import_finalize(pending_rows)
         return {"doc_id": doc_id, "failed": "document does not exist"}
 
-    # Label lookups are keyed by the corpus' label_set; rows for one document
-    # normally share a corpus, so cache per label_set_id rather than rebuilding
-    # the queryset for every row (review finding #2). Keyed by label_set_id (not
-    # corpus) so the rare multi-corpus batch is still correct.
+    # Rows for one document normally share a corpus and an importer, so the labels
+    # are looked up once for these rather than for every row.
     label_cache: dict[Any, tuple[dict[str, Any], dict[str, Any]]] = {}
     per_row = [
         _remap_for_importer(pending, doc, label_cache) for pending in pending_rows
@@ -1755,8 +1755,8 @@ def _remap_one_pending_row(
     """Anchor and import a single ``PendingDocumentAnnotations`` row.
 
     ``doc`` is resolved once by the caller and shared across rows;
-    ``label_cache`` memoises ``(label_lookup, doc_label_lookup)`` per
-    label_set_id so the label queryset is not rebuilt for every row.
+    ``label_cache`` memoises ``(label_lookup, doc_label_lookup)`` per corpus and
+    importer so the label queryset is not rebuilt for every row.
     """
     doc_id = doc.pk
     corpus = pending.corpus
@@ -1810,9 +1810,10 @@ def _remap_one_pending_row(
 
     # Build label_lookup keyed by lbl.text — exactly as import_annotations
     # looks up: ``label_name = annotation_data["annotationLabel"]``;
-    # ``label_obj = label_lookup.get(label_name)``. Memoised per label_set_id in
-    # ``label_cache`` so a multi-row batch doesn't rebuild the queryset per row.
-    label_set_id = corpus.label_set_id if corpus is not None else None
+    # ``label_obj = label_lookup.get(label_name)``. It holds the labels that the
+    # importer may use. That can be a worker, who goes by the token
+    # (``ethical_walls.py::_whose``).
+    importer = (pending.corpus_id, user_id, payload.get("access_token_id"))
     if corpus is None:
         # Diagnostic: with no corpus there is no labelset, so ``label_lookup``
         # is built empty and EVERY annotation is dropped with "label not found
@@ -1826,19 +1827,17 @@ def _remap_one_pending_row(
             pending.pk,
             doc_id,
         )
-    cached = label_cache.get(label_set_id)
+    cached = label_cache.get(importer)
     if cached is None:
         label_lookup = {}
         doc_label_lookup = {}
-        if label_set_id:
-            for lbl in AnnotationLabel.objects.filter(
-                included_in_labelset=label_set_id
-            ):
+        if corpus is not None and corpus.label_set_id:
+            for lbl in offered_labels(pending.creator, corpus):
                 label_lookup[lbl.text] = lbl
                 if lbl.label_type == DOC_TYPE_LABEL:
                     doc_label_lookup[lbl.text] = lbl
         cached = (label_lookup, doc_label_lookup)
-        label_cache[label_set_id] = cached
+        label_cache[importer] = cached
     label_lookup, doc_label_lookup = cached
 
     # Atomicity (review finding #3): create the annotations AND flip the row's
@@ -2067,7 +2066,7 @@ def finalize_corpus_import_relationships(run_id: str) -> dict[str, Any]:
 
     Aggregates every ``DONE`` ``PendingDocumentAnnotations.id_map`` for the run
     (export-local annotation id -> new Annotation pk), rebuilds the
-    ``(text, label_type)`` label lookup from the corpus labelset, and calls the
+    ``(text, label_type)`` lookup of the labels the importer may use, and calls the
     existing ``_import_v2_relationships`` — which already skips structural
     relationships and drops endpoints missing from the map, so partial remaps
     degrade gracefully.
@@ -2127,14 +2126,12 @@ def finalize_corpus_import_relationships(run_id: str) -> dict[str, Any]:
                 for old_id, new_pk in (row_id_map or {}).items():
                     aggregated_id_map[str(old_id)] = new_pk
 
-            # Rebuild the (text, label_type)-keyed label lookup from the corpus
-            # labelset — relationship labels are present (the export writes
+            # Rebuild the (text, label_type)-keyed lookup of the labels that the
+            # importer may use — relationship labels are present (the export writes
             # RELATIONSHIP_LABEL into text_labels).
             label_lookup_by_text: dict[tuple[str, str], AnnotationLabel] = {}
             if corpus.label_set_id:
-                for lbl in AnnotationLabel.objects.filter(
-                    included_in_labelset=corpus.label_set_id
-                ):
+                for lbl in offered_labels(locked.creator, corpus):
                     label_lookup_by_text[(lbl.text, lbl.label_type)] = lbl
 
             _import_v2_relationships(

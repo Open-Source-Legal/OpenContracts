@@ -360,7 +360,7 @@ def build_corpus_v2_zip(
         )
 
     # ===== PART 4: Folders =====
-    folders_export = package_corpus_folders(corpus)
+    folders_export = package_corpus_folders(corpus, user=user_for_visibility)
 
     # ===== PART 5: DocumentPath trees + ingestion sources =====
     document_paths_export = package_document_paths(
