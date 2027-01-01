@@ -444,21 +444,19 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
     async def _corpus_default_agent(self) -> AgentConfiguration | None:
         """``Corpus.default_agent`` for this session's corpus, if usable.
 
-        An inactive target is treated as absent rather than as an error: the
-        fallback to the global default keeps corpus chat working while an
-        operator has a corpus agent switched off, which is the behaviour a
-        deactivation is asking for.
+        One that is switched off, or belongs to another corpus by now, is treated as
+        absent rather than as an error: the fallback to the global default keeps corpus
+        chat working, which is the behaviour a deactivation is asking for.
         """
         from opencontractserver.corpuses.models import Corpus
 
         def _lookup() -> AgentConfiguration | None:
-            row = (
-                Corpus.objects.filter(pk=self.corpus_id)
-                .select_related("default_agent")
-                .first()
-            )
-            agent = getattr(row, "default_agent", None)
-            return agent if (agent is not None and agent.is_active) else None
+            defaults = Corpus.objects.filter(pk=self.corpus_id).values("default_agent")
+            return filter_by_scope(
+                AgentConfiguration.objects.filter(pk__in=defaults, is_active=True),
+                corpus_id=self.corpus_id,
+                document_id=self.document_id,
+            ).first()
 
         return await database_sync_to_async(_lookup)()
 

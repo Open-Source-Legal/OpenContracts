@@ -217,6 +217,19 @@ class AgentSocketBindingTests(WebsocketFixtureBaseTestCase):
         self.assertEqual(len(self.built), 2)
         await socket.disconnect()
 
+    async def test_a_default_agent_has_to_belong_to_the_corpus(self) -> None:
+        def set_up():
+            self.corpus.default_agent = self.agent("clerk")
+            self.corpus.save()
+            other = Corpus.objects.create(title="Other", creator=self.user)
+            AgentConfiguration.objects.filter(slug="clerk").update(corpus=other)
+
+        await database_sync_to_async(set_up)()
+        socket, _ = await self.connect()
+        self.assertEqual((await self.ask(socket))["content"], "Agent 1")
+        self.assertNotIn("extra_system_context", self.built[-1])
+        await socket.disconnect()
+
     async def test_an_agent_that_could_not_be_replaced_does_not_answer(self) -> None:
         def set_up():
             self.corpus.default_agent = self.agent("clerk")

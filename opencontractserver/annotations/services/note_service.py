@@ -35,7 +35,7 @@ class NoteService(BaseService):
         Without one it takes CREATE on the document. The parent is a note that they can
         read, on the same document and in the same corpus.
         """
-        if corpus_id:
+        if corpus_id is not None:
             parents = creation_parents(user, corpus_id, document_id)
             if parents is None:
                 return ServiceResult.failure(cls.CORPUS_NOT_FOUND)
@@ -49,7 +49,7 @@ class NoteService(BaseService):
                 return ServiceResult.failure(cls.DOCUMENT_NOT_FOUND)
 
         parent = None
-        if parent_id:
+        if parent_id is not None:
             parent = cls.get_or_none(Note, parent_id, user)
             if (
                 parent is None

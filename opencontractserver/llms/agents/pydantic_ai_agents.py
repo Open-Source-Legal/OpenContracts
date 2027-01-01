@@ -1899,8 +1899,9 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
         call.deps = self.agent_deps.model_copy(update={"skip_approval_gate": True})
 
         async def run(function: Callable) -> Any:
-            if not hasattr(function, "core_tool"):
-                call.start()  # Otherwise the wrapper of the tool says when.
+            if not hasattr(function, "core_tool"):  # Otherwise its wrapper does this.
+                inspect.signature(function).bind(call, **call.arguments)
+                call.start()
             result = function(call, **call.arguments)
             return await result if inspect.isawaitable(result) else result
 

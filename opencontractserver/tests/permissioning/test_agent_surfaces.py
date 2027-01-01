@@ -233,6 +233,18 @@ class NewNoteTests(NamesTestCase):
             parent=parent and self.gid(parent),
         )["createNote"]
 
+    def test_an_id_that_means_nothing_finds_nothing(self):
+        place = {"document": self.gid(self.document), "corpus": self.gid(self.corpus)}
+        for name, message in (
+            ("corpus", NoteService.CORPUS_NOT_FOUND),
+            ("parent", NoteService.PARENT_NOT_FOUND),
+        ):
+            with self.subTest(name):
+                variables = {**place, name: "!"}
+                answer = execute_as(self.owner, CREATE_NOTE, **variables)["createNote"]
+                self.assertFalse(answer["ok"])
+                self.assertEqual(answer["message"], message)
+
     def tool(self, user, corpus=None, document=None):
         return add_document_note(
             document_id=(document or self.document).pk,

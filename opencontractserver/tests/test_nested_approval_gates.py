@@ -1525,6 +1525,28 @@ class OneDecisionTests(TransactionTestCase):
         self.assertIn("does not have the tool any more", seen[-1])
         self.assertEqual(self.decision(message), (MessageState.COMPLETED, "approved"))
 
+    def test_a_call_that_no_tool_began_waits_again(self):
+        """The function of the config takes other arguments, and the tool refuses it."""
+        agent, _ = self.agents(self.tool)
+
+        async def file_document(context, folder):
+            self.calls.append(folder)
+
+        agent.config.tools = [file_document]
+        message = self.waiting()
+        refusal = PermissionError("The document is closed")
+        with (
+            patch(
+                "opencontractserver.llms.tools.pydantic_ai_tools"
+                "._check_user_permissions",
+                side_effect=refusal,
+            ),
+            self.assertRaisesMessage(PermissionError, str(refusal)),
+        ):
+            async_to_sync(self.decide)(agent, message, True)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.decision(message), (MessageState.AWAITING_APPROVAL, None))
+
     def test_a_second_approval_keeps_its_question(self):
         """After an approval the agent can ask for the next one. That message waits."""
         self.may_finish.set()
