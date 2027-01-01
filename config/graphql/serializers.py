@@ -3,6 +3,7 @@ from typing import Any
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.validators import URLValidator
+from django.db import transaction
 from drf_extra_fields.fields import Base64ImageField
 from rest_framework import serializers
 
@@ -84,6 +85,14 @@ class CorpusSerializer(serializers.ModelSerializer):
             if error:
                 raise serializers.ValidationError(error)
         return value
+
+    def update(self, instance: Corpus, validated_data: dict[str, Any]) -> Corpus:
+        """Change the row as it is now, not as it was when the request checked it."""
+        with transaction.atomic():
+            current = CorpusService.lock_current(instance)
+            if not current.ok:
+                raise serializers.ValidationError(current.error)
+            return super().update(current.value, validated_data)
 
     def validate_preferred_embedder(self, value: str | None) -> str | None:
         """Another embedder has to be enabled. The one that the corpus has can stay."""

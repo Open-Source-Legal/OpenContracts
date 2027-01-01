@@ -279,6 +279,7 @@ CHECKED_BY_THE_SERVICE = {
     ],
     f"{_POLICIES}/corpuses.py::document_record_error": ["Corpus by id"],
     f"{_POLICIES}/discussions.py::lost_threads": ["Conversation by creator"],
+    f"{_POLICIES}/discussions.py::reached": ["Conversation by id"],
     # Counts what someone made: votes, uploads, running reports.
     f"{_CONVERSATIONS}/signals.py::update_user_reputation": ["ChatMessage by creator"],
     f"{_DOCUMENTS}/document_service.py::uploaded_by": ["Document by creator"],
