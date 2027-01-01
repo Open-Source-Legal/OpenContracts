@@ -10,6 +10,8 @@ where users reach them that way, through GraphQL, MCP or a task.
 | The rule of a model | `test_policies.py`. Add a row to `build_rows`; it is checked for every kind of user, public, private and behind a wall |
 | That a list and a check agree | `test_authorization_invariants.py` |
 | A GraphQL answer for one user | `opencontractserver/tests/helpers.py::execute_as` |
+| A mutation | `test_mutations_follow_checks.py`. Add it to `CHANGES`, to `CALLS` with the rights that it takes, or to `RESERVED`. If it needs more around it, name the module that runs it as somebody who may and as somebody who may not in `TESTED_IN` |
+| A field of a model's type that has no resolver | `test_plain_fields.py` |
 | Search | `test_retrieval_isolation.py` |
 | Ethical walls | `test_ethical_walls.py`, with its `enforced` decorator |
 | What a check costs | `test_permission_costs.py` |

@@ -33,6 +33,7 @@ from opencontractserver.annotations.services.version_review import (
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.documents.versioning import import_document
+from opencontractserver.tests.helpers import answer_as
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
@@ -685,13 +686,23 @@ class AnnotationVersionReviewTests(TestCase):
         self.assertEqual(rows["Pay promptly."]["successor"]["versionState"], "AUTO")
         self.assertIsNone(rows["Notify the owner."]["successor"])
 
+        pay = to_global_id("AnnotationType", self.pay.pk)
+        reader = get_user_model().objects.create_user(username="only-reads")
+        set_permissions_for_obj_to_user(reader, self.corpus, [PermissionTypes.READ])
+        names = f'annotationId: "{pay}", targetDocumentId: "{document}"'
+        for mutation in ("carryForwardAnnotation", "dropStaleAnnotation"):
+            with self.subTest(mutation):
+                answer = answer_as(
+                    reader, f"mutation {{ {mutation}({names}) {{ state }} }}"
+                )
+                self.assertTrue(answer["errors"])
         approved = self.graphql(
             """mutation($annotation: ID!, $target: ID!) {
               carryForwardAnnotation(annotationId: $annotation, targetDocumentId: $target) {
                 state successor { versionState } reviewedBy { slug } reviewedAt
               }
             }""",
-            annotation=to_global_id("AnnotationType", self.pay.pk),
+            annotation=pay,
             target=document,
         )["carryForwardAnnotation"]
         self.assertEqual(approved["state"], "REAPPROVED")
@@ -725,6 +736,17 @@ class AnnotationVersionReviewTests(TestCase):
             ],
             to_global_id("AnnotationType", self.pay.pk),
         )
+
+        dropped = self.graphql(
+            """mutation($annotation: ID!, $target: ID!) {
+              dropStaleAnnotation(annotationId: $annotation, targetDocumentId: $target) {
+                state successor { id }
+              }
+            }""",
+            annotation=to_global_id("AnnotationType", self.notify.pk),
+            target=document,
+        )["dropStaleAnnotation"]
+        self.assertEqual(dropped, {"state": "DROPPED", "successor": None})
 
     def test_a_corpus_the_document_does_not_belong_to_needs_no_review(self):
         """The count is non-null; a denial would null the whole document."""

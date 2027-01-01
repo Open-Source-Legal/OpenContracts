@@ -140,6 +140,19 @@ class AuthorityPackAPITests(TestCase):
         self.assertEqual(query.data["authorityPacks"], [])
         self.assertIsNone(query.data["authorityPackPreflight"])
 
+        install = """mutation {
+            installAuthorityPack(packId: "portable_test_pack", expectedFingerprint: "x",
+              publish: false) { ok message }
+        }"""
+        with self._configured_catalog():
+            answer = schema.execute_sync(
+                install, context_value=self._context(self.regular)
+            )
+        self.assertIsNone(answer.errors)
+        self.assertEqual(
+            answer.data["installAuthorityPack"], {"ok": False, "message": DENIED}
+        )
+
     def test_catalog_is_dynamic_and_preflight_performs_zero_writes(self):
         configured: list[Path] = []
         with mock.patch(
