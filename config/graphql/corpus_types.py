@@ -204,7 +204,7 @@ def _resolve_CorpusType_all_annotation_summaries(root, info, **kwargs):
                 f" {analysis_id}: {e}"
             )
 
-    return annotation_set
+    return annotation_set.order_by("pk")
 
 
 def _resolve_CorpusType_documents(root, info, **kwargs):

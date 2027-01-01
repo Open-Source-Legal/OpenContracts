@@ -596,9 +596,8 @@ def recover_annotation_id_map(
         annotations = annotations + anchored
 
     candidates: dict[tuple[Any, ...], list[Annotation]] = {}
-    for existing in AnnotationService.get_corpus_annotations(
-        corpus_obj.pk, user
-    ).filter(document=corpus_doc):
+    in_corpus = AnnotationService.get_corpus_annotations(corpus_obj.pk, user)
+    for existing in in_corpus.filter(document=corpus_doc).order_by("pk"):
         key = (
             existing.annotation_label_id,
             existing.raw_text,

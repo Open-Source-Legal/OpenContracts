@@ -229,8 +229,7 @@ class ExtractService(BaseService):
         else:
             qs = qs.filter(document__in=extract.documents.values("pk"))
 
-        # Optimize query
-        qs = (
+        return (
             qs.annotate(
                 _column_visible=Exists(
                     cls.filter_visible(Column, user).filter(pk=OuterRef("column_id"))
@@ -244,10 +243,8 @@ class ExtractService(BaseService):
                 "approved_by",
                 "rejected_by",
             )
-            .distinct()
+            .order_by("pk")
         )
-
-        return qs
 
     @classmethod
     def get_visible_documents(cls, extract: "Extract", user) -> QuerySet:

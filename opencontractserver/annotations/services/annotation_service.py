@@ -318,7 +318,7 @@ class AnnotationService(BaseService):
 
         # Relay must retain this checked scope for shared sets. A non-selected
         # alias survives queryset cloning without projecting any write grants.
-        return qs.alias(_authorized_annotation_corpus=Value(corpus_id)).distinct()
+        return qs.alias(_authorized_annotation_corpus=Value(corpus_id))
 
     @classmethod
     def structural_document_prefetch(
@@ -401,9 +401,9 @@ class AnnotationService(BaseService):
             documents = documents.filter(pk__in=wanted)
         return Prefetch(
             "structural_set__documents",
-            queryset=documents.annotate(viewed_corpus_id=viewed_corpus)
-            .order_by("slug")
-            .distinct(),
+            queryset=documents.annotate(viewed_corpus_id=viewed_corpus).order_by(
+                "slug"
+            ),
         )
 
     @classmethod
@@ -434,10 +434,7 @@ class AnnotationService(BaseService):
         Ordering is by ``raw_text`` length ascending: the shortest annotation
         containing the phrase is the most pinpoint anchor, which is exactly what
         the citation-discipline rules (#2180) ask for. ``id`` breaks ties so
-        results are deterministic. The length is ``annotate``d rather than passed
-        straight to ``order_by`` because ``get_corpus_annotations`` returns a
-        ``.distinct()`` queryset, and Postgres rejects a SELECT DISTINCT ordered
-        by an expression that is not in the select list.
+        results are deterministic.
 
         ``limit`` is an ordinary cap: at most that many rows, and ``limit=0``
         yields none. A negative value is treated as zero rather than reaching
@@ -468,6 +465,7 @@ class AnnotationService(BaseService):
         from django.db.models.functions import Length
 
         from opencontractserver.annotations.models import Annotation
+        from opencontractserver.documents.models import Document
 
         phrase = (phrase or "").strip()
         if not phrase:
@@ -486,10 +484,7 @@ class AnnotationService(BaseService):
             # with shorter and shorter phrases. Same root cause as the
             # document-less cross-corpus hits in
             # ``llms/tools/core_tools/multi_corpus.py``.
-            qs = qs.filter(
-                Q(document_id=document_id)
-                | Q(structural_set__documents__id=document_id)
-            )
+            qs = qs.filter(on_documents(Document.objects.filter(pk=document_id)))
         if exclude_label_texts:
             excluded = Q()
             for label_text in exclude_label_texts:
@@ -502,11 +497,9 @@ class AnnotationService(BaseService):
             # ``exclude()`` calls, so this stays a single condition however
             # many labels the caller passes.
             qs = qs.filter(~excluded | Q(annotation_label__isnull=True))
-        return (
-            qs.select_related("document", "annotation_label")
-            .annotate(_anchor_chars=Length("raw_text"))
-            .order_by("_anchor_chars", "id")[: max(0, int(limit))]
-        )
+        return qs.select_related("document", "annotation_label").order_by(
+            Length("raw_text"), "id"
+        )[: max(0, int(limit))]
 
     @classmethod
     def resolve_owned_document(

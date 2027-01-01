@@ -1,23 +1,18 @@
 """
 Comprehensive tests for Issue #654: DocumentPath as single source of truth.
 
-This test file covers:
-1. New Corpus methods (add_document, remove_document, _get_active_documents, document_count)
-2. DocumentPathType request-level caching
+This test file covers the Corpus methods add_document, remove_document,
+_get_active_documents and document_count.
 
 Note: Backward compatibility layer has been removed. All corpus-document
 relationships must now use DocumentPath-based methods.
 """
 
-from django.contrib.auth.models import AnonymousUser
 from django.core.files.base import ContentFile
-from django.db import connection
 from django.test import TestCase
-from django.test.utils import CaptureQueriesContext
 
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
-from opencontractserver.shared.request_memo import answering
 from opencontractserver.users.models import User
 
 
@@ -448,97 +443,3 @@ class TestCorpusDocumentMethods(TestCase):
             self.corpus.import_content(content=None, user=self.user)
 
         self.assertIn("Content is required", str(cm.exception))
-
-
-class TestDocumentPathTypeCaching(TestCase):
-    """Test request-level caching in DocumentPathType._get_visible_corpus_ids."""
-
-    def setUp(self):
-        self.user = User.objects.create_user(
-            username="cacheuser", email="cache@example.com", password="testpass123"
-        )
-
-    def _make_info(self, user):
-        """Create a mock GraphQL info object with a context that supports attr caching."""
-
-        # One class plays both roles in the GraphQL ``info.context.user`` chain:
-        # the outer ``info`` (whose ``.context`` is read) and the inner context
-        # object (whose ``.user`` is read). Hence both attributes are declared
-        # even though any given instance only populates one.
-        class MockContext:
-            user: User
-            context: "MockContext"
-
-        ctx = MockContext()
-        ctx.user = user
-        info = MockContext()
-        info.context = ctx
-        return info
-
-    def test_cache_returns_same_result_on_repeated_calls(self):
-        """Verify that repeated calls return cached result without re-querying."""
-        from config.graphql.document_types import (
-            _docpath_visible_corpus_ids as _get_visible_corpus_ids,
-        )
-
-        info = self._make_info(self.user)
-        self.enterContext(answering(info.context))
-
-        result1 = _get_visible_corpus_ids(info)
-        result2 = _get_visible_corpus_ids(info)
-
-        self.assertEqual(result1, result2)
-        self.assertIs(result1, result2)  # Same object reference = cache hit
-
-    def test_cache_executes_query_only_once(self):
-        """Verify the visibility query is only executed once per request context."""
-        from config.graphql.document_types import (
-            _docpath_visible_corpus_ids as _get_visible_corpus_ids,
-        )
-
-        info = self._make_info(self.user)
-        self.enterContext(answering(info.context))
-
-        # First call should execute at least one query
-        with CaptureQueriesContext(connection) as first_call:
-            _get_visible_corpus_ids(info)
-        self.assertGreater(len(first_call), 0)
-
-        # Subsequent calls should execute zero queries (cached)
-        with CaptureQueriesContext(connection) as cached_calls:
-            _get_visible_corpus_ids(info)
-            _get_visible_corpus_ids(info)
-        self.assertEqual(len(cached_calls), 0)
-
-    def test_cache_scoped_per_user(self):
-        """Verify different users get separate cache entries."""
-        from config.graphql.document_types import (
-            _docpath_visible_corpus_ids as _get_visible_corpus_ids,
-        )
-
-        user2 = User.objects.create_user(
-            username="otheruser", email="other@example.com", password="testpass123"
-        )
-
-        # Shared context simulates two users in same request (e.g., impersonation)
-        info = self._make_info(self.user)
-        self.enterContext(answering(info.context))
-        result1 = _get_visible_corpus_ids(info)
-
-        info2 = self._make_info(user2)
-        result2 = _get_visible_corpus_ids(info2)
-
-        # Different users, different cache entries
-        self.assertIsNot(result1, result2)
-
-    def test_cache_handles_anonymous_user(self):
-        """Verify anonymous users don't cause cache key collisions."""
-        from config.graphql.document_types import (
-            _docpath_visible_corpus_ids as _get_visible_corpus_ids,
-        )
-
-        anon = AnonymousUser()
-        info = self._make_info(anon)
-
-        result = _get_visible_corpus_ids(info)
-        self.assertIsInstance(result, set)

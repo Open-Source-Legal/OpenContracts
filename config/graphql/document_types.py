@@ -168,18 +168,6 @@ def _assert_user_can_read(document, info, *, corpus_id=None):
     raise GraphQLError("Permission denied: You do not have access to this document")
 
 
-def _docpath_visible_corpus_ids(info) -> Any:
-    """Get visible corpus IDs with request-level caching to prevent N+1 queries."""
-    from opencontractserver.corpuses.models import Corpus
-
-    user = info.context.user
-    memo = request_memo("ids of readable corpuses")
-    if user.id not in memo:
-        rows = BaseService.filter_visible(Corpus, user)
-        memo[user.id] = set(rows.values_list("id", flat=True))
-    return memo[user.id]
-
-
 def _resolve_DocumentType_icon(root, info):
     """Port of DocumentType.resolve_icon (optimized file resolver)."""
     return resolve_icon_optimized(root, info)
@@ -3041,28 +3029,14 @@ class DocumentPathType(Node):
 
 
 def _get_queryset_DocumentPathType(queryset, info):
-    """Filter paths to current, non-deleted paths in visible corpuses whose
-    target document is also visible to the user.
+    """Live paths that the viewer may read, with READ on the document itself.
 
-    The ``document_id`` filter enforces MIN(document, corpus) and closes a
-    cross-document leak: DocumentPath membership is corpus-gated, so a public
-    (or merely shared) corpus lists paths for its *private* documents too.
-    graphene filtered the **non-null** ``document`` FK through
-    ``DocumentType.get_queryset`` per row (an invisible target surfaced as a
-    non-null-violation error, never real data); strawberry's plain field
-    cannot resolve non-null to null, so the exclusion moves up to the list
-    level — the same MIN semantic ``CorpusType.documents`` already uses
-    (issue #1682).
+    The policy asks for the corpus alone. ``document`` cannot be null here, and shows
+    what only that READ opens, so a path to any other document is left out.
     """
-    from opencontractserver.documents.models import Document
-
-    visible_corpus_ids = _docpath_visible_corpus_ids(info)
-    visible_document_ids = BaseService.filter_visible(
-        Document, info.context.user
-    ).values("id")
-
-    return queryset.live(
-        corpus_id__in=visible_corpus_ids, document_id__in=visible_document_ids
+    user = info.context.user
+    return BaseService.filter_visible_qs(queryset.live(), user).filter(
+        document__in=BaseService.filter_visible(Document, user).values("pk")
     )
 
 
