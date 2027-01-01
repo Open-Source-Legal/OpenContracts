@@ -14,8 +14,14 @@ import { useEffect, useRef, useCallback, useLayoutEffect } from "react";
 import { authSessionEpochVar } from "../utils/authSession";
 import { unstable_batchedUpdates } from "react-dom";
 import { useLazyQuery, useApolloClient } from "@apollo/client";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import {
+  createPath,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from "react-router-dom";
 import { useReactiveVar } from "@apollo/client";
+import { NOT_FOUND_PATH } from "../assets/configurations/constants";
 import { arraysEqualOrdered } from "../utils/arrayUtils";
 import {
   openedCorpus,
@@ -43,6 +49,7 @@ import {
   routeLoading,
   routeError,
   authStatusVar,
+  authToken,
   authInitCompleteVar,
   showStructuralAnnotations,
   showSelectedAnnotationOnly,
@@ -121,6 +128,18 @@ export function CentralRouteManager() {
   // Includes version param so version changes trigger re-resolution.
   const lastProcessedPath = useRef<string>("");
 
+  // The lookup of the current page, if it has one, and the last one whose answer
+  // was taken. Until both are the same, the open entities are of another page.
+  const currentRequest = useRef<string | null>(null);
+  const answeredRequest = useRef<string | null>(null);
+
+  // A lookup can answer after the query of its page has changed.
+  const latestLocation = useRef(location);
+  latestLocation.current = location;
+
+  // The address that led to /404, until the history entry of /404 has it.
+  const unavailablePath = useRef<string | null>(null);
+
   // Track if Phase 2 has run at least once (prevents Phase 4 from overwriting URL on mount)
   const hasInitializedFromUrl = useRef<boolean>(false);
 
@@ -148,11 +167,36 @@ export function CentralRouteManager() {
         return;
       }
 
+      if (to === NOT_FOUND_PATH)
+        unavailablePath.current = createPath(latestLocation.current);
+
+      // Another query is still the same visit, whose state must survive: on the
+      // login page it says where to return to.
+      const isSameVisit = typeof to !== "string" && Boolean(location.state);
+
       // Execute navigation
-      baseNavigate(to, options);
+      baseNavigate(
+        to,
+        isSameVisit ? { ...options, state: location.state } : options
+      );
     },
     [baseNavigate, location]
   );
+
+  // The page may only need a sign-in, which returns to it (useAuthLogin). Kept
+  // in the history entry, its address survives a reload and belongs to one visit.
+  useEffect(() => {
+    const returnTo = unavailablePath.current;
+    if (returnTo === null || location.pathname !== NOT_FOUND_PATH) return;
+    if (location.state?.returnTo === returnTo) {
+      unavailablePath.current = null;
+      return;
+    }
+    baseNavigate(
+      { search: location.search },
+      { replace: true, state: { returnTo } }
+    );
+  }, [baseNavigate, location]);
 
   // ═══════════════════════════════════════════════════════════════
   // GraphQL Queries - Slug-based
@@ -300,6 +344,8 @@ export function CentralRouteManager() {
       routeLoading(false);
       routeError(null);
       lastProcessedPath.current = pathKey;
+      currentRequest.current = null;
+      answeredRequest.current = null;
       return;
     }
 
@@ -307,7 +353,9 @@ export function CentralRouteManager() {
     // authInitCompleteVar is set AFTER cache operations complete in AuthGate.
     // This prevents "Store reset while query was in flight" errors caused by
     // queries starting while clearStore() is still running.
-    if (authStatus === "LOADING" || !authInitComplete) {
+    // A failed session check reports ANONYMOUS, but keeps the token for a retry.
+    const isUnverified = authStatus === "ANONYMOUS" && authToken() !== "";
+    if (authStatus === "LOADING" || !authInitComplete || isUnverified) {
       routingLogger.debug(
         "[RouteManager] ⏳ Waiting for auth initialization to complete...",
         { authStatus, authInitComplete }
@@ -403,7 +451,18 @@ export function CentralRouteManager() {
         route.labelsetIdent,
         route.userSlug,
         route.researchSlug
-      )}`;
+      )}?v=${urlVersionParam ?? ""}`;
+      currentRequest.current = requestKey;
+      // False if it comes too late for its session, or its page has been left.
+      const takeAnswer = () => {
+        if (
+          authSessionEpochVar() !== authSessionEpoch ||
+          currentRequest.current !== requestKey
+        )
+          return false;
+        answeredRequest.current = requestKey;
+        return true;
+      };
 
       // Prevent duplicate simultaneous requests
       if (requestTracker.isPending(requestKey)) {
@@ -449,7 +508,7 @@ export function CentralRouteManager() {
               },
               ...authQueryOptions("resolveDocumentInCorpus"),
             });
-            if (authSessionEpochVar() !== authSessionEpoch) return;
+            if (!takeAnswer()) return;
 
             if (error) {
               console.error(
@@ -506,7 +565,7 @@ export function CentralRouteManager() {
                 variables: { id: route.documentIdent },
                 ...authQueryOptions("resolveDocumentById"),
               });
-              if (authSessionEpochVar() !== authSessionEpoch) return;
+              if (!takeAnswer()) return;
 
               if (idData?.document) {
                 // Redirect to canonical slug URL
@@ -528,7 +587,7 @@ export function CentralRouteManager() {
 
             // Not found
             console.warn("[RouteManager] Document in corpus not found");
-            navigate("/404", { replace: true });
+            navigate(NOT_FOUND_PATH, { replace: true });
             return;
           }
 
@@ -557,7 +616,7 @@ export function CentralRouteManager() {
               },
               ...authQueryOptions("resolveDocumentOnly"),
             });
-            if (authSessionEpochVar() !== authSessionEpoch) return;
+            if (!takeAnswer()) return;
             routingLogger.debug(
               "[GraphQL] ✅ CentralRouteManager: RESOLVE_DOCUMENT_BY_SLUGS_FULL completed",
               {
@@ -608,7 +667,7 @@ export function CentralRouteManager() {
                 variables: { id: route.documentIdent },
                 ...authQueryOptions("resolveDocumentById"),
               });
-              if (authSessionEpochVar() !== authSessionEpoch) return;
+              if (!takeAnswer()) return;
 
               if (idData?.document) {
                 const canonicalPath = buildCanonicalPath(idData.document);
@@ -620,7 +679,7 @@ export function CentralRouteManager() {
             }
 
             console.warn("[RouteManager] Document not found");
-            navigate("/404", { replace: true });
+            navigate(NOT_FOUND_PATH, { replace: true });
             return;
           }
 
@@ -638,7 +697,7 @@ export function CentralRouteManager() {
               },
               ...authQueryOptions("resolveCorpus"),
             });
-            if (authSessionEpochVar() !== authSessionEpoch) return;
+            if (!takeAnswer()) return;
 
             if (error) {
               console.error(
@@ -682,7 +741,7 @@ export function CentralRouteManager() {
                 variables: { id: route.corpusIdent },
                 ...authQueryOptions("resolveCorpusById"),
               });
-              if (authSessionEpochVar() !== authSessionEpoch) return;
+              if (!takeAnswer()) return;
 
               if (idData?.corpus) {
                 // Type assertion: redirect query doesn't include analyses field,
@@ -699,7 +758,7 @@ export function CentralRouteManager() {
             }
 
             console.warn("[RouteManager] Corpus not found");
-            navigate("/404", { replace: true });
+            navigate(NOT_FOUND_PATH, { replace: true });
             return;
           }
 
@@ -716,7 +775,7 @@ export function CentralRouteManager() {
               },
               ...authQueryOptions("resolveExtract"),
             });
-            if (authSessionEpochVar() !== authSessionEpoch) return;
+            if (!takeAnswer()) return;
 
             if (error) {
               console.error(
@@ -752,7 +811,7 @@ export function CentralRouteManager() {
             }
 
             console.warn("[RouteManager] Extract not found");
-            navigate("/404", { replace: true });
+            navigate(NOT_FOUND_PATH, { replace: true });
             return;
           }
 
@@ -768,7 +827,7 @@ export function CentralRouteManager() {
               },
               ...authQueryOptions("resolveResearchReport"),
             });
-            if (authSessionEpochVar() !== authSessionEpoch) return;
+            if (!takeAnswer()) return;
 
             if (error) {
               console.error(
@@ -777,7 +836,7 @@ export function CentralRouteManager() {
               );
               // Clear loading before redirecting so /404 doesn't inherit it.
               routeLoading(false);
-              navigate("/404", { replace: true });
+              navigate(NOT_FOUND_PATH, { replace: true });
               return;
             }
 
@@ -785,7 +844,7 @@ export function CentralRouteManager() {
               console.warn("[RouteManager] ⚠️  research report is null");
               // Clear loading before redirecting so /404 doesn't inherit it.
               routeLoading(false);
-              navigate("/404", { replace: true });
+              navigate(NOT_FOUND_PATH, { replace: true });
               return;
             }
 
@@ -830,7 +889,7 @@ export function CentralRouteManager() {
                 fetchPolicy: "cache-and-network", // Use cache if available, refresh in background
                 ...authQueryOptions("resolveCorpus"),
               });
-            if (authSessionEpochVar() !== authSessionEpoch) return;
+            if (!takeAnswer()) return;
 
             if (corpusError) {
               routingLogger.warn(
@@ -846,7 +905,7 @@ export function CentralRouteManager() {
               },
               ...authQueryOptions("resolveThread"),
             });
-            if (authSessionEpochVar() !== authSessionEpoch) return;
+            if (!takeAnswer()) return;
 
             if (error) {
               routingLogger.warn(
@@ -879,7 +938,7 @@ export function CentralRouteManager() {
             }
 
             console.warn("[RouteManager] Thread or corpus not found");
-            navigate("/404", { replace: true });
+            navigate(NOT_FOUND_PATH, { replace: true });
             return;
           }
 
@@ -896,7 +955,7 @@ export function CentralRouteManager() {
               },
               ...authQueryOptions("resolveLabelset"),
             });
-            if (authSessionEpochVar() !== authSessionEpoch) return;
+            if (!takeAnswer()) return;
 
             if (error) {
               console.error(
@@ -932,7 +991,7 @@ export function CentralRouteManager() {
             }
 
             console.warn("[RouteManager] Labelset not found");
-            navigate("/404", { replace: true });
+            navigate(NOT_FOUND_PATH, { replace: true });
             return;
           }
 
@@ -946,7 +1005,7 @@ export function CentralRouteManager() {
               variables: { slug: route.userSlug },
               ...authQueryOptions("resolveUser"),
             });
-            if (authSessionEpochVar() !== authSessionEpoch) return;
+            if (!takeAnswer()) return;
 
             if (error) {
               console.error(
@@ -1002,12 +1061,12 @@ export function CentralRouteManager() {
 
           // Invalid route configuration
           console.warn("[RouteManager] Invalid route configuration:", route);
-          navigate("/404", { replace: true });
+          navigate(NOT_FOUND_PATH, { replace: true });
         });
 
         performanceMonitor.endMetric(metricKey, { success: true });
       } catch (error) {
-        if (authSessionEpochVar() !== authSessionEpoch) return;
+        if (!takeAnswer()) return;
         console.error("[RouteManager] Resolution failed:", error);
         performanceMonitor.endMetric(metricKey, { success: false });
         routeError(error as Error);
@@ -1247,6 +1306,8 @@ export function CentralRouteManager() {
 
   useEffect(() => {
     if (!corpus && !document && !extract) return;
+    // Otherwise a link from one page to another would lead back to the first.
+    if (currentRequest.current !== answeredRequest.current) return;
 
     // IMPORTANT: Don't redirect if we're on a browse route
     // This prevents race conditions where reactive vars haven't been cleared yet

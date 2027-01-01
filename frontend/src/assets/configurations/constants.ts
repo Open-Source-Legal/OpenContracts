@@ -1138,6 +1138,11 @@ export const WANTED_AUTHORITIES_MAX_ROWS = 5;
 export const AUTOMATION_CREDENTIAL_DEFAULT_DAYS = 30;
 export const AUTOMATION_CREDENTIAL_NAME_MAX_LENGTH = 100;
 
+/** The password form. With Auth0, this path leads to the start page. */
+export const LOGIN_PATH = "/login";
+/** Where CentralRouteManager sends visitors from a page that it cannot find. */
+export const NOT_FOUND_PATH = "/404";
+
 /** The `message` a mutation returns when it did everything asked; anything
  * else on an `ok` result reports a partial outcome worth showing. */
 export const MUTATION_SUCCESS_MESSAGE = "Success";

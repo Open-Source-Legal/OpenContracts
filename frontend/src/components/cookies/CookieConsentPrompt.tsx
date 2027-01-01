@@ -1,7 +1,8 @@
 import { useEffect } from "react";
 import { useReactiveVar } from "@apollo/client";
-import { useMatch, useNavigate } from "react-router-dom";
+import { useMatch } from "react-router-dom";
 
+import { LOGIN_PATH } from "../../assets/configurations/constants";
 import {
   authStatusVar,
   authToken,
@@ -11,8 +12,6 @@ import {
 import { useAuthLogin } from "../../hooks/useAuthLogin";
 import { useEnv } from "../hooks/UseEnv";
 import { CookieConsentDialog, isAcceptanceRemembered } from "./CookieConsent";
-
-const LOGIN_PATH = "/login";
 
 /**
  * Asks for consent unless this browser or the signed-in account has accepted.
@@ -30,8 +29,7 @@ export const CookieConsentPrompt = () => {
   const hasToken = Boolean(useReactiveVar(authToken));
   const isSignedOut = status === "ANONYMOUS" && !hasToken;
   const onLoginPage = useMatch(LOGIN_PATH) !== null;
-  const navigate = useNavigate();
-  const { doLogin } = useAuthLogin();
+  const { doLogin, openLoginPage } = useAuthLogin();
 
   useEffect(() => {
     const mustAsk =
@@ -50,6 +48,6 @@ export const CookieConsentPrompt = () => {
 
   if (!visible) return null;
   const canSignIn = isSignedOut && !REACT_APP_LOCAL_INSTALL;
-  const signIn = REACT_APP_USE_AUTH0 ? doLogin : () => navigate(LOGIN_PATH);
+  const signIn = REACT_APP_USE_AUTH0 ? doLogin : openLoginPage;
   return <CookieConsentDialog onSignIn={canSignIn ? signIn : undefined} />;
 };

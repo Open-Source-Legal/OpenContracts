@@ -578,6 +578,16 @@ if (lastProcessedPath.current === currentPath) {
 lastProcessedPath.current = currentPath;
 ```
 
+**Late answers**: an answer is ignored if the visitor has left its page or the
+session has changed (`takeAnswer`). Until the lookup of a page is answered, the
+open entities are still those of the page before, so Phase 3 does not redirect. A
+failed session check that can be retried starts no lookup.
+
+**Pages that cannot be found** lead to `/404`. Its navigation state keeps their
+address, so that signing in there can return to it (`useAuthLogin`). When this
+manager or `updateAnnotationDisplayParams` changes only the query of a page, its
+navigation state is kept.
+
 **Apollo Cache**:
 ```typescript
 fetchPolicy: "cache-first"

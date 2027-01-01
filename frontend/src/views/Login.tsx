@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from "react";
 import styled from "styled-components";
-import { useNavigate } from "react-router-dom";
+import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { useMutation } from "@apollo/client";
 import { userObj, authStatusVar, backendUserObj } from "../graphql/cache";
 import {
@@ -12,6 +12,7 @@ import { toast } from "react-toastify";
 import { User, Lock } from "lucide-react";
 import { CiteMark } from "../components/brand/CiteMark";
 import { CiteWordmark } from "../components/brand/CiteWordmark";
+import { safeReturnTo } from "../utils/authRedirect";
 import { saveLocalAuthSession } from "../utils/localAuthSession";
 import { beginAuthSession, getAuthSessionEpoch } from "../utils/authSession";
 import { useCacheManager } from "../hooks/useCacheManager";
@@ -122,6 +123,10 @@ export const Login = () => {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const navigate = useNavigate();
+  // The browser's Forward leads here after a sign-in, which went one step back.
+  const [isSignedIn] = useState(() => authStatusVar() === "AUTHENTICATED");
+  // Set by useAuthLogin. Absent when the visitor opened this page directly.
+  const { returnsToPrevious, returnTo } = useLocation().state ?? {};
   const loginEpoch = useRef(getAuthSessionEpoch());
   const mounted = useRef(true);
   useEffect(() => {
@@ -162,7 +167,10 @@ export const Login = () => {
       userObj(data.tokenAuth.user);
       authStatusVar("AUTHENTICATED");
 
-      navigate("/");
+      // Leave no login form behind the page, where "Go back" would show it.
+      if (returnsToPrevious) navigate(-1);
+      else if (returnTo) navigate(safeReturnTo(returnTo), { replace: true });
+      else navigate("/");
     },
     onError: () =>
       toast.error(
@@ -177,6 +185,7 @@ export const Login = () => {
     void tryLogin({ variables: { username, password } }).catch(() => {});
   };
 
+  if (isSignedIn) return <Navigate to="/" replace />;
   return (
     <PageWrapper>
       <LoginCard>

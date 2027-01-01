@@ -42,6 +42,7 @@ export interface LoginOutputs {
       email: string;
       name: string;
       username: string;
+      slug: string;
       // Nullable per schema; login is always self-view so value is defined here.
       isUsageCapped: Maybe<boolean>;
       isSuperuser: boolean;
@@ -61,6 +62,7 @@ export const LOGIN_MUTATION = gql`
         email
         name
         username
+        slug
         isUsageCapped
         isSuperuser
         cookieConsentAccepted

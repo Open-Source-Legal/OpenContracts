@@ -107,6 +107,7 @@ export const NavMenu = () => {
     isActive,
     requestLogout,
     doLogin,
+    openLoginPage,
   } = useNavMenu();
   const navigate = useNavigate();
   const { width } = useWindowDimensions();
@@ -146,7 +147,7 @@ export const NavMenu = () => {
   }));
 
   // Login button for unauthenticated users (rendered on right side via actions prop)
-  const handleLogin = REACT_APP_USE_AUTH0 ? doLogin : () => navigate("/login");
+  const handleLogin = REACT_APP_USE_AUTH0 ? doLogin : openLoginPage;
 
   // Build user menu items
   const userMenuItems: UserMenuItem[] = user
