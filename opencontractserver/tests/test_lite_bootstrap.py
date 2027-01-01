@@ -27,6 +27,7 @@ from django.core.management import CommandError, call_command
 from django.db import connection, connections
 from django.db.migrations.loader import MigrationLoader
 from django.db.migrations.recorder import MigrationRecorder
+from django.db.transaction import TransactionManagementError
 from django.db.utils import ConnectionHandler
 from django.test import SimpleTestCase, TestCase, override_settings
 
@@ -44,6 +45,7 @@ from opencontractserver.lite.apps import LiteConfig
 from opencontractserver.lite.db.schema import DatabaseSchemaEditor, _is_postgres_only
 from opencontractserver.lite.instance import DataDirectoryInUse, lock_data_directory
 from opencontractserver.lite.management.commands import lite_bootstrap, run_lite
+from opencontractserver.shared import db_utils
 from opencontractserver.shared.db_portability import PostgresRunSQL
 from opencontractserver.users.models import Installation
 from opencontractserver.worker_uploads import upload_recovery
@@ -656,6 +658,14 @@ class LiteSchemaEditorOperationTests(SimpleTestCase):
 class AdmissionLockTests(SimpleTestCase):
     def test_no_advisory_lock_outside_postgresql(self):
         fake_connection = mock.Mock(vendor="sqlite")
-        with mock.patch.object(upload_recovery, "connection", fake_connection):
+        with mock.patch.object(db_utils, "connection", fake_connection):
             upload_recovery._admission_lock(mock.Mock(), "key")
         fake_connection.cursor.assert_not_called()
+
+    def test_a_name_is_held_in_a_transaction_only(self):
+        for vendor in ("sqlite", "postgresql"):
+            outside = mock.Mock(vendor=vendor, in_atomic_block=False)
+            with mock.patch.object(db_utils, "connection", outside):
+                with self.assertRaises(TransactionManagementError):
+                    db_utils.hold("key")
+            outside.cursor.assert_not_called()

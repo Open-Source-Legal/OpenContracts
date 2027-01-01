@@ -441,9 +441,9 @@ class CorpusIntelligenceSetupService(BaseService):
 
         The action keeps the per-document profile (type / counterparty / effective
         date / value) growing as documents arrive: each upload appends only the
-        new document's cells to one accumulating Extract — ``process_corpus_action``
-        ``get_or_create``s by ``(corpus, fieldset, corpus_action)`` and never
-        spawns a fresh extract or recomputes existing rows. The backfill below
+        new document's cells to one accumulating Extract
+        (``ExtractService.for_action``) and never spawns a fresh extract or
+        recomputes existing rows. The backfill below
         runs only while that extract has no cells yet, so a freshly-set-up corpus
         profiles its initial batch once and re-running setup is a no-op.
 
@@ -465,7 +465,8 @@ class CorpusIntelligenceSetupService(BaseService):
             PROFILE_ACTION_NAME,
             get_or_create_default_profile_fieldset,
         )
-        from opencontractserver.extracts.models import Datacell, Extract
+        from opencontractserver.extracts.models import Datacell
+        from opencontractserver.extracts.services import ExtractService
         from opencontractserver.shared.services.authorization.corpus_actions import (
             can_manage,
             can_start,
@@ -504,55 +505,46 @@ class CorpusIntelligenceSetupService(BaseService):
             if action.disabled or not can_start(user, action):
                 return
 
-            # The single accumulating extract — keyed on
-            # ``(corpus, fieldset, corpus_action)``, the same canonical key
-            # ``process_corpus_action`` uses, so the add_document action appends
-            # new documents' cells into THIS extract rather than a new one.
-            # ``name`` and ``creator`` are in ``defaults`` (NOT lookup fields):
-            # the name embeds the mutable ``corpus.title`` and the creator differs
-            # between the setup admin and later document-adders, so keying on
-            # either would fork a second accumulating extract.
-            extract, extract_created = Extract.objects.get_or_create(
-                corpus=corpus,
-                fieldset=fieldset,
-                corpus_action=action,
-                defaults={
-                    "name": f"Action {action.name} for {corpus.title}",
-                    "creator": user,
-                },
-            )
-            if extract_created:
-                set_permissions_for_obj_to_user(
-                    user,
-                    extract,
-                    [PermissionTypes.CRUD],
-                    is_new=True,
+            with transaction.atomic():
+                # ``process_corpus_action`` finds the same one, so the add_document
+                # action appends new documents' cells to THIS extract.
+                extract, extract_created = ExtractService.for_action(
+                    action, corpus, fieldset, user.pk
                 )
+                if extract_created:
+                    set_permissions_for_obj_to_user(
+                        user,
+                        extract,
+                        [PermissionTypes.CRUD],
+                        is_new=True,
+                    )
 
-            elif not cls.user_has(extract, user, PermissionTypes.UPDATE):
-                return
+                elif not cls.user_has(extract, user, PermissionTypes.UPDATE):
+                    return
 
-            # One-time backfill of the documents already in the corpus. New docs
-            # added later flow through the add_document action, not here, so we
-            # never recompute existing rows.
-            if Datacell.objects.filter(extract=extract).exists():
-                return
-            # MIN(document, corpus): the cell worker refuses documents the
-            # extract's runner cannot read, so a corpus-as-gate backfill would
-            # only add rows that fail.
-            docs = list(
-                CorpusDocumentService.get_corpus_documents_visible_to_user(user, corpus)
-            )
-            if not docs:
-                return
-            extract.documents.add(*docs)
-            extract.started = timezone.now()
-            extract.finished = None
-            extract.save(update_fields=["started", "finished", "modified"])
+                # One-time backfill of the documents already in the corpus. New docs
+                # added later flow through the add_document action, not here, so we
+                # never recompute existing rows.
+                if Datacell.objects.filter(extract=extract).exists():
+                    return
+                # MIN(document, corpus): the cell worker refuses documents the
+                # extract's runner cannot read, so a corpus-as-gate backfill would
+                # only add rows that fail.
+                docs = list(
+                    CorpusDocumentService.get_corpus_documents_visible_to_user(
+                        user, corpus
+                    )
+                )
+                if not docs:
+                    return
+                extract.documents.add(*docs)
+                extract.started = timezone.now()
+                extract.finished = None
+                extract.save(update_fields=["started", "finished", "modified"])
 
-            extract_id = extract.id
-            user_id = user.id
-            transaction.on_commit(lambda: run_extract.delay(extract_id, user_id))
+                extract_id = extract.id
+                user_id = user.id
+                transaction.on_commit(lambda: run_extract.delay(extract_id, user_id))
         except Exception:
             logger.exception(
                 "Intelligence setup: structured profile setup failed for corpus %s",

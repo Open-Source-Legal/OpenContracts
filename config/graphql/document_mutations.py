@@ -408,16 +408,17 @@ def _mutate_UploadDocument(payload_cls, root, info, **kwargs):
         # is GraphQL-only; the REST endpoint does not expose extract linking.
         if add_to_extract_id is not None:
             try:
-                extract = ExtractService.editable_for_documents(
-                    user, from_global_id(add_to_extract_id)[1]
-                )
-                if not ExtractService.filter_documents_in_scope(
-                    user,
-                    extract.corpus,
-                    Document.objects.filter(pk=document.pk),
-                ).exists():
-                    raise ValueError("The document is not in the extract's corpus")
-                extract.documents.add(document)
+                with transaction.atomic():
+                    extract = ExtractService.editable_for_documents(
+                        user, from_global_id(add_to_extract_id)[1]
+                    )
+                    if not ExtractService.filter_documents_in_scope(
+                        user,
+                        extract.corpus,
+                        Document.objects.filter(pk=document.pk),
+                    ).exists():
+                        raise ValueError("The document is not in the extract's corpus")
+                    extract.documents.add(document)
             except Exception as e:
                 message = f"Adding to extract failed due to error: {e}"
 

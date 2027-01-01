@@ -24,7 +24,8 @@ from opencontractserver.corpuses.models import (
     CorpusEngagementMetrics,
 )
 from opencontractserver.documents.models import Document, DocumentAnalysisRow
-from opencontractserver.extracts.models import Datacell, Extract
+from opencontractserver.extracts.models import Datacell
+from opencontractserver.extracts.services import ExtractService
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization.corpus_actions import (
     thread_in_scope,
@@ -291,21 +292,11 @@ def process_corpus_action(
         summary["executions_queued"] += len(executions)
 
         if action.fieldset:
-            extract_corpus = target
             tasks = []
 
             with transaction.atomic():
-                # Keyed on ``(corpus, fieldset, corpus_action)`` — the canonical
-                # accumulating-extract key shared with ``_setup_structured_profile``.
-                # Keep title and ownership changes out of the lookup.
-                extract, created = Extract.objects.get_or_create(
-                    corpus=extract_corpus,
-                    fieldset=action.fieldset,
-                    corpus_action=action,
-                    defaults={
-                        "name": f"Action {action.name} for {extract_corpus.title}",
-                        "creator_id": extract_owner_id,
-                    },
+                extract, created = ExtractService.for_action(
+                    action, target, action.fieldset, extract_owner_id
                 )
                 extract.started = timezone.now()
 

@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from functools import lru_cache
 from typing import Any, Self
 
 from django.db import connection
 from django.db.models import Expression, QuerySet
+from django.db.transaction import TransactionManagementError
 
 
 def without_tree_walk(rows: QuerySet) -> QuerySet:
@@ -28,6 +30,34 @@ def lock_current(row: Any) -> Any:
     """
     rows = type(row)._base_manager.select_for_update(no_key=True)
     return without_tree_walk(rows).get(pk=row.pk)
+
+
+def hold_row(rows: QuerySet) -> None:
+    """Lock the one row in ``rows``, if it is there, until the transaction ends.
+
+    For a row that stands for what belongs to it, and is not read or saved here. Others
+    can still refer to it.
+    """
+    rows = without_tree_walk(rows).select_for_update(no_key=True)
+    rows.values_list("pk").first()
+
+
+def hold(name: str) -> None:
+    """Hold ``name`` until the transaction ends. Whoever else asks for it waits.
+
+    For two changes that may not overlap, where locking a row would also stop
+    somebody else. Ask for it before anything else is locked.
+    """
+    if not connection.in_atomic_block:
+        raise TransactionManagementError("hold() lasts as long as a transaction.")
+    if connection.vendor != "postgresql":
+        return  # SQLite (lite profile) has one writer at a time.
+    digest = hashlib.sha256(name.encode()).digest()
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT pg_advisory_xact_lock(%s)",
+            [int.from_bytes(digest[:8], "big", signed=True)],
+        )
 
 
 def in_event_loop() -> bool:

@@ -26,7 +26,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import QuerySet
 
 from opencontractserver.corpuses.services.paths import CorpusPathService
-from opencontractserver.shared.db_utils import without_tree_walk
+from opencontractserver.shared.db_utils import hold_row
 from opencontractserver.shared.services.authorization import corpuses as access
 from opencontractserver.shared.services.authorization import may
 from opencontractserver.shared.services.authorization.ethical_walls import walled_rows
@@ -77,9 +77,7 @@ class FolderCRUDService(BaseService):
         """
         from opencontractserver.corpuses.models import Corpus
 
-        corpus = without_tree_walk(Corpus.objects.filter(pk=folder.corpus_id))
-        # Without the key, so that documents can still be filed in the corpus.
-        corpus.select_for_update(no_key=True).values_list("pk").first()
+        hold_row(Corpus.objects.filter(pk=folder.corpus_id))
         folder.refresh_from_db()
         # Where the folder was when it was loaded. ``get_path`` would go by that.
         for field in ("tree_depth", "tree_path", "tree_ordering"):
