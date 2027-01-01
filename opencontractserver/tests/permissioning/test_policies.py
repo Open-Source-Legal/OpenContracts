@@ -380,9 +380,9 @@ class PolicyCase(TestCase):
             for name, user in users.items():
                 with self.subTest(model=label, user=name), deciding():
                     held = rights(page, user)
-                    for row in page.all():
-                        checked = {verb for verb in VERBS if can(user, row, verb)}
-                        self.assertEqual(held[row.pk], checked)
+                    for each in page.all():
+                        checked = {verb for verb in VERBS if can(user, each, verb)}
+                        self.assertEqual(held[each.pk], checked)
                     for action in (P.READ, P.UPDATE, P.CRUD):
                         found = allowed(page, user, action).values_list("pk", flat=True)
                         expected = {
