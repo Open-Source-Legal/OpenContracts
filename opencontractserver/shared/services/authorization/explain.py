@@ -186,8 +186,7 @@ def _own_rights(user, row, action) -> tuple[list[str], bool]:
     if user.is_authenticated:
         if getattr(row, "creator_id", None) == user.pk:
             return [*reasons, "the user created it"], True
-        grants = _grants(user, row) if policy_for(type(row)).grants else {}
-        for source, held in sorted(grants.items()):
+        for source, held in sorted(_grants(user, row).items()):
             names = ", ".join(sorted(action.value for action in held))
             reasons.append(f"{source} gives {names}")
             needed -= held

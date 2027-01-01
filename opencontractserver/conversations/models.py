@@ -994,22 +994,6 @@ class UserReputation(BaseOCModel):
         return f"{self.user.username} - {corpus_name}: {self.reputation_score}"
 
 
-class UserReputationUserObjectPermission(UserObjectPermissionBase):
-    """Permissions for UserReputation objects at the user level."""
-
-    content_object = django.db.models.ForeignKey(
-        "UserReputation", on_delete=django.db.models.CASCADE
-    )
-
-
-class UserReputationGroupObjectPermission(GroupObjectPermissionBase):
-    """Permissions for UserReputation objects at the group level."""
-
-    content_object = django.db.models.ForeignKey(
-        "UserReputation", on_delete=django.db.models.CASCADE
-    )
-
-
 # --------------------------------------------------------------------------- #
 # Moderation System Models
 # --------------------------------------------------------------------------- #
@@ -1080,22 +1064,6 @@ class CorpusModerator(BaseOCModel):
 
     def __str__(self) -> str:
         return f"{self.user.username} - Moderator of {self.corpus.title}"
-
-
-class CorpusModeratorUserObjectPermission(UserObjectPermissionBase):
-    """Permissions for CorpusModerator objects at the user level."""
-
-    content_object = django.db.models.ForeignKey(
-        "CorpusModerator", on_delete=django.db.models.CASCADE
-    )
-
-
-class CorpusModeratorGroupObjectPermission(GroupObjectPermissionBase):
-    """Permissions for CorpusModerator objects at the group level."""
-
-    content_object = django.db.models.ForeignKey(
-        "CorpusModerator", on_delete=django.db.models.CASCADE
-    )
 
 
 class ModerationActionType(models.TextChoices):
@@ -1208,22 +1176,6 @@ def record_moderation(
             reason=reason,
             creator=moderator,
         )
-
-
-class ModerationActionUserObjectPermission(UserObjectPermissionBase):
-    """Permissions for ModerationAction objects at the user level."""
-
-    content_object = django.db.models.ForeignKey(
-        "ModerationAction", on_delete=django.db.models.CASCADE
-    )
-
-
-class ModerationActionGroupObjectPermission(GroupObjectPermissionBase):
-    """Permissions for ModerationAction objects at the group level."""
-
-    content_object = django.db.models.ForeignKey(
-        "ModerationAction", on_delete=django.db.models.CASCADE
-    )
 
 
 # --------------------------------------------------------------------------- #

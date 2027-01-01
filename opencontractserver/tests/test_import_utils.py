@@ -266,13 +266,13 @@ class TestImportAnnotationsPermissionInvariants(TestCase):
     """Lock in the invariants that allow ``import_annotations`` to skip
     per-annotation guardian writes.
 
-    ``AnnotationUserObjectPermission`` rows are NOT consulted by:
+    An annotation has no grants of its own. They are not consulted by:
         * ``AnnotationQuerySet.visible_to_user`` (uses doc/corpus + structural + creator)
         * ``AnnotationService._compute_effective_permissions`` (doc/corpus only)
         * ``user_can`` for annotations (delegates to optimizer)
 
-    These tests exist so any future regression that re-introduces a
-    consumer of those rows gets caught immediately — without these
+    These tests exist so any future regression that re-introduces
+    such grants gets caught immediately — without these
     tests, ``import_annotations`` could silently start producing wrong
     visibility for non-creator readers.
     """
@@ -382,7 +382,7 @@ class TestImportAnnotationsPermissionInvariants(TestCase):
         The collaborator was granted ``read_document`` and ``read_corpus``
         but explicitly NOT any annotation-level guardian rows. They must
         still see the annotations (because the optimizer derives perms
-        from doc+corpus, not from ``AnnotationUserObjectPermission``).
+        from doc+corpus, not from a grant on the annotation).
         """
         annots = self._ingest(self.private_doc, self.private_corpus, structural=False)
         visible = Annotation.objects.visible_to_user(self.collaborator)
@@ -425,7 +425,7 @@ class TestImportAnnotationsPermissionInvariants(TestCase):
 
     def test_user_can_uses_doc_corpus_for_annotations(self):
         """``user_can`` for annotations consults the optimizer (doc+corpus)
-        — not ``AnnotationUserObjectPermission``.
+        — not a grant on the annotation.
         """
         from opencontractserver.types.enums import PermissionTypes
 
@@ -441,46 +441,3 @@ class TestImportAnnotationsPermissionInvariants(TestCase):
             # access, 2026-05): with no doc/corpus grant on this private
             # annotation it reads exactly like the outsider — i.e. cannot.
             self.assertFalse(a.user_can(self.superuser, PermissionTypes.READ))
-
-    def test_no_per_annotation_guardian_rows_are_required(self):
-        """The annotation-level guardian table can be empty without
-        affecting visibility outcomes.
-
-        After this test passes, ``import_annotations`` is free to skip
-        the per-annotation ``set_permissions_for_obj_to_user`` call —
-        the annotations remain visible to readers who have doc+corpus
-        access. We assert this by clearing any guardian rows that the
-        ingest loop wrote and re-running visibility checks.
-        """
-        from opencontractserver.annotations.models import (
-            AnnotationUserObjectPermission,
-        )
-        from opencontractserver.types.enums import PermissionTypes
-
-        annots = list(
-            self._ingest(self.private_doc, self.private_corpus, structural=False)
-        )
-        # Clear any per-annotation guardian rows that the import wrote.
-        AnnotationUserObjectPermission.objects.filter(
-            content_object__in=annots
-        ).delete()
-
-        # Visibility and perm checks must still resolve correctly via doc+corpus.
-        for a in annots:
-            self.assertIn(
-                a,
-                Annotation.objects.visible_to_user(self.creator),
-                "Creator must still see their annotation without per-row perms.",
-            )
-            self.assertIn(
-                a,
-                Annotation.objects.visible_to_user(self.collaborator),
-                "Collaborator must still see annotation via doc/corpus perms.",
-            )
-            self.assertNotIn(
-                a,
-                Annotation.objects.visible_to_user(self.outsider),
-                "Outsider must still be blocked via doc/corpus perms.",
-            )
-            self.assertTrue(a.user_can(self.collaborator, PermissionTypes.READ))
-            self.assertFalse(a.user_can(self.outsider, PermissionTypes.READ))

@@ -586,8 +586,9 @@ Write grants with `utils/permissioning.py::set_permissions_for_obj_to_user`. It
 **replaces** the grants of that user on that object, in one transaction, and discards
 what has been remembered. The admin forms and changes to group membership do the same.
 For a model whose rule reads no grants, such as an annotation or a label, it writes
-nothing (`policies.py::takes_grants`). `python manage.py remove_unread_grants` deletes
-what earlier versions wrote there.
+nothing (`policies.py::takes_grants`). Such a model has no grant tables, so add them only
+along with a rule that reads them. `python manage.py remove_unread_grants` deletes what
+earlier versions wrote to the generic tables.
 Make direct writes to the grant tables inside
 `shared/grant_cache.py::permission_grant_change`.
 After changing the creator or the public flag of a loaded row, load it again before you

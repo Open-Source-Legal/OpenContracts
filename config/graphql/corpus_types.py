@@ -1946,15 +1946,8 @@ def _resolve_CorpusFolderType_children(root, info):
 def _resolve_CorpusFolderType_my_permissions(root, info):
     """Permissions are inherited from the parent corpus.
 
-    ``CorpusFolder`` rows never carry object-permission rows (see
-    ``opencontractserver/corpuses/models.py`` ``CorpusFolder`` class
-    docstring), so the default
-    :meth:`AnnotatePermissionsForReadMixin.resolve_my_permissions`
-    would burn two empty ``.filter()`` queries per folder against
-    ``corpusfolderuserobjectpermission_set`` and
-    ``corpusfoldergroupobjectpermission_set`` — a ``2N`` fan-out on the
-    folder-list view. Resolve once per ``(corpus, user)`` per request
-    by delegating to the parent corpus's resolver and translating the
+    A folder has no grants of its own. Resolve once per ``(corpus, user)`` per
+    request by delegating to the parent corpus's resolver and translating the
     permission strings.
     """
     context = info.context

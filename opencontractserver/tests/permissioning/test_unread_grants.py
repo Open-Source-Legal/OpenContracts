@@ -23,11 +23,7 @@ from opencontractserver.annotations.models import (
 from opencontractserver.shared.admin import GuardedModelAdmin
 from opencontractserver.shared.services.authorization.actions import VERBS
 from opencontractserver.shared.services.authorization.explain import explain_access
-from opencontractserver.shared.services.authorization.policies import (
-    POLICIES,
-    can,
-    takes_grants,
-)
+from opencontractserver.shared.services.authorization.policies import can, takes_grants
 from opencontractserver.shared.services.authorization.standard import grant_table
 from opencontractserver.tests.helpers import execute_as
 from opencontractserver.tests.permissioning.test_policies import PolicyCase
@@ -51,12 +47,8 @@ def grant_everything(user, row) -> None:
 
 
 def unread_rows() -> int:
-    tables = [UserObjectPermission, GroupObjectPermission]
-    for label in POLICIES:
-        model = apps.get_model(label)
-        if not takes_grants(model):
-            tables += [grant_table(model), grant_table(model, groups=True)]
-    return sum(table._default_manager.count() for table in tables if table is not None)
+    """Those in the generic tables. Only what takes grants has tables of its own."""
+    return UserObjectPermission.objects.count() + GroupObjectPermission.objects.count()
 
 
 class UnreadGrantTests(PolicyCase):
@@ -85,11 +77,10 @@ class UnreadGrantTests(PolicyCase):
                 if self.rights(label) != before:
                     counting.add(label)
                 transaction.set_rollback(True)
-        # An agent of a corpus answers for the corpus. One without a corpus is granted.
         expected = {
             label for label, row in self.rows.items() if takes_grants(type(row))
         }
-        self.assertEqual(counting, expected - {"agents.agentconfiguration"})
+        self.assertEqual(counting, expected)
 
     def test_the_admin_site_offers_grants_only_where_they_count(self):
         for model, page in admin.site._registry.items():

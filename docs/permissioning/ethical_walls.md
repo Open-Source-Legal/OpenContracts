@@ -289,7 +289,8 @@ access, when, for which user or group, and on which object, and what people were
 - every permission that is granted or revoked. Saving the same grants again records
   nothing. A new version of a document records the grants it takes over. Grants that go
   because their object or holder is deleted are not recorded, and neither are those that
-  `remove_unread_grants` or `corpuses.0064` deletes, which never counted;
+  `remove_unread_grants`, `corpuses.0064` or the migrations `drop_unread_grant_tables`
+  delete, which did not count;
 - every corpus, extract, analysis, schema, analyzer, agent and corpus group that is made
   public or private (`made_public`, `made_private`), also along with a corpus. So is a
   document or version that is uploaded as public into a private corpus or none. The

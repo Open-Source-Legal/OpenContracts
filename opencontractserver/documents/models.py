@@ -1018,20 +1018,6 @@ class DocumentPath(TreeNode, BaseOCModel):
         return f"DocumentPath(doc={self.document_id}, path={self.path}, v{self.version_number}, {status}, {current})"
 
 
-# Model for Django Walls permissions
-class DocumentPathUserObjectPermission(UserObjectPermissionBase):
-    content_object = django.db.models.ForeignKey(
-        "DocumentPath", on_delete=django.db.models.CASCADE
-    )
-
-
-# Model for Django Walls permissions
-class DocumentPathGroupObjectPermission(GroupObjectPermissionBase):
-    content_object = django.db.models.ForeignKey(
-        "DocumentPath", on_delete=django.db.models.CASCADE
-    )
-
-
 # -------------------- DocumentSummaryRevision -------------------- #
 
 

@@ -48,7 +48,8 @@ Three things made it worth replacing:
   `django-walls` in place of django-guardian.
 - The 64 permission tables are untouched. The Walls base classes have the same
   fields and constraints as guardian's, so `makemigrations` reports nothing for
-  them.
+  them. The release after 4.0.0 drops the 18 that no access rule reads
+  (migrations `drop_unread_grant_tables` in six apps).
 - `walls.0001` creates the Walls tables. `walls.0002` copies any rows from
   guardian's two generic tables. No OpenContracts access rule reads these
   generic grants. `python manage.py remove_unread_grants` deletes the
@@ -99,6 +100,21 @@ Model-level rights on guardian's own tables (such as
 screen asks for them.
 
 ### Rolling back
+
+#### First, for every earlier release
+
+4.0.0 and older look in 18 grant tables that are gone since. Without them, deleting a
+user, an annotation, a note, a folder or an agent fails. Make them again, with the
+current release's image and before you deploy the older one:
+
+```bash
+for target in "users 0036" "documents 0049" "corpuses 0066" "annotations 0112" "conversations 0020" "agents 0021"; do
+  docker compose -f production.yml run --rm django python manage.py migrate $target
+done
+```
+
+They come back empty. 4.0.0 never looks at their contents. Older releases did for some
+of them, so restore those grants from your backup if you go back that far.
 
 #### To an earlier release that uses Walls
 
