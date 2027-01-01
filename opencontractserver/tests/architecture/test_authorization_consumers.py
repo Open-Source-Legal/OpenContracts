@@ -316,7 +316,6 @@ GRANT_TABLES = {"walls.models"}
 HOLDS_PRIMITIVES = {
     # What the policies are built on, and what everybody else asks.
     "opencontractserver/shared/Managers.py",
-    "opencontractserver/shared/user_can_mixin.py",
     "opencontractserver/shared/services/base.py",
     "opencontractserver/utils/permissioning.py",
     # The audit trail, and who wrote it.

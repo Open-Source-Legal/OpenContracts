@@ -104,7 +104,7 @@ from opencontractserver.shared.services.authorization.standard import (
     readable_rows,
 )
 from opencontractserver.shared.services.base import BaseService
-from opencontractserver.tests.helpers import execute_as
+from opencontractserver.tests.helpers import execute_as, shown_rights
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import Assignment, UserExport, UserImport
 from opencontractserver.utils.ids import to_global_id
@@ -905,8 +905,9 @@ class DocumentLinkFlagTests(PolicyCase):
     """``myPermissions`` of a relationship says what the mutations allow."""
 
     def flags(self, user, pk):
-        row = DocumentRelationshipService.get_visible_relationships(user).get(pk=pk)
-        return [row._can_read, row._can_create, row._can_update, row._can_delete]
+        rows = DocumentRelationshipService.get_visible_relationships(user)
+        held = shown_rights(rows.filter(pk=pk), user)[pk]
+        return [each in held for each in (P.READ, P.CREATE, P.UPDATE, P.DELETE)]
 
     def test_flags_agree_with_checks(self):
         link = self.former_rows["documents.documentrelationship"]

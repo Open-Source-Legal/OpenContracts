@@ -88,6 +88,7 @@ from config.graphql import worker_queries as _worker_queries
 from config.graphql import worker_types as _worker_types
 from config.graphql.automation import AutomationScopeExtension
 from config.graphql.core.mutations import ForgetAccess, NameTheField
+from config.graphql.core.pages import list_as_pages
 from config.graphql.security import DepthLimitValidationRule, DisableIntrospection
 
 _query_ns: dict[str, Any] = {}
@@ -236,3 +237,4 @@ schema = strawberry.Schema(
     types=_extra_types,
     extensions=_extensions,
 )
+list_as_pages(schema._schema)

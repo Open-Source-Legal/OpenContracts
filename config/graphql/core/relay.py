@@ -500,7 +500,7 @@ def _page_from_the_front(rows: QuerySet, start: int, size: int) -> ConnectionVal
             connection.set_length(start + len(found))
         return [
             EdgeValue(node=value, cursor=offset_to_cursor(start + index))
-            for index, value in enumerate(as_page(found[:size]))
+            for index, value in enumerate(as_page(found[:size], rows))
         ]
 
     def build_page_info() -> PageInfo:
@@ -600,7 +600,7 @@ def resolve_connection_from_iterable(
     def load_edges() -> list[EdgeValue]:
         return [
             EdgeValue(node=value, cursor=offset_to_cursor(start_offset + index))
-            for index, value in enumerate(as_page(window))
+            for index, value in enumerate(as_page(window, iterable))
         ]
 
     def build_page_info() -> PageInfo:

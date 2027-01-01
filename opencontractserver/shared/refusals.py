@@ -522,6 +522,7 @@ def _behind_a_wall(refusals: list[_Refusal], people: dict[Any, Any]) -> set[_Ref
     from opencontractserver.shared.services.authorization.ethical_walls import (
         rows_behind_walls,
     )
+    from opencontractserver.shared.services.authorization.policies import parents_of
 
     actions = {verb: action for action, verb in VERBS.items()}
     actions["crud"] = PermissionTypes.CRUD
@@ -534,7 +535,9 @@ def _behind_a_wall(refusals: list[_Refusal], people: dict[Any, Any]) -> set[_Ref
                 if each.permission == permission and each.pk is not None
             ]
             action = actions.get(permission.partition("_")[0], PermissionTypes.READ)
-            walled = rows_behind_walls(model, people.get(user_id), action)
+            walled = rows_behind_walls(
+                model, people.get(user_id), action, parents_of(model)
+            )
             hidden = _keys(walled, {each.pk for each in alike})
             behind |= {each for each in alike if each.pk in hidden}
     return behind

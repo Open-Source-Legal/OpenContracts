@@ -1,0 +1,498 @@
+"""One answer about what somebody may do with a row, however it was listed or asked."""
+
+from types import SimpleNamespace
+from typing import Any, ClassVar
+
+from django.contrib.auth.models import AnonymousUser
+from django.db import connection, transaction
+from django.db.models import BooleanField, Count, ExpressionWrapper, Q
+from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
+from graphql import (
+    GraphQLField,
+    GraphQLList,
+    GraphQLNonNull,
+    GraphQLObjectType,
+    GraphQLSchema,
+    GraphQLString,
+)
+from walls import barriers
+
+from config.graphql.core.pages import is_listed, list_as_pages, listed_with
+from config.graphql.core.permissions import resolve_my_permissions
+from opencontractserver.analyzer.models import Analysis
+from opencontractserver.annotations.models import (
+    Annotation,
+    Relationship,
+    StructuralAnnotationSet,
+)
+from opencontractserver.annotations.services import (
+    AnnotationService,
+    RelationshipService,
+)
+from opencontractserver.corpuses.models import Corpus, CorpusFolder
+from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.extracts.models import Extract
+from opencontractserver.shared.db_utils import CompiledOnce
+from opencontractserver.shared.request_memo import answering, deciding
+from opencontractserver.shared.services.authorization.actions import VERBS
+from opencontractserver.shared.services.authorization.checked import (
+    checked,
+    is_checked,
+    person,
+    readable_by,
+)
+from opencontractserver.shared.services.authorization.policies import POLICIES, can
+from opencontractserver.shared.services.authorization.standard import grant_ids
+from opencontractserver.shared.services.base import BaseService
+from opencontractserver.tests.helpers import execute_as, shown_rights
+from opencontractserver.tests.permissioning.test_policies import PolicyCase
+from opencontractserver.types.enums import PermissionTypes as P
+from opencontractserver.users.models import User
+from opencontractserver.utils.ids import to_global_id
+from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
+
+
+class OneAnswerTests(PolicyCase):
+    def assert_every_way_to_ask_agrees(self, *actions: P):
+        """A query, a page of rows and a single row, for every model and action."""
+        for label in POLICIES:
+            rows = [each[label] for each in (self.rows, self.former_rows)]
+            model = type(rows[0])
+            stored = model._default_manager.filter(pk__in=[row.pk for row in rows])
+            for name in ("owner", "colleague", "former", "superuser", "visitor"):
+                user = self.users()[name]
+                with deciding():  # One by one, and nothing of it is left for the others.
+                    expected = {
+                        action: {
+                            row.pk for row in stored.all() if can(user, row, action)
+                        }
+                        for action in VERBS
+                    }
+                held = BaseService.rights(stored, user)
+                for action in actions:
+                    pks = expected[action]
+                    with self.subTest(model=label, user=name, action=action):
+                        with deciding():
+                            listed = BaseService.allowed(stored, user, action)
+                            self.assertEqual({row.pk for row in listed}, pks)
+                        self.assertEqual(
+                            {pk for pk, may in held.items() if action in may}, pks
+                        )
+
+    def test_for_people_with_grants(self):
+        everything: list[Any] = [self.corpus, *self.documents]
+        for row in everything:
+            set_permissions_for_obj_to_user(self.colleague, row, [P.READ, P.UPDATE])
+            set_permissions_for_obj_to_user(self.former, row, [P.CRUD])
+        self.assert_every_way_to_ask_agrees(*VERBS)
+
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_behind_walls(self):
+        set_permissions_for_obj_to_user(self.colleague, self.corpus, [P.CRUD])
+        barriers.hold(
+            "Hold",
+            objects=[self.documents[0], self.rows["annotations.labelset"]],
+            permissions=["documents.update_document", "annotations.update_labelset"],
+        )
+        barriers.screen(
+            "Folder", parties=[self.owner], objects=[self.rows["corpuses.corpusfolder"]]
+        )
+        self.assert_every_way_to_ask_agrees(P.READ, P.UPDATE)
+
+    def test_a_link_takes_the_right_to_all_three_parents(self):
+        link = self.rows["documents.documentrelationship"]
+        parents = [link.corpus, link.source_document, link.target_document]
+        links = type(link).objects.filter(pk=link.pk)
+        for lacking in (None, *parents):
+            with self.subTest(lacking=lacking), transaction.atomic():
+                for parent in parents:
+                    update = [] if parent == lacking else [P.UPDATE]
+                    set_permissions_for_obj_to_user(
+                        self.colleague, parent, [P.READ, *update]
+                    )
+                allowed = BaseService.allowed(links, self.colleague, P.UPDATE)
+                self.assertEqual(allowed.exists(), lacking is None)
+                self.assertEqual(
+                    can(self.colleague, links.get(), P.UPDATE), lacking is None
+                )
+                transaction.set_rollback(True)
+
+    def test_a_label_set_folder_and_link_take_one_query(self):
+        for label in (
+            "annotations.labelset",
+            "corpuses.corpusfolder",
+            "documents.documentrelationship",
+        ):
+            model = type(self.rows[label])
+            with self.subTest(label), CaptureQueriesContext(connection) as queries:
+                rows = BaseService.allowed(model.objects.all(), self.owner, P.UPDATE)
+                self.assertIn(self.rows[label], list(rows))
+            self.assertEqual(len(queries), 1)
+
+
+class MixedPageTests(PolicyCase):
+    """Annotations and relationships of every origin on one page. Each gets its own answer."""
+
+    parsed: ClassVar[list[Document]]
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        elsewhere = Corpus.objects.create(title="Elsewhere", creator=cls.owner)
+        first, second = cls.documents
+        third = Document.objects.create(title="Third", creator=cls.owner)
+        DocumentPath.objects.create(
+            document=third,
+            corpus=elsewhere,
+            creator=cls.owner,
+            path="/third",
+            version_number=1,
+            is_current=True,
+            is_deleted=False,
+        )
+
+        def share(row, *actions):
+            set_permissions_for_obj_to_user(cls.colleague, row, [P.READ, *actions])
+            return row
+
+        share(cls.corpus, P.UPDATE)
+        share(elsewhere, P.CRUD)
+        share(first, P.CRUD)
+        share(second, P.COMMENT)
+        share(third, P.CRUD)
+        made = {"creator": cls.owner}
+        analyzer = cls.rows["analyzer.analyzer"]
+        schema = cls.rows["extracts.fieldset"]
+        sources: list[dict[str, Any]] = [{}]
+        for actions in ([], [P.UPDATE]):
+            analysis = Analysis.objects.create(
+                analyzer=analyzer, analyzed_corpus=cls.corpus, **made
+            )
+            extract = Extract.objects.create(
+                name="Run", corpus=cls.corpus, fieldset=schema, **made
+            )
+            sources.append({"created_by_analysis": share(analysis, *actions)})
+            sources.append({"created_by_extract": share(extract, *actions)})
+        kinds = [
+            {"creator": creator, "document": document, "corpus": corpus, **source}
+            for creator in (cls.owner, cls.colleague)
+            for document, corpus in (
+                (first, cls.corpus),
+                (first, None),
+                (second, cls.corpus),
+                (third, elsewhere),
+            )
+            for source in sources
+        ]
+        kinds.append({"document": first, "structural": True, **made})
+        # The parser output of two more documents. Superusers correct it.
+        cls.parsed = []
+        for name in ("one", "two"):
+            layout = StructuralAnnotationSet.objects.create(content_hash=name, **made)
+            document = Document.objects.create(
+                title=name, structural_annotation_set=layout, is_public=True, **made
+            )
+            cls.parsed.append(document)
+            kinds.append({"structural_set": layout, "structural": True, **made})
+        for model in (Annotation, Relationship):
+            for kind in kinds:
+                model.objects.create(**kind)
+
+    def assert_each_gets_its_own_answer(self):
+        found: set[frozenset[P]] = set()
+        for model in (Annotation, Relationship):
+            for user in (self.owner, self.colleague, self.superuser):
+                with deciding():
+                    expected = {
+                        row.pk: frozenset(
+                            each for each in VERBS if can(user, row, each)
+                        )
+                        for row in model.objects.all()
+                    }
+                found.update(expected.values())
+                for order in ("pk", "-pk"):  # Each kind comes before the others once.
+                    with self.subTest(model=model, user=str(user), order=order):
+                        page = model.objects.order_by(order)
+                        self.assertEqual(BaseService.rights(page, user), expected)
+        return found
+
+    def test_each_row_gets_its_own_answer(self):
+        self.assertGreater(len(self.assert_each_gets_its_own_answer()), 4)
+
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_a_hold_on_one_document_leaves_the_others(self):
+        barriers.hold("Kept", [self.parsed[0]], ["documents.update_document"])
+        self.assert_each_gets_its_own_answer()
+
+
+class ListedRowsTests(PolicyCase):
+    def document_lists(self, user, **kwargs):
+        place = {"document_id": self.documents[0].pk, "corpus_id": self.corpus.pk}
+        return {
+            "annotations": AnnotationService.get_document_annotations(
+                user=user, **place, **kwargs
+            ),
+            "annotations of the corpus": AnnotationService.get_corpus_annotations(
+                self.corpus.pk, user
+            ),
+            "relationships": RelationshipService.get_document_relationships(
+                user=user, **place
+            ),
+        }
+
+    def test_a_list_says_that_its_rows_can_be_read(self):
+        """Then nobody asks for READ again, and the answers stay the same."""
+        for name, user in self.users().items():
+            lists = self.document_lists(user)
+            del lists["relationships"]  # Their service leaves it to the hook.
+            for listed, rows in lists.items():
+                with self.subTest(user=name, listed=listed):
+                    if rows.exists():
+                        self.assertEqual(readable_by(rows), person(user))
+                    self.assertEqual(
+                        BaseService.rights(rows, user, readable=True),
+                        BaseService.rights(rows, user),
+                    )
+
+    def test_a_list_without_a_corpus_says_no_such_thing(self):
+        Annotation.objects.create(
+            document=self.documents[0], structural=True, creator=self.owner
+        )
+        rows = AnnotationService.get_document_annotations(
+            document_id=self.documents[0].pk, user=self.owner
+        )
+        self.assertTrue(rows.exists())
+        self.assertTrue(is_checked(rows, self.owner))
+        self.assertIsNone(readable_by(rows))
+
+    def test_an_earlier_version_is_shown_and_not_changed(self):
+        DocumentPath.objects.filter(document=self.documents[0]).update(is_current=False)
+        Document.objects.filter(pk=self.documents[0].pk).update(is_current=False)
+        rows = self.document_lists(self.owner, check_current_version=False)[
+            "annotations"
+        ]
+        self.assertTrue(is_checked(rows, self.owner))
+        self.assertIsNone(readable_by(rows))
+        shown = shown_rights(rows, self.owner)
+        self.assertIn(self.rows["annotations.annotation"].pk, shown)
+        for held in shown.values():
+            self.assertEqual(held, {P.READ})
+
+    def test_the_mark_is_for_one_person(self):
+        rows = checked(Annotation.objects.all(), self.owner)
+        narrower = rows.filter(page=1).order_by("-pk").select_related("document")[:5]
+        for marked in (rows, narrower):
+            self.assertTrue(is_checked(marked, self.owner))
+            for other in (self.colleague, AnonymousUser(), None):
+                self.assertFalse(is_checked(marked, other))
+        others: tuple[Any, ...] = (Annotation.objects.all(), [], None)
+        for unmarked in others:
+            self.assertFalse(is_checked(unmarked, self.owner))
+            self.assertIsNone(readable_by(unmarked))
+        for_visitors = checked(Annotation.objects.all(), AnonymousUser())
+        self.assertTrue(is_checked(for_visitors, AnonymousUser()))
+        self.assertFalse(is_checked(for_visitors, self.owner))
+
+    def test_rows_that_are_added_are_not_marked(self):
+        mine = Annotation.objects.filter(creator=self.owner)
+        every = Annotation.objects.all()
+        rows = checked(mine, self.owner)
+        self.assertCountEqual(rows, mine)
+        self.assertEqual(rows.count(), mine.count())
+        for more in (rows | every, every | rows, rows ^ every, rows.union(every)):
+            self.assertFalse(is_checked(more, self.owner))
+        self.assertFalse(is_checked((rows | every).filter(page=1), self.owner))
+        self.assertCountEqual(rows | every, every)
+        self.assertTrue(is_checked(rows & every, self.owner))
+
+    def test_marking_leaves_the_original_alone(self):
+        rows = Annotation.objects.all()
+        checked(rows, self.owner)
+        self.assertFalse(is_checked(rows, self.owner))
+
+
+class MyPermissionsOfPartsTests(PolicyCase):
+    """Rows that follow a parent say what the mutations allow, like all others."""
+
+    def names(self, row, user) -> list[str]:
+        info = SimpleNamespace(context=SimpleNamespace(user=user))
+        return resolve_my_permissions(row, info)
+
+    def test_a_folder_follows_its_corpus(self):
+        folder = self.rows["corpuses.corpusfolder"]
+        update = [P.READ, P.UPDATE]
+        set_permissions_for_obj_to_user(self.former, self.corpus, update)
+        for user, expected in (
+            (self.owner, {"create", "read", "remove", "update"}),
+            (self.former, {"read", "update"}),
+            (self.colleague, {"read"}),
+            (self.stranger, set()),
+        ):
+            with self.subTest(user=str(user)):
+                self.assertEqual(
+                    self.names(CorpusFolder.objects.get(pk=folder.pk), user),
+                    sorted(f"{verb}_corpusfolder" for verb in expected),
+                )
+
+    def test_a_report_is_for_whoever_asked_for_it(self):
+        report = self.rows["research.researchreport"]
+        query = "query ($id: ID!) { researchReport(id: $id) { myPermissions } }"
+        gid = to_global_id("ResearchReportType", report.pk)
+        shown = execute_as(self.owner, query, id=gid)["researchReport"]
+        self.assertIn("read_researchreport", shown["myPermissions"])
+        self.assertEqual(self.names(report, self.stranger), [])
+
+    def test_history_takes_read_on_the_document_itself(self):
+        query = "query ($id: ID!, $in: ID!) { document(id: $id, corpusId: $in) { canViewHistory } }"
+        place = {
+            "id": to_global_id("DocumentType", self.documents[0].pk),
+            "in": to_global_id("CorpusType", self.corpus.pk),
+        }
+        for user, expected in ((self.owner, True), (self.colleague, False)):
+            shown = execute_as(user, query, **place)["document"]
+            self.assertEqual(shown["canViewHistory"], expected)
+        Document.objects.filter(pk=self.documents[0].pk).update(is_public=True)
+        shown = execute_as(self.colleague, query, **place)["document"]
+        self.assertTrue(shown["canViewHistory"])
+
+
+class PagesTests(PolicyCase):
+    def resolve(self, returned: Any, kind: Any = None) -> Any:
+        """What a field gives that returns ``returned``."""
+        row = GraphQLObjectType("Row", {"id": GraphQLField(GraphQLString)})
+        field = GraphQLField(
+            kind or GraphQLNonNull(GraphQLList(row)), resolve=lambda *_: returned
+        )
+        schema = GraphQLSchema(GraphQLObjectType("Query", {"rows": field}))
+        list_as_pages(schema)
+        assert schema.query_type is not None
+        resolve = schema.query_type.fields["rows"].resolve
+        assert resolve is not None
+        return resolve(None, None)
+
+    def test_rows_of_a_plain_list_are_a_page(self):
+        rows = Document.objects.order_by("pk")
+        for returned in (rows, list(rows), tuple(rows)):
+            found = self.resolve(returned)
+            self.assertEqual(found, list(rows))
+            self.assertEqual(listed_with(found[0]), found)
+
+    def test_a_part_of_a_page_stays_in_it(self):
+        page = self.resolve(Document.objects.order_by("pk"))
+        self.assertEqual(self.resolve(page[:1]), page[:1])
+        self.assertEqual(listed_with(page[0]), page)
+
+    def test_everything_else_is_left_alone(self):
+        self.assertIsNone(self.resolve(None))
+        numbers = iter([1, 2])
+        self.assertIs(self.resolve(numbers), numbers)
+        row = Document.objects.first()
+        names = self.resolve([row], GraphQLList(GraphQLString))
+        self.assertFalse(is_listed(names[0]))
+
+    def test_rows_of_a_list_share_their_queries(self):
+        """Fields that return a list, and not a connection."""
+        place = {"corpus": self.corpus, "creator": self.owner}
+        analysis = self.rows["analyzer.analysis"]
+        corpus = to_global_id("CorpusType", self.corpus.pk)
+        gid = to_global_id("AnalysisType", analysis.pk)
+        document = to_global_id("DocumentType", self.documents[0].pk)
+        rights = "{ edges { node { myPermissions } } }"
+        queries = {
+            "allRelationships": f"""{{ document(id: "{document}") {{
+                allRelationships(corpusId: "{corpus}") {{
+                    sourceAnnotations {rights} targetAnnotations {rights} }} }} }}""",
+            "corpusFolders": f'{{ corpusFolders(corpusId: "{corpus}") {{ myPermissions }} }}',
+            "fullAnnotationList": f"""{{ analysis(id: "{gid}") {{
+                fullAnnotationList {{ myPermissions }} }} }}""",
+        }
+
+        def cost(query):
+            for _ in range(2):  # The first one fills caches of the process.
+                user = User.objects.get(pk=self.owner.pk)
+                with CaptureQueriesContext(connection) as captured:
+                    execute_as(user, query)
+            return len(captured)
+
+        def grow(count):
+            for number in range(count):
+                CorpusFolder.objects.create(name=f"{count}-{number}", **place)
+                made_by: tuple[dict[str, Any], ...] = (
+                    {},
+                    {"created_by_analysis": analysis},
+                )
+                for source in made_by:
+                    end = Annotation.objects.create(
+                        document=self.documents[0], **place, **source
+                    )
+                    link = Relationship.objects.create(
+                        document=self.documents[0], **place, **source
+                    )
+                    link.source_annotations.add(end)
+                    link.target_annotations.add(end)
+                Annotation.objects.create(
+                    analysis=analysis, document=self.documents[0], **place
+                )
+
+        grow(1)
+        few = {name: cost(query) for name, query in queries.items()}
+        grow(6)
+        self.assertEqual({name: cost(q) for name, q in queries.items()}, few)
+
+
+class CompiledOnceTests(PolicyCase):
+    def test_it_finds_what_the_query_finds(self):
+        set_permissions_for_obj_to_user(self.colleague, self.documents[1], [P.READ])
+        mine = Document.objects.filter(creator=self.owner).values("pk")
+        shared = CompiledOnce(mine)
+        every = Relationship.objects.filter(
+            Q(document__in=shared) | Q(corpus__isnull=True), document__in=shared
+        )
+        plain = Relationship.objects.filter(
+            Q(document__in=mine) | Q(corpus__isnull=True), document__in=mine
+        )
+        self.assertTrue(plain.exists())
+        self.assertCountEqual(every, plain)
+        self.assertCountEqual(
+            Document.objects.exclude(pk__in=shared),
+            Document.objects.exclude(pk__in=mine),
+        )
+        nothing = CompiledOnce(Document.objects.none().values("pk"))
+        self.assertFalse(Document.objects.filter(pk__in=nothing).exists())
+        self.assertTrue(Document.objects.exclude(pk__in=nothing).exists())
+
+    def test_it_stays_out_of_a_grouping(self):
+        mine = Document.objects.filter(creator=self.owner).values("pk")
+        for known in (CompiledOnce(mine), mine):
+            counted = Document.objects.annotate(
+                mine=ExpressionWrapper(Q(pk__in=known), BooleanField())
+            ).annotate(paths=Count("path_records"))
+            self.assertEqual(
+                {row.pk: (row.mine, row.paths) for row in counted},
+                {row.pk: (True, 1) for row in self.documents},
+            )
+            filed = counted.filter(Q(paths__gt=1) | Q(pk__in=known))
+            self.assertCountEqual(filed, self.documents)
+
+    def test_a_request_shares_it_and_sees_new_grants(self):
+        document = self.documents[1]
+        with answering(SimpleNamespace()):
+            first = grant_ids(Document, self.colleague)
+            self.assertIs(grant_ids(Document, self.colleague), first)
+            self.assertIsNot(grant_ids(Document, self.stranger), first)
+            self.assertIsNot(grant_ids(Document, self.colleague, groups=True), first)
+            self.assertIsNot(
+                grant_ids(Document, self.colleague, action=P.UPDATE), first
+            )
+            found = Document.objects.filter(pk__in=first)
+            self.assertNotIn(document, found.all())
+            set_permissions_for_obj_to_user(self.colleague, document, [P.READ])
+            self.assertIn(document, found.all())
+        self.assertIsNot(grant_ids(Document, self.colleague), first)
+
+    def test_corpuses_are_found_as_before(self):
+        personal = Q(is_personal=True)
+        listed = BaseService.filter_visible(Corpus, self.member).exclude(personal)
+        self.assertEqual(list(listed), [self.corpus])
+        self.assertEqual(listed.filter(title="Matter").count(), 1)

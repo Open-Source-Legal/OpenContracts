@@ -16,6 +16,7 @@ from opencontractserver.annotations.models import (
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Extract, Fieldset
+from opencontractserver.tests.helpers import shown_rights
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
@@ -335,16 +336,12 @@ class AnnotationMutationPermissionTestCase(TestCase):
             projected = AnnotationService.get_document_annotations(
                 document.pk, self.collaborator, self.corpus.pk
             ).get(pk=row.pk)
-            self.assertEqual(
-                projected._can_update,
-                row.user_can(self.collaborator, PermissionTypes.UPDATE),
-            )
-            self.assertEqual(
-                projected._can_delete,
-                row.user_can(self.collaborator, PermissionTypes.DELETE),
-            )
-            self.assertEqual(projected._can_update, grant == PermissionTypes.UPDATE)
-            self.assertEqual(projected._can_delete, grant == PermissionTypes.DELETE)
+            held = shown_rights([projected], self.collaborator)[row.pk]
+            for action in (PermissionTypes.UPDATE, PermissionTypes.DELETE):
+                self.assertEqual(
+                    action in held, row.user_can(self.collaborator, action)
+                )
+                self.assertEqual(action in held, grant == action)
 
     def test_superuser_has_no_blanket_annotation_permissions(self):
         """A no-grant superuser is authorized like a normal user (scoped admin

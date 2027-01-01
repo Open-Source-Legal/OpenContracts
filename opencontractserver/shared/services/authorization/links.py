@@ -28,12 +28,13 @@ def document_links(rows, user):
     )
 
 
-def document_link_writable(user, action):
+def changeable_document_links(rows, user, action):
     """The links whose documents and corpus all allow ``action`` to ``user``."""
     documents = authorized_rows(Document, user, action)
-    corpuses = authorized_rows(Corpus, user, action)
-    return Q(source_document__in=documents, target_document__in=documents) & (
-        Q(corpus__isnull=True) | Q(corpus__in=corpuses)
+    return rows.filter(
+        Q(corpus__isnull=True) | Q(corpus__in=authorized_rows(Corpus, user, action)),
+        source_document__in=documents,
+        target_document__in=documents,
     )
 
 

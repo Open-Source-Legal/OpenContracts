@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import asyncio
 from functools import lru_cache
+from typing import Any, Self
 
 from django.db import connection
-from django.db.models import QuerySet
+from django.db.models import Expression, QuerySet
 
 
 def without_tree_walk(rows: QuerySet) -> QuerySet:
@@ -41,3 +42,32 @@ def table_has_column(db_table: str, column_name: str) -> bool:
     except Exception:
         # If introspection fails (e.g. table not created yet), assume column absent
         return False
+
+
+class CompiledOnce(Expression):
+    """A subquery that is turned into SQL once, however many queries it is a part of.
+
+    ``rows`` select one column and take nothing from the query around them. Django copies
+    a nested query for each level above it, and access rules nest the same few queries
+    many times.
+    """
+
+    subquery = True
+
+    def __init__(self, rows: QuerySet) -> None:
+        super().__init__(output_field=rows.query.output_field)
+        self._rows = rows
+        self._sql: dict[str, tuple[str, tuple[Any, ...]]] = {}
+
+    def copy(self) -> Self:
+        return self
+
+    def get_group_by_cols(self) -> list[Any]:
+        return []  # It is the same for every row.
+
+    def as_sql(self, compiler: Any, connection: Any) -> tuple[str, tuple[Any, ...]]:
+        if connection.alias not in self._sql:
+            nested = self._rows.query.get_compiler(connection=connection)
+            sql, params = nested.as_sql()
+            self._sql[connection.alias] = f"({sql})", tuple(params)
+        return self._sql[connection.alias]

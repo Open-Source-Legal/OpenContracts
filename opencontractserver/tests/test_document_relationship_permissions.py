@@ -31,6 +31,7 @@ from opencontractserver.documents.models import (
 )
 from opencontractserver.documents.services import DocumentRelationshipService
 from opencontractserver.tests.fixtures import SAMPLE_PDF_FILE_TWO_PATH
+from opencontractserver.tests.helpers import shown_rights
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
@@ -637,12 +638,10 @@ class DocumentRelationshipAnonymousAccessTestCase(TestCase):
             corpus_id=self.public_corpus.id,
         )
         rel = visible.first()
-        self.assertIsNotNone(rel)
-        # Pre-computed permission flags should give read-only
-        self.assertTrue(getattr(rel, "_can_read", False))
-        self.assertFalse(getattr(rel, "_can_create", True))
-        self.assertFalse(getattr(rel, "_can_update", True))
-        self.assertFalse(getattr(rel, "_can_delete", True))
+        assert rel is not None
+        self.assertEqual(
+            shown_rights([rel], self.anonymous_user)[rel.pk], {PermissionTypes.READ}
+        )
 
 
 class TestContext:

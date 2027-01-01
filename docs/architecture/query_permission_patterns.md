@@ -102,8 +102,8 @@ when you can use `BaseService.user_has(...)` directly.
 
 A resolver runs once per row, so a permission check inside one costs a query
 per row. Rows loaded through `config/graphql/core/pages.py::as_page` answer
-such a field together, on the first row that asks. Connections do this on their
-own; a plain list field has to return `as_page(queryset)`.
+such a field together, on the first row that asks. Connections and fields that return
+a plain list do this on their own (`list_as_pages`).
 
 - **Foreign keys** through `resolve_visible_fk` and **`myPermissions`** are
   already answered per page. A type with its own `get_node` takes part only if
@@ -149,7 +149,26 @@ operations that resolvers / tools used to inline against Tier 0:
 To check many rows, use `BaseService.allowed(rows, user, permission)` (the rows that
 allow it), `BaseService.rights(rows, user)` (everything, for each row) or
 `BaseService.get_all_or_none(Model, pks, user, permission)` (all of them, or `None`).
-They give the answers of `user_has` without a query for each row.
+They give the answers of `user_has` without a query for each row. GraphQL takes
+`myPermissions` from `rights`, once for each page. Connections and fields that return a
+plain list both make pages (`config/graphql/core/pages.py`).
+
+A service that has chosen rows by a rule of its own, such as the annotations of a document
+in a corpus, returns them through `authorization/checked.py::checked`. The hook of the
+GraphQL type then does not filter them again by the rule for rows of any corpus.
+
+### Names inside the authorization package
+
+Each rule is a query for many rows and a check for a loaded one.
+`tests/permissioning/test_rights_of_lists.py` compares the two for every model.
+
+| Query | One row | What it says |
+|-------|---------|--------------|
+| `visible` | `can` | The whole rule of the model (`policies.py`) |
+| `Policy.changeable`, `changeable_…` | `Policy.change`, `can_change_…` | Who changes a row that they can read |
+| `authorized`, `authorized_rows`, `readable_rows` | `can_access`, and `holds` without the walls | Rights of the row itself: author, grants, public flag (`standard.py`) |
+
+`may` is the gate behind `require_permission` and `user_has`.
 
 ## Tier-0 primitives (internal foundation)
 

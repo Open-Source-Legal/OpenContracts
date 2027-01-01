@@ -23,8 +23,6 @@ from opencontractserver.shared.services.authorization import policies
 from opencontractserver.shared.services.authorization.actions import VERBS
 from opencontractserver.shared.services.authorization.annotation_rights import (
     parent_rights,
-    project_rights,
-    row_rights,
 )
 from opencontractserver.shared.services.authorization.annotations import (
     attached_corpus_annotations,
@@ -40,6 +38,7 @@ from opencontractserver.shared.services.authorization.policies import (
     visible,
 )
 from opencontractserver.shared.services.authorization.retrieval import retrievable
+from opencontractserver.tests.helpers import shown_rights
 from opencontractserver.tests.permissioning.test_policies import PolicyCase
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import User
@@ -203,21 +202,20 @@ class RowWallTests(PolicyCase):
 
     @enforced
     def test_the_flags_of_an_annotation_follow(self):
-        """``myPermissions`` is worked out in two ways. Both know about the row."""
+        """The parents allow more than the row does by itself."""
         for label in ("annotations.annotation", "annotations.relationship"):
             row = self.rows[label]
             with self.subTest(model=label):
-                self.assertTrue(row_rights(stored(row), self.owner).update)
+                flags = shown_rights([stored(row)], self.owner)[row.pk]
+                self.assertIn(P.UPDATE, flags)
                 wall = barriers.hold(label, [row], [permission(row, P.UPDATE)])
                 parents = parent_rights(self.owner, row.document_id, row.corpus_id)
                 self.assertTrue(parents.update)
-                rows = document_rows(
-                    type(row), row.document, row.corpus_id, self.owner
-                ).annotate(**project_rights(self.owner, *parents, model=type(row)))
-                self.assertFalse(rows.get(pk=row.pk)._can_update)
-                self.assertTrue(rows.get(pk=row.pk)._can_delete)
-                flags = row_rights(stored(row), self.owner)
-                self.assertEqual((flags.update, flags.delete), (False, True))
+                rows = document_rows(type(row), row.document, row.corpus_id, self.owner)
+                for listed in (rows, [stored(row)]):
+                    flags = shown_rights(listed, self.owner)[row.pk]
+                    self.assertNotIn(P.UPDATE, flags)
+                    self.assertIn(P.DELETE, flags)
                 wall.delete()
 
     @enforced

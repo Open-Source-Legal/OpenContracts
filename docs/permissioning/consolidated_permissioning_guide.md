@@ -590,9 +590,9 @@ that a service has just returned for this user, or add `ethical_walls.py::scope_
    `CorpusGroupObjectPermission`. Without them a grant has no effect. Leave them out if the
    rule of the model does not read grants.
 2. Add an entry to `POLICIES`, with `STANDARD` if that is the rule. Without `change` nobody
-   changes its rows. Name in `asks` the fields whose rights that function asks about, so that a page
-   loads them at once. If a service decides instead,
-   or nobody ever asks for a row, say so in `DECIDED_ELSEWHERE` next to it;
+   changes its rows. Name in `parents` the fields that lead to what a row belongs to. A page
+   loads the rights to them at once, unless `asks` names others. If a service decides
+   instead, or nobody ever asks for a row, say so in `DECIDED_ELSEWHERE` next to it;
    `tests/architecture/test_policy_register.py` fails for a model in neither. Do not override
    `visible_to_user` or `user_can`; `tests/architecture/test_policy_ownership.py` fails
    if you do.

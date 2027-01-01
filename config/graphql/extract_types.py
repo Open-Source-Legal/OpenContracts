@@ -588,7 +588,7 @@ def _resolve_ExtractType_full_document_list(root, info):
     # Bulk visibility filter (no per-document N+1); superusers are computed
     # like a normal user (scoped admin access, 2026-05) — no all-documents
     # branch. Routed through the service per CLAUDE.md rule 7.
-    return as_page(ExtractService.get_visible_documents(root, info.context.user))
+    return ExtractService.get_visible_documents(root, info.context.user)
 
 
 def _resolve_ExtractType_document_count(root, info):
@@ -1168,7 +1168,7 @@ class ExtractType(Node):
         ] = strawberry.UNSET,
     ) -> list[DatacellType | None] | None:
         kwargs = strip_unset({"limit": limit, "offset": offset})
-        return as_page(_resolve_ExtractType_full_datacell_list(self, info, **kwargs))
+        return _resolve_ExtractType_full_datacell_list(self, info, **kwargs)
 
     @strawberry.field(name="fullDocumentList")
     def full_document_list(

@@ -24,6 +24,7 @@ from django.contrib.auth.models import AnonymousUser
 from django.db import transaction
 from django.db.models import Prefetch, prefetch_related_objects
 
+from opencontractserver.corpuses.models import Corpus
 from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.shared.grant_cache import (
     GrantSnapshot,
@@ -50,9 +51,9 @@ from . import (
     sources,
 )
 from .actions import INHERITED, VERBS
-from .ethical_walls import fence, look_up_walls, walled
+from .ethical_walls import applies, fence, look_up_walls, walled
 from .roles import is_authority_admin, is_creator, owns, site_admin
-from .standard import authorized, holds, readable
+from .standard import authorized, authorized_rows, holds, readable
 
 
 def _nobody(user, row, action):
@@ -69,8 +70,11 @@ class Policy(NamedTuple):
     # (user, row, action) -> whether the user may do it, for any action but READ. It says
     # who may change a row. ``can`` asks for READ besides.
     change: Callable[..., bool] = _nobody
-    # The fields whose rights ``change`` asks about. A page loads them at once.
-    asks: tuple[str, ...] = ()
+    # Fields that lead to what the row belongs to. ``change`` asks about the rights to
+    # them, ``explain_access`` explains them, and the audit trail looks for walls there.
+    parents: tuple[str, ...] = ()
+    # The fields that ``change`` asks about, where that is not all ``parents``.
+    asks: tuple[str, ...] | None = None
     # (rows) -> anything. Loads at once what else ``change`` looks up for each row.
     prepare: Callable[..., Any] | None = None
     # (user, row) -> READ on a loaded row, where that takes no look at the list.
@@ -78,12 +82,19 @@ class Policy(NamedTuple):
     # (rows, user, action) -> ``change`` for all ``rows`` that the user can read, as a
     # query. Without it they are loaded and checked one after the other.
     changeable: Callable[..., Any] | None = None
+    # (row) -> everything in the row that ``change`` goes by. It gives one answer for all
+    # rows with the same, so a page of them asks once.
+    alike: Callable[[Any], Any] = lambda row: row.pk
     # Whether the document and the corpus of the row decide (``annotation_rights``).
     inherits: bool = False
-    # Fields that lead to what the row belongs to, for explanations.
-    parents: tuple[str, ...] = ()
     # Whether creator, public flag and grants of the row itself count.
     own_rights: bool = False
+
+    def asked(self) -> tuple[str, ...]:
+        """The fields whose rights ``change`` goes by. A page loads them at once."""
+        if self.asks is not None:
+            return self.asks
+        return () if self.change is _nobody else self.parents
 
 
 def _standard_rows(rows, user):
@@ -142,6 +153,7 @@ def _changeable_by_own_rights(rows, user, action):
 # Creator and grants of the row itself decide who changes it.
 _OWN_RIGHTS: dict[str, Any] = {
     "change": holds,
+    "asks": (),
     "changeable": _changeable_by_own_rights,
 }
 
@@ -152,6 +164,10 @@ def _whoever_reads_it(user, row, action):
 
 def _corpus_decides(user, row, action):
     return row.corpus.user_can(user, action)
+
+
+def _changeable_with_corpus(rows, user, action):
+    return rows.filter(corpus__in=authorized_rows(Corpus, user, action))
 
 
 def _agent_change(user, agent, action):
@@ -206,6 +222,13 @@ STANDARD = Policy(
 )
 
 _INHERITED = "Takes its rights from its document and its corpus, both of them."
+_ANNOTATION_RIGHTS: dict[str, Any] = {
+    "change": annotation_rights.can_change_row,
+    "changeable": annotation_rights.changeable,
+    "alike": annotation_rights.what_decides,
+    "inherits": True,
+    "parents": ("document", "corpus", "created_by_analysis", "created_by_extract"),
+}
 
 POLICIES: dict[str, Policy] = {
     **dict.fromkeys(
@@ -241,7 +264,6 @@ POLICIES: dict[str, Policy] = {
         "While it is switched off, only those who may change it see it.",
         discovery.agents_shown,
         change=_agent_change,
-        asks=("corpus",),
         parents=("corpus",),
         own_rights=True,
     ),
@@ -256,11 +278,7 @@ POLICIES: dict[str, Policy] = {
         f"{_INHERITED} Corpus READ is enough to read it. One made by a private "
         "analysis or extract also needs access to that. Structure is read-only.",
         annotations.browse_annotations,
-        change=annotation_rights.can_change_row,
-        asks=("document", "corpus", "created_by_analysis", "created_by_extract"),
-        changeable=annotation_rights.changeable,
-        inherits=True,
-        parents=("document", "corpus", "created_by_analysis", "created_by_extract"),
+        **_ANNOTATION_RIGHTS,
     ),
     "annotations.corpusreference": Policy(
         "Needs READ on the corpus, on the annotation that cites, and on both documents "
@@ -274,7 +292,7 @@ POLICIES: dict[str, Policy] = {
         "set to everyone.",
         lambda rows, user: rows.filter(labels.label_sets(user, P.READ)),
         change=labels.can_change_label_set,
-        asks=("corpus",),
+        changeable=labels.changeable_label_sets,
         parents=("corpus",),
         own_rights=True,
     ),
@@ -283,7 +301,6 @@ POLICIES: dict[str, Policy] = {
         "itself do not count.",
         lambda rows, user: rows.filter(notes.readable_notes(user)),
         change=notes.can_access_note,
-        asks=("document", "corpus"),
         read=lambda user, row: notes.can_access_note(user, row, P.READ),
         parents=("document", "corpus"),
         own_rights=True,
@@ -292,11 +309,7 @@ POLICIES: dict[str, Policy] = {
         f"{_INHERITED} One made by a private analysis or extract also needs "
         "access to that. Structure is read-only.",
         annotations.browse,
-        change=annotation_rights.can_change_row,
-        asks=("document", "corpus", "created_by_analysis", "created_by_extract"),
-        changeable=annotation_rights.changeable,
-        inherits=True,
-        parents=("document", "corpus", "created_by_analysis", "created_by_extract"),
+        **_ANNOTATION_RIGHTS,
     ),
     "annotations.noterevision": Policy(
         "Read with its note. Written once, when the note is saved.",
@@ -320,7 +333,6 @@ POLICIES: dict[str, Policy] = {
         "that corpus, or a superuser if it has none.",
         _in_readable_corpus,
         change=_badge_change,
-        asks=("corpus",),
         parents=("corpus",),
         own_rights=True,
     ),
@@ -347,13 +359,13 @@ POLICIES: dict[str, Policy] = {
         discussions.conversations,
         change=discussions.can_change,
         parents=("chat_with_corpus", "chat_with_document"),
+        asks=(),
         own_rights=True,
     ),
     "conversations.corpusmoderator": Policy(
         "Read by the owner of the corpus and by the moderator. The owner appoints.",
         discussions.moderators,
         change=_appointment,
-        asks=("corpus",),
         parents=("corpus",),
     ),
     "conversations.moderationaction": Policy(
@@ -374,6 +386,7 @@ POLICIES: dict[str, Policy] = {
         discovery.parts_of_a_corpus,
         change=_poster_change,
         parents=("corpus",),
+        asks=(),
         own_rights=True,
     ),
     "corpuses.corpusaction": Policy(
@@ -382,7 +395,6 @@ POLICIES: dict[str, Policy] = {
         "can delete it.",
         corpus_actions.actions_shown,
         change=corpus_actions.can_change_action,
-        asks=("corpus",),
         parents=("corpus",),
         own_rights=True,
     ),
@@ -406,7 +418,7 @@ POLICIES: dict[str, Policy] = {
         "The corpus decides. A folder has no rights of its own.",
         discovery.parts_of_a_corpus,
         change=_corpus_decides,
-        asks=("corpus",),
+        changeable=_changeable_with_corpus,
         parents=("corpus",),
     ),
     "documents.documentanalysisrow": Policy(
@@ -425,7 +437,7 @@ POLICIES: dict[str, Policy] = {
         "Takes its rights from both documents and the corpus, all of them.",
         links.document_links,
         change=links.can_change_document_link,
-        asks=("source_document", "target_document", "corpus"),
+        changeable=links.changeable_document_links,
         parents=("source_document", "target_document", "corpus"),
     ),
     "documents.documentsummaryrevision": Policy(
@@ -440,7 +452,6 @@ POLICIES: dict[str, Policy] = {
         "or the corpus. Only its author deletes a column of an extraction schema.",
         sources.columns,
         change=sources.can_change_column,
-        asks=("fieldset",),
         parents=("fieldset",),
         own_rights=True,
     ),
@@ -483,12 +494,14 @@ POLICIES: dict[str, Policy] = {
         discovery.for_recipient,
         change=_whoever_reads_it,
         parents=("recipient",),
+        asks=(),
     ),
     "research.researchreport": Policy(
         "Its creator alone, for as long as they can read everything it quotes.",
         discovery.personal_reports,
         change=_whoever_reads_it,
         parents=("corpus",),
+        asks=(),
     ),
     "users.assignment": Policy(
         "Both sides of the assignment, and superusers. No longer in use.",
@@ -566,6 +579,12 @@ def policy_for(model) -> Policy:
     return policy
 
 
+def parents_of(model) -> tuple[str, ...]:
+    """The fields that lead to what the rows of ``model`` belong to."""
+    policy = POLICIES.get(model._meta.label_lower)
+    return policy.parents if policy is not None else ()
+
+
 def takes_grants(model) -> bool:
     """Whether a grant on a row of ``model`` gives anything.
 
@@ -634,10 +653,10 @@ def can_change(user, row, action) -> bool:
     actor = resolve_user_for_user_can(user)
     if actor is None or is_deactivated(actor):
         return False
-    return _may_change(actor, row, action)
+    return _rule_allows(actor, row, action)
 
 
-def _may_change(user, row, action) -> bool:
+def _rule_allows(user, row, action) -> bool:
     """What the rule says, unless a wall is around the row itself."""
     if walled(user, row, action):
         return False
@@ -661,17 +680,19 @@ def allowed(rows, user, action):
         )
     loaded = list(listed)
     load_for_checks(loaded, actor, [action])
-    held = [row.pk for row in loaded if _may_change(actor, row, action)]
+    held = [row.pk for row in loaded if _rule_allows(actor, row, action)]
     return rows.filter(pk__in=held)
 
 
 @deciding()
-def rights(rows: Iterable[Any], user) -> dict[Any, frozenset[P]]:
+def rights(
+    rows: Iterable[Any], user, *, readable: bool = False
+) -> dict[Any, frozenset[P]]:
     """What ``user`` may do with each of ``rows``, loaded rows of one model, by ID.
 
     The answers are those of ``can``, and the number of queries does not grow with
     the rows. READ is asked again, because a surface may show a row for a reason of
-    its own.
+    its own, unless ``readable`` says that somebody has just found out.
     """
     rows = list(rows)
     actor = resolve_user_for_user_can(user)
@@ -679,31 +700,34 @@ def rights(rows: Iterable[Any], user) -> dict[Any, frozenset[P]]:
     if actor is None or is_deactivated(actor) or not rows:
         return held
     model = type(rows[0])
-    stored = without_tree_walk(model._default_manager.filter(pk__in=held))
-    listed = set(visible(stored, actor).values_list("pk", flat=True))
+    listed = set(held)
+    if not readable:
+        stored = without_tree_walk(model._default_manager.filter(pk__in=held))
+        listed = set(visible(stored, actor).values_list("pk", flat=True))
     shown = [row for row in rows if row.pk in listed]
     if policy_for(model).change is _nobody:
         return held | dict.fromkeys(listed, frozenset((P.READ,)))
     changes = [action for action in VERBS if action != P.READ]
     load_for_checks(shown, actor, changes)
+    # As in ``_rule_allows``. Most people are behind no wall, and most rows are alike.
+    walls = [action for action in changes if applies(actor, model, action)]
+    policy = policy_for(model)
+    answers: dict[Any, frozenset[P]] = {}
     for row in shown:
-        may_do = (each for each in changes if _may_change(actor, row, each))
-        held[row.pk] = frozenset((P.READ, *may_do))
+        key = policy.alike(row)
+        if key not in answers:
+            may_do = (each for each in changes if policy.change(actor, row, each))
+            answers[key] = frozenset((P.READ, *may_do))
+        closed = [action for action in walls if walled(actor, row, action)]
+        held[row.pk] = answers[key].difference(closed)
     return held
-
-
-def load_for_flags(rows, user):
-    """Load once what ``annotation_rights.row_rights`` would look up for each of ``rows``."""
-    annotation_rights.remember_page(rows)
-    with deciding():
-        load_for_checks(rows, user, INHERITED)
 
 
 def load_for_checks(rows, user, actions):
     """Load once what ``can`` would look up for each of ``rows`` of one model.
 
     That is the grants and the walls, and the same for what the rows belong to where
-    the rule asks about it (``Policy.asks``).
+    the rule asks about it (``Policy.asked``).
     """
     if not rows:
         return
@@ -712,11 +736,12 @@ def load_for_checks(rows, user, actions):
     look_up_walls(user, rows, actions)
     if user.is_authenticated and takes_grants(model):
         load_grants(rows, user)
-    for field in policy.asks:
+    for field in policy.asked():
         wanted = actions
-        if policy.inherits and field in annotation_rights.PARENTS:
-            # Whatever is asked of the row, its rule asks these for all of them.
-            wanted = INHERITED
+        if policy.inherits:
+            if field in annotation_rights.PARENTS:
+                # Whatever is asked of the row, its rule asks these for all of them.
+                wanted = INHERITED
             loaded = annotation_rights.parents_for_request(rows, field)
         else:
             related = model._meta.get_field(field).related_model

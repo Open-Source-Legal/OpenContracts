@@ -54,6 +54,7 @@ from opencontractserver.constants.auth import (  # noqa: E402
 from opencontractserver.corpuses.models import CorpusActionExecution
 from opencontractserver.feedback.models import UserFeedback
 from opencontractserver.notifications.models import Notification
+from opencontractserver.shared.services.authorization.checked import is_checked
 from opencontractserver.shared.services.base import BaseService  # noqa: E402
 from opencontractserver.users.models import Assignment, User, UserExport, UserImport
 
@@ -4776,7 +4777,7 @@ def _get_queryset_UserFeedbackType(queryset, info):
     Port of UserFeedbackType.get_queryset
     """
     # Loaded and filtered by ``UserFeedbackService.prefetch_visible``.
-    if "_can_read" in queryset.query.annotations:
+    if is_checked(queryset, info.context.user):
         return queryset
 
     # Chain ``visible_to_user`` on the incoming queryset/manager so the

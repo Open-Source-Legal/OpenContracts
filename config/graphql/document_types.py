@@ -79,8 +79,10 @@ from opencontractserver.documents.services import (
     DocumentVersionService,
 )
 from opencontractserver.shared.request_memo import request_memo
+from opencontractserver.shared.services.authorization.checked import is_checked
 from opencontractserver.shared.services.authorization.corpuses import readable_paths
 from opencontractserver.shared.services.base import BaseService
+from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id
 
 User = get_user_model()
@@ -136,36 +138,21 @@ INGESTION_SOURCE_GLOBAL_ID_TYPE = "IngestionSourceType"
 
 
 def _assert_user_can_read(document, info, *, corpus_id=None):
-    """
-    Raise ``GraphQLError`` if the requesting user cannot READ this document.
-    Returns the resolved user for caller convenience (so callers don't have
-    to re-extract it from ``info.context``).
-
-    Routes through the service layer (``BaseService.filter_visible``) so
-    the underlying corpus-inherited and group permission rules are
-    honoured. Public documents short-circuit with no DB hit so
-    high-traffic public reads are not penalised.
-    """
-    user = info.context.user if hasattr(info.context, "user") else None
-    if document.is_public:
+    """Return the user of the request, who can read this document by itself or in the
+    corpus. Raise ``GraphQLError`` for anyone else."""
+    user = info.context.user
+    if BaseService.user_has(document, user, PermissionTypes.READ):
         return user
-    if (
-        corpus_id is not None
-        and BaseService.filter_visible(Document, user, corpus_id=corpus_id)
+    if corpus_id is not None and (
+        BaseService.filter_visible(Document, user, corpus_id=corpus_id)
         .filter(pk=document.pk)
         .exists()
     ):
         return user
-    # Short-circuit anonymous callers before hitting the DB. For
-    # ``AnonymousUser`` the manager collapses to ``is_public=True``, so the
-    # ``.exists()`` lookup below would always be False here — skip it to
-    # preserve the old ordering and avoid an unnecessary round-trip.
-    if not user or not getattr(user, "is_authenticated", False):
+    if not user.is_authenticated:
         raise GraphQLError(
             "Permission denied: Authentication required to access private documents"
         )
-    if BaseService.filter_visible(Document, user).filter(id=document.id).exists():
-        return user
     raise GraphQLError("Permission denied: You do not have access to this document")
 
 
@@ -434,7 +421,7 @@ def _resolve_DocumentType_all_notes(root, info, corpus_id: str | None = None):
     notes = base_qs.filter(document=root)
     if corpus_id is not None:
         notes = notes.filter(corpus_id=from_global_id(corpus_id)[1])
-    return as_page(notes)
+    return notes
 
 
 def _latest_summary_revision(root, info, corpus_id):
@@ -737,20 +724,7 @@ def _resolve_DocumentType_can_restore(root, info, corpus_id):
 
 
 def _resolve_DocumentType_can_view_history(root, info):
-    """Check if user has READ permission for viewing history."""
-    from django.contrib.auth.models import AnonymousUser
-
-    from opencontractserver.types.enums import PermissionTypes
-
-    user = info.context.user
-
-    # Public documents can be viewed by anyone
-    if root.is_public:
-        return True
-
-    if isinstance(user, AnonymousUser) or not user or not user.is_authenticated:
-        return False
-
+    """READ on the document itself. Its corpus shows the current version only."""
     return core_permissions.viewer_may(root, info, PermissionTypes.READ)
 
 
@@ -765,8 +739,6 @@ def _resolve_DocumentType_can_retry(root, info):
     Note: This logic must stay aligned with RetryDocumentProcessing mutation.
     """
     from django.contrib.auth.models import AnonymousUser
-
-    from opencontractserver.types.enums import PermissionTypes
 
     # Must be in failed state to retry
     if root.processing_status != DocumentProcessingStatus.FAILED:
@@ -2139,9 +2111,7 @@ class DocumentType(Node):
         ]
     ):
         kwargs = strip_unset({"annotation_ids": annotation_ids, "corpus_id": corpus_id})
-        return as_page(
-            _resolve_DocumentType_all_structural_annotations(self, info, **kwargs)
-        )
+        return _resolve_DocumentType_all_structural_annotations(self, info, **kwargs)
 
     @strawberry.field(name="allAnnotations")
     def all_annotations(
@@ -2173,7 +2143,7 @@ class DocumentType(Node):
                 "is_structural": is_structural,
             }
         )
-        return as_page(_resolve_DocumentType_all_annotations(self, info, **kwargs))
+        return _resolve_DocumentType_all_annotations(self, info, **kwargs)
 
     @strawberry.field(name="allRelationships")
     def all_relationships(
@@ -2206,7 +2176,7 @@ class DocumentType(Node):
                 "is_structural": is_structural,
             }
         )
-        return as_page(_resolve_DocumentType_all_relationships(self, info, **kwargs))
+        return _resolve_DocumentType_all_relationships(self, info, **kwargs)
 
     @strawberry.field(name="allStructuralRelationships")
     def all_structural_relationships(
@@ -2232,9 +2202,7 @@ class DocumentType(Node):
         kwargs = strip_unset(
             {"relationship_ids": relationship_ids, "corpus_id": corpus_id}
         )
-        return as_page(
-            _resolve_DocumentType_all_structural_relationships(self, info, **kwargs)
-        )
+        return _resolve_DocumentType_all_structural_relationships(self, info, **kwargs)
 
     @strawberry.field(name="allDocRelationships")
     def all_doc_relationships(
@@ -2847,11 +2815,8 @@ class DocumentRelationshipType(Node):
 
 def _get_queryset_DocumentRelationshipType(queryset, info):
     """Port of DocumentRelationshipType.get_queryset."""
-    # Check if permissions were already handled by the relationship service.
-    # The service adds _can_read, _can_create, etc. annotations.
-    if hasattr(queryset, "query") and queryset.query.annotations:
-        if "_can_read" in queryset.query.annotations:
-            return queryset
+    if is_checked(queryset, info.context.user):
+        return queryset
 
     # Fall back to service-based permission filtering.
     # DocumentRelationship uses inherited permissions (not PermissionManager),

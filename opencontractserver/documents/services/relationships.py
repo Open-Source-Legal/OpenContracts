@@ -22,23 +22,17 @@ from collections import defaultdict
 from typing import TYPE_CHECKING, Any, Optional
 
 from django.db.models import (
-    BooleanField,
-    Case,
     Count,
     F,
     Q,
     QuerySet,
-    Value,
-    When,
 )
 
 from opencontractserver.enrichment.constants import DOC_REL_RUN_KEY
 from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization import one_of
-from opencontractserver.shared.services.authorization.links import (
-    document_link_writable,
-)
+from opencontractserver.shared.services.authorization.checked import checked
 from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
@@ -190,26 +184,8 @@ class DocumentRelationshipService(BaseService):
         if relationship_type:
             queryset = queryset.filter(relationship_type=relationship_type)
 
-        # The flags ``myPermissions`` reads, computed with the rows so that a list
-        # needs no check per link.
-        def flag(action):
-            allowed = document_link_writable(user, action)
-            return Case(
-                When(allowed, then=Value(True)),
-                default=Value(False),
-                output_field=BooleanField(),
-            )
-
-        queryset = queryset.annotate(
-            _can_read=Value(True, output_field=BooleanField()),
-            _can_create=flag(PermissionTypes.CREATE),
-            _can_update=flag(PermissionTypes.UPDATE),
-            _can_delete=flag(PermissionTypes.DELETE),
-            _can_publish=Value(False, output_field=BooleanField()),
-        )
-
         # Eager load related objects (including nested creator FKs to avoid N+1)
-        return queryset.select_related(
+        return checked(queryset, user).select_related(
             "source_document__creator",
             "target_document__creator",
             "annotation_label",

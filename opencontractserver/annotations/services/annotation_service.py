@@ -22,7 +22,6 @@ from opencontractserver.shared.services.authorization.annotation_rights import (
     corpus_for_request,
     document_for_request,
     parent_rights,
-    project_rights,
 )
 from opencontractserver.shared.services.authorization.annotations import (
     corpus_rows,
@@ -30,6 +29,7 @@ from opencontractserver.shared.services.authorization.annotations import (
     on_documents,
     rows_in_corpus,
 )
+from opencontractserver.shared.services.authorization.checked import checked
 from opencontractserver.shared.services.authorization.corpuses import reachable_paths
 from opencontractserver.shared.services.authorization.sources import (
     extract_annotation_ids,
@@ -136,30 +136,20 @@ class AnnotationService(BaseService):
             )
             qs = qs.filter(id__in=datacell_annotation_ids)
 
-        # Optimize query with prefetches and annotate computed permissions for
-        # the GraphQL ``myPermissions`` field. Permission values are constant
-        # for the whole queryset (computed once above) so they're cheap.
-        #
         # No ``Count("user_feedback")`` or ``distinct()`` here: both cost a sort
         # over every returned annotation, and the filters above add no joins
         # that could duplicate rows.
         from opencontractserver.feedback.services import UserFeedbackService
 
-        qs = (
-            qs.select_related("annotation_label", "creator", "analysis")
-            .prefetch_related(UserFeedbackService.prefetch_visible(user))
-            .annotate(
-                **project_rights(
-                    user,
-                    *rights,
-                    live=check_current_version
-                    or not corpus_id
-                    or cls._is_filed_in(document_id, corpus_id, current=True),
-                )
-            )
+        qs = qs.select_related(
+            "annotation_label", "creator", "analysis"
+        ).prefetch_related(UserFeedbackService.prefetch_visible(user))
+        # Without a corpus, nobody has asked where the document is filed.
+        current = corpus_id is not None and (
+            check_current_version
+            or cls._is_filed_in(document_id, corpus_id, current=True)
         )
-
-        return qs
+        return checked(qs, user, current=current)
 
     @classmethod
     def get_extract_annotation_summary(
@@ -316,9 +306,7 @@ class AnnotationService(BaseService):
         if analysis_isnull is not None:
             qs = qs.filter(analysis__isnull=analysis_isnull)
 
-        # Relay must retain this checked scope for shared sets. A non-selected
-        # alias survives queryset cloning without projecting any write grants.
-        return qs.alias(_authorized_annotation_corpus=Value(corpus_id))
+        return checked(qs, user)
 
     @classmethod
     def structural_document_prefetch(

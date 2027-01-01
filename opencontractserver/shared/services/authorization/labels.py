@@ -39,7 +39,7 @@ from opencontractserver.types.enums import PermissionTypes as P
 
 from . import MALFORMED_KEY, may, refused, went_without
 from .actions import VERBS
-from .annotation_rights import may_change
+from .annotation_rights import allowed_by_parents
 from .annotations import copies_outside
 from .ethical_walls import fence, walled, walled_rows
 from .standard import authorized, authorized_rows, can_access, holds, readable
@@ -102,6 +102,10 @@ def label_sets(user, action):
         through_corpus = Q(corpus__in=corpuses, corpus__label_set=F("pk"))
         allowed |= through_corpus & fence(LabelSet, user, action)
     return allowed
+
+
+def changeable_label_sets(rows, user, action):
+    return rows.filter(label_sets(user, action))
 
 
 def can_change_label_set(user, label_set, action):
@@ -239,7 +243,7 @@ def label_reaches_beyond(user, label, action):
     corpuses = authorized_rows(Corpus, user, action)
     in_corpus = Q(corpus__in=corpuses.without_tree_fields())
     in_scope = in_corpus | Q(corpus__isnull=True)
-    own: Any = may_change(user, action)
+    own: Any = allowed_by_parents(user, action)
     own_links = in_scope & Q(source_document__in=documents)
     own_links &= Q(target_document__in=documents)
     if action == P.UPDATE:

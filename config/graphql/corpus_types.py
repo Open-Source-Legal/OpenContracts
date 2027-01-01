@@ -161,7 +161,7 @@ def _resolve_CorpusType_engagement_metrics(root, info):
 
 def _resolve_CorpusType_folders(root, info):
     """Get all folders in this corpus with service-layer visibility filtering."""
-    return as_page(BaseService.filter_visible_qs(root.folders, info.context.user))
+    return BaseService.filter_visible_qs(root.folders, info.context.user)
 
 
 def _resolve_CorpusType_annotations(root, info, **kwargs):
@@ -1935,60 +1935,6 @@ def _resolve_CorpusFolderType_children(root, info):
     return answer_for_page(root, info, "children", load) or []
 
 
-def _resolve_CorpusFolderType_my_permissions(root, info):
-    """Permissions are inherited from the parent corpus.
-
-    A folder has no grants of its own. Resolve once per ``(corpus, user)`` per
-    request by delegating to the parent corpus's resolver and translating the
-    permission strings.
-    """
-    context = info.context
-    user = getattr(context, "user", None)
-    if user is None or not is_authenticated_user(user):
-        # Anonymous users get ``read_corpusfolder`` whenever the
-        # *corpus* is public OR the folder is explicitly public.
-        # ``CorpusFolder.user_can`` delegates to the corpus, so the
-        # corpus's public-read grant authorises folder access; the
-        # permissions list must mirror that decision (otherwise the
-        # frontend disables folder-read UI for an anon viewer of a
-        # public corpus). The mixin's bare ``self.is_public`` branch
-        # would only consult the folder row.
-        if root.corpus.is_public or root.is_public:
-            return ["read_corpusfolder"]
-        return []
-
-    memo = request_memo("rights on folders")
-    key = (user.id, root.corpus_id)
-    if key not in memo:
-        corpus_perms = core_permissions.resolve_my_permissions(root.corpus, info)
-        # corpus_perms entries end in ``_corpus`` (e.g. ``read_corpus``);
-        # rewrite to the folder model name so the API contract matches
-        # what the AnnotatePermissionsForReadMixin would have returned.
-        memo[key] = [
-            (
-                f"{perm[: -len('corpus')]}corpusfolder"
-                if perm.endswith("_corpus")
-                else perm
-            )
-            for perm in corpus_perms
-        ]
-
-    if root.is_public and "read_corpusfolder" not in memo[key]:
-        return [*memo[key], "read_corpusfolder"]
-    return list(memo[key])
-
-
-def _resolve_CorpusFolderType_is_published(root, info):
-    """``CorpusFolder`` rows never carry object-permission rows, so the
-    ``DEFAULT_PERMISSIONS_GROUP`` is never granted on a folder; the
-    answer is always ``False``. Override the mixin's
-    :meth:`resolve_is_published` to skip the per-folder
-    ``get_groups_with_perms`` + ``.filter().count()`` queries it would
-    otherwise run on the folder-list view.
-    """
-    return False
-
-
 def _resolve_CorpusFolderType_path(root, info):
     """The path from the top of the corpus, or from below the nearest folder further up
     that the viewer cannot read.
@@ -2119,15 +2065,9 @@ class CorpusFolderType(Node):
         kwargs = strip_unset({})
         return _resolve_CorpusFolderType_children(self, info, **kwargs)
 
-    @strawberry.field(name="myPermissions")
-    def my_permissions(self, info: strawberry.Info) -> GenericScalar | None:
-        kwargs = strip_unset({})
-        return _resolve_CorpusFolderType_my_permissions(self, info, **kwargs)
+    my_permissions = core_permissions.my_permissions_field()
 
-    @strawberry.field(name="isPublished")
-    def is_published(self, info: strawberry.Info) -> bool | None:
-        kwargs = strip_unset({})
-        return _resolve_CorpusFolderType_is_published(self, info, **kwargs)
+    is_published = core_permissions.is_published_field()
 
     object_shared_with = core_permissions.object_shared_with_field()
 
