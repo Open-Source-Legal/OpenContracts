@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 from django.contrib.auth.models import AbstractBaseUser
 from django.db import IntegrityError
 from django.db.models import Manager, Model, Prefetch, Q, QuerySet
+from tree_queries.query import TreeQuerySet
 
 from opencontractserver.constants.search import DIM_TO_FIELD_MAP
 from opencontractserver.shared.QuerySets import (
@@ -156,6 +157,12 @@ class DocumentManager(BaseVisibilityManager):
 
     def get_queryset(self) -> DocumentQuerySet:
         return DocumentQuerySet(self.model, using=self._db)
+
+    def ancestors(self, of: Any, *, include_self: bool = False) -> QuerySet:
+        """The earlier versions of a document. ``TreeNode.clean`` asks for them when
+        the admin form of a document is saved. Other queries walk no tree."""
+        tree = TreeQuerySet(self.model, using=self._db)
+        return tree.ancestors(of, include_self=include_self)
 
     def visible_to_user(
         self,

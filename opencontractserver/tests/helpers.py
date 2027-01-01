@@ -69,6 +69,36 @@ def execute_as(user, query: str, /, **variables) -> dict:
     return result["data"]
 
 
+def submit_admin_form(client, row, /, **changes) -> None:
+    """Send the admin form of ``row`` as the browser would, with ``changes``."""
+    from django.db.models.fields.files import FieldFile
+    from django.forms import MultiWidget
+    from django.urls import reverse
+
+    url = reverse(
+        f"admin:{row._meta.app_label}_{row._meta.model_name}_change", args=(row.pk,)
+    )
+    page = client.get(url).context
+    forms = [page["adminform"].form]
+    for inline in page["inline_admin_formsets"]:
+        forms += [inline.formset.management_form, *inline.formset.initial_forms]
+    data = {}
+    for field in (field for form in forms for field in form):
+        value, widget = field.value(), field.field.widget
+        if value is False or isinstance(value, FieldFile):
+            continue
+        if isinstance(widget, MultiWidget):
+            for n, part in enumerate(widget.decompress(value) or []):
+                data[f"{field.html_name}_{n}"] = part
+        else:
+            data[field.html_name] = value
+    # A field that is left empty is sent as well.
+    data = {name: "" if value is None else value for name, value in data.items()}
+    response = client.post(url, data | changes)
+    if response.status_code != 302:
+        raise AssertionError(response.context["errors"])
+
+
 def wait_for_a_blocked_query(timeout: float = 10) -> None:
     """Return once another connection waits for a lock. PostgreSQL only."""
     import time

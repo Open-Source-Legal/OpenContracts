@@ -272,6 +272,7 @@ CHECKED_BY_THE_SERVICE = {
         "cls by creator"
     ],
     f"{_DOCUMENTS}/models.py::save": ["Document by creator"],
+    f"{_DOCUMENTS}/document_service.py::change_creator": ["Document by creator"],
     # Policies. They answer for these rows.
     f"{_POLICIES}/annotations.py::count_attached": ["Corpus by id"],
     f"{_POLICIES}/annotations.py::creation_parents": ["Document by id"],

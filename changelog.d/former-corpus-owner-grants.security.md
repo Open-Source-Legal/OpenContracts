@@ -10,9 +10,11 @@
     gives that person READ and UPDATE, because they run on that person's rights. The
     admin form warns about it next to the field. Share the corpus with them again,
     with READ and UPDATE, to keep the actions going.
-  - Upload tokens that the former owner issued already stopped working. Older ones
-    that record no issuer keep working, so revoke those by hand.
+  - Upload tokens that the former owner issued already stopped working, unless that
+    person is a superuser. Older ones that record no issuer keep working. Revoke by
+    hand those that should end.
   - Corpuses that changed hands before this release are not repaired, because
-    nothing recorded who owned them. To review who else can manage a corpus:
+    nothing recorded who owned them. To review who else was granted the right to
+    manage a corpus (this leaves out rights through a group):
     `CorpusUserObjectPermission.objects.filter(permission__codename="permission_corpus").exclude(user=F("content_object__creator"))`.
   - Tests: `opencontractserver/tests/permissioning/test_former_creator.py`.

@@ -603,6 +603,12 @@ working unless they are a superuser, but one without a recorded issuer goes on, 
 Share the corpus with them again if they should keep access. A bare
 `QuerySet.update(creator=…)` takes no grants back.
 
+Give a document to somebody else with `DocumentService.change_creator`, as the admin site
+does. The versions that belonged to the former creator go along, because the next version
+will belong to the creator of the first, and the former creator loses every grant of their
+own on any version. A bare `save()` does neither. A copy in another corpus is a document of
+its own and stays as it is.
+
 Grants are remembered for the HTTP request being answered. See
 [caching](../architecture/query_permission_patterns.md#grants-on-single-objects).
 

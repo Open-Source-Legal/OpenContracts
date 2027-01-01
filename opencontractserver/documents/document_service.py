@@ -283,6 +283,38 @@ class DocumentService:
     # =========================================================================
 
     @classmethod
+    @transaction.atomic
+    def change_creator(cls, document: Document, creator: User) -> None:
+        """Give ``document`` to ``creator``. Load it again before you check it.
+
+        The versions that belonged to the same person go along, because the next one
+        will belong to the creator of the first (``add_version``). That person loses
+        what they were granted on any version: nothing tells the grants that came with
+        the role from any that were meant to outlast it. The new creator needs none.
+
+        Not part of ``save``: a job that loaded the document before the change and
+        saves it afterwards would take all of its versions back.
+        """
+        from opencontractserver.documents.models import Document
+
+        versions = list(
+            Document.objects.select_for_update()
+            .filter(version_tree_id=document.version_tree_id)
+            .order_by("pk")
+        )
+        former_id = next(v.creator_id for v in versions if v.pk == document.pk)
+        if former_id == creator.pk:
+            return
+        # ``document`` first. Its slug is the one in use, so another version makes way.
+        for version in sorted(versions, key=lambda v: v.pk != document.pk):
+            if version.creator_id == former_id:
+                version.creator = creator
+                if Document.objects.filter(creator=creator, slug=version.slug).exists():
+                    version.slug = ""  # ``save`` makes a new one.
+                version.save(update_fields=["creator", "slug", "modified"])
+            set_permissions_for_obj_to_user(former_id, version, [])
+
+    @classmethod
     def delete_documents(cls, user: User, document_ids: Iterable[Any]) -> int:
         """Permanently delete those of the given documents that ``user`` may delete.
 

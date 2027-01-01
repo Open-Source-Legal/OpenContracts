@@ -46,6 +46,14 @@ class GuardedModelAdmin(WallsGuardedModelAdmin):
     for them would promise something that no rule reads.
     """
 
+    # Shown at the creator of an existing row: what goes when it changes.
+    creator_help = ""
+
+    def get_form(self, request, obj=None, change=False, **kwargs):
+        if change and self.creator_help:
+            kwargs["help_texts"] = {"creator": self.creator_help}
+        return super().get_form(request, obj, change=change, **kwargs)
+
     def get_obj_perms_manage_user_form(self, request):
         return _UserPermissionsForm
 

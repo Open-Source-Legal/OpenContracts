@@ -1,10 +1,6 @@
-"""What is left to somebody whose corpus now belongs to another person."""
-
-from typing import Any
+"""What is left to somebody whose corpus or document now belongs to another person."""
 
 from django.contrib.auth.models import Group
-from django.db.models.fields.files import FieldFile
-from django.forms import MultiWidget
 from django.test import TestCase
 from django.urls import reverse
 from walls.models import AuditEvent
@@ -12,10 +8,13 @@ from walls.shortcuts import assign_perm
 
 from opencontractserver.corpuses.models import Corpus, CorpusAction
 from opencontractserver.corpuses.services import CorpusService
+from opencontractserver.documents.document_service import DocumentService
+from opencontractserver.documents.models import Document
+from opencontractserver.documents.versioning import import_document
 from opencontractserver.shared.services.authorization.corpus_actions import (
     triggered_actions,
 )
-from opencontractserver.tests.helpers import execute_as
+from opencontractserver.tests.helpers import execute_as, submit_admin_form
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import User
 from opencontractserver.utils.ids import to_global_id
@@ -61,20 +60,7 @@ class AdminSiteTests(FormerCreatorCase):
         self.url = reverse("admin:corpuses_corpus_change", args=(self.corpus.pk,))
 
     def submit(self, **changes):
-        """Send the form as the browser would, with ``changes``."""
-        data: dict[str, Any] = {}
-        for field in self.client.get(self.url).context["adminform"].form:
-            value = field.value()
-            if value is None or value is False or isinstance(value, FieldFile):
-                continue
-            if isinstance(field.field.widget, MultiWidget):
-                parts = field.field.widget.decompress(value) or []
-                data |= {f"{field.html_name}_{n}": part for n, part in enumerate(parts)}
-            else:
-                data[field.html_name] = value
-        response = self.client.post(self.url, data | changes)
-        if response.status_code != 302:
-            self.fail(response.context["adminform"].form.errors)
+        submit_admin_form(self.client, self.corpus, **changes)
 
     def test_the_former_creator_loses_the_corpus(self):
         self.submit(creator=self.new.pk)
@@ -199,3 +185,142 @@ class EverySaveTests(FormerCreatorCase):
         )
         token = CorpusAccessToken.objects.get(pk=token.pk)
         self.assertEqual(token.why_invalid(), CorpusAccessToken.ISSUER_LEFT)
+
+
+class DocumentTests(TestCase):
+    """A document of two versions, in a corpus that all of them may edit."""
+
+    def setUp(self):
+        self.former, self.new, self.colleague, boss = (
+            User.objects.create_user(username=name)
+            for name in ("former", "new", "colleague", "boss")
+        )
+        self.admin = User.objects.create_superuser(username="admin", password="pw")
+        self.client.force_login(self.admin)
+        self.corpus = Corpus.objects.create(title="Deals", creator=boss)
+        for user in (self.former, self.new, self.colleague):
+            set_permissions_for_obj_to_user(user, self.corpus, [P.READ, P.UPDATE])
+        self.first = self.write(self.former, "Draft")
+        set_permissions_for_obj_to_user(self.former, self.first, [P.CRUD])
+        set_permissions_for_obj_to_user(self.colleague, self.first, [P.READ, P.UPDATE])
+        self.second = self.write(self.former, "Final")
+        self.versions = (self.first, self.second)
+
+    def write(self, user, text):
+        return import_document(
+            corpus=self.corpus,
+            path="/documents/Lease.txt",
+            content=text.encode(),
+            user=user,
+            file_type="text/plain",
+            title="Lease.txt",
+        )[0]
+
+    def owners(self):
+        tree = Document.objects.filter(version_tree_id=self.first.version_tree_id)
+        return [version.creator for version in tree.order_by("pk")]
+
+    def rights(self, user, document) -> set[P]:
+        document = Document.objects.get(pk=document.pk)
+        return {
+            action
+            for action in (P.READ, P.UPDATE, P.DELETE)
+            if document.user_can(user, action)
+        }
+
+    def test_every_version_goes_along(self):
+        """Whichever of them the administrator opens."""
+        for version in self.versions:
+            with self.subTest(version=version.pk):
+                DocumentService.change_creator(version, self.former)
+                set_permissions_for_obj_to_user(self.former, self.second, [P.CRUD])
+                submit_admin_form(self.client, version, creator=self.new.pk)
+                self.assertEqual(self.owners(), [self.new, self.new])
+                for each in self.versions:
+                    self.assertEqual(self.rights(self.former, each), set())
+                    self.assertEqual(
+                        self.rights(self.new, each), {P.READ, P.UPDATE, P.DELETE}
+                    )
+                    self.assertEqual(
+                        self.rights(self.colleague, each), {P.READ, P.UPDATE}
+                    )
+
+    def test_the_next_version_stays_with_the_new_creator(self):
+        submit_admin_form(self.client, self.second, creator=self.new.pk)
+        with self.assertRaises(PermissionError):
+            self.write(self.former, "Not theirs any more")
+        third = self.write(self.colleague, "Signed")
+        self.assertEqual(third.creator, self.new)
+        self.assertEqual(self.rights(self.former, third), set())
+
+    def test_the_audit_trail_says_who_took_the_rights_away(self):
+        before = list(AuditEvent.objects.values_list("pk", flat=True))
+        submit_admin_form(self.client, self.second, creator=self.new.pk)
+        entries = AuditEvent.objects.exclude(pk__in=before)
+        self.assertEqual(
+            {(e.action, e.user, e.object_pk, e.permission, e.actor) for e in entries},
+            {
+                ("revoke", self.former, str(version.pk), f"{verb}_document", self.admin)
+                for version in self.versions
+                for verb in ("create", "read", "update", "remove")
+            },
+        )
+
+    def test_a_slug_that_the_new_creator_uses_is_replaced(self):
+        taken = Document.objects.create(
+            title="Lease", creator=self.new, slug=self.first.slug
+        )
+        submit_admin_form(self.client, self.second, creator=self.new.pk)
+        self.assertEqual(self.owners(), [self.new, self.new])
+        kept = self.second.slug
+        for document in (taken, *self.versions):
+            document.refresh_from_db()
+        self.assertEqual(self.second.slug, kept)
+        self.assertEqual(len({taken.slug, self.first.slug, self.second.slug, ""}), 4)
+
+    def test_a_version_of_somebody_else_stays_theirs(self):
+        """In an earlier release a version belonged to its uploader."""
+        Document.objects.filter(pk=self.second.pk).update(creator=self.colleague)
+        DocumentService.change_creator(self.second, self.new)
+        self.assertEqual(self.owners(), [self.former, self.new])
+        self.assertEqual(self.rights(self.colleague, self.first), set())
+        self.assertIn(P.UPDATE, self.rights(self.former, self.second))
+
+    def test_rights_through_a_group_and_copies_stay(self):
+        lawyers = Group.objects.create(name="Lawyers")
+        lawyers.user_set.add(self.former)
+        assign_perm("documents.read_document", lawyers, self.second)
+        own = Corpus.objects.create(title="Own", creator=self.former)
+        copy, _, _ = own.add_document(document=self.second, user=self.former)
+
+        DocumentService.change_creator(self.second, self.new)
+        self.assertEqual(self.rights(self.former, self.second), {P.READ})
+        copy.refresh_from_db()
+        self.assertEqual(copy.creator, self.former)
+
+    def test_what_changes_nothing(self):
+        submit_admin_form(self.client, self.second, title="Lease 2026")
+        self.second.refresh_from_db()
+        self.assertEqual(self.second.title, "Lease 2026")
+        DocumentService.change_creator(self.second, self.former)
+        self.assertEqual(self.owners(), [self.former, self.former])
+        granted = self.second.documentuserobjectpermission_set.filter(user=self.former)
+        self.assertEqual(granted.count(), 4)
+
+    def test_a_document_that_changed_hands_before_can_be_repaired(self):
+        """As the changelog says: to the former creator and back."""
+        Document.objects.filter(pk=self.second.pk).update(creator=self.new)
+        for user in (self.former, self.new):
+            submit_admin_form(self.client, self.second, creator=user.pk)
+        self.assertEqual(self.owners(), [self.new, self.new])
+        for version in self.versions:
+            self.assertEqual(self.rights(self.former, version), set())
+
+    def test_a_version_cannot_come_before_itself(self):
+        """The admin form can ask, and used to fail on every later version."""
+        with self.assertRaisesMessage(AssertionError, "descendant of itself"):
+            submit_admin_form(self.client, self.first, parent=self.second.pk)
+
+    def test_the_form_warns_before_the_change(self):
+        url = reverse("admin:documents_document_change", args=(self.second.pk,))
+        self.assertContains(self.client.get(url), "moves every version")
