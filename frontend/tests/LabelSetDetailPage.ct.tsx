@@ -585,12 +585,18 @@ test.describe("LabelSetDetailPage", () => {
       await expect(
         component.getByRole("button", { name: /Add Label/i })
       ).toBeVisible();
-      await expect(component.getByTitle("Edit", { exact: true })).toHaveCount(
-        1
-      );
-      await expect(component.getByTitle("Delete", { exact: true })).toHaveCount(
-        1
-      );
+      for (const [text, buttons] of [
+        [mine.text, 1],
+        ["Made by somebody else", 0],
+      ] as const) {
+        // The name is in the content of the row, next to its buttons.
+        const row = component.getByText(text, { exact: true }).locator("../..");
+        for (const title of ["Edit", "Delete"]) {
+          await expect(row.getByTitle(title, { exact: true })).toHaveCount(
+            buttons
+          );
+        }
+      }
     });
 
     test("offers no change in a label set that the viewer only reads", async ({
