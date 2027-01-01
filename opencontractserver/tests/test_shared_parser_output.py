@@ -25,7 +25,10 @@ from opencontractserver.annotations.services import (
 )
 from opencontractserver.constants.annotations import OC_SUBTREE_GROUP_LABEL_NAME
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.corpuses.services import DocumentLifecycleService
+from opencontractserver.corpuses.services import (
+    CorpusService,
+    DocumentLifecycleService,
+)
 from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.pipeline.base.parser import BaseParser
@@ -277,6 +280,32 @@ class RepeatedUploadTests(SharedParserOutputTestCase):
         scan.refresh_from_db()
         self.assertEqual(scan.structural_annotation_set, empty)
         self.assertFalse(empty.structural_annotations.exists())
+
+
+class JobTests(SharedParserOutputTestCase):
+    def test_a_job_gets_each_annotation_on_the_current_documents_once(self):
+        twin = Document.objects.create(
+            title="Twin",
+            creator=self.owner,
+            structural_annotation_set=self.document.structural_annotation_set,
+        )
+        self.corpus.add_document(document=twin, user=self.owner)
+        for document in (self.document, self.upload(self.corpus)):
+            Annotation.objects.create(
+                raw_text=f"On {document.pk}",
+                document=document,
+                corpus=self.corpus,
+                creator=self.owner,
+            )
+        DocumentLifecycleService.soft_delete_document(
+            user=self.owner, document=document, corpus=self.corpus
+        )
+
+        rows = CorpusService.annotations_in_corpus(self.corpus)
+        self.assertCountEqual(
+            rows.values_list("raw_text", flat=True),
+            [*PASSAGES, f"On {self.document.pk}"],
+        )
 
 
 class ViewedCorpusTests(SharedParserOutputTestCase):
