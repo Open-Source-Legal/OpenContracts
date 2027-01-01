@@ -33,14 +33,12 @@ from opencontractserver.constants.corpus_forking import FORK_TITLE_PREFIX
 from opencontractserver.constants.discovery import MAX_AMBIGUOUS_CORPUSES_LISTED
 from opencontractserver.corpuses.services.visibility import CorpusVisibilityService
 from opencontractserver.shared.services.authorization import refused
-from opencontractserver.shared.services.authorization.ethical_walls import (
-    copy_walls,
-    walled,
-)
+from opencontractserver.shared.services.authorization.ethical_walls import walled
 from opencontractserver.shared.services.authorization.roles import authored, is_creator
 from opencontractserver.shared.services.authorization.standard import (
     is_locked_by_other,
 )
+from opencontractserver.shared.services.authorization.wall_cover import copy_walls
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.shared.slug_utils import (

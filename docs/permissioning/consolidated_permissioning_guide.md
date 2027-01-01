@@ -284,6 +284,8 @@ started from it. A label itself is shared, so a new name or color shows everywhe
 Renaming or deleting a label is for its creator, and only if they may change every label
 set and row that carries it
 ([`label_service.py`](../../opencontractserver/annotations/services/label_service.py)).
+Nobody changes one that is read-only. `myPermissions` of a label says whose it is. Where it
+is in use is asked when it changes.
 
 ## Analyses and extracts
 
@@ -600,7 +602,8 @@ that a service has just returned for this user, or add `ethical_walls.py::scope_
    the list and the check agree for every kind of user, with a public corpus and behind
    a wall. `test_row_walls.py` puts a hold around it.
 4. If its rows are about a matter but keep rights of their own, add it to
-   `ethical_walls.py::_ABOUT_A_MATTER`.
+   `wall_cover.py::_ABOUT_A_MATTER`. What its `parents` lead to is what walls it
+   (`matters_of`).
 
 ### Granting and caching
 

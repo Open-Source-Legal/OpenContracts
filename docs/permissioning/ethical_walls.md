@@ -61,7 +61,7 @@ existing wall.
 
 Usually the **corpus**. A wall around a corpus also covers every document
 filed in it, including documents filed later, the trash and earlier versions
-(`opencontractserver/shared/services/authorization/ethical_walls.py::register_cascades`).
+(`opencontractserver/shared/services/authorization/wall_cover.py::register_cascades`).
 Annotations, relationships, notes and discussion threads follow, because their
 visibility is derived from corpus and document READ.
 
@@ -74,7 +74,7 @@ the corpus, and the folder still shows in the address of each document that is f
 **When the corpus is deleted**, its documents stay. Every wall around the corpus is put
 around them first, trash and earlier versions included, and around the extracts, analyses,
 conversations, notes and label sets that outlive it
-(`shared/services/authorization/ethical_walls.py::hand_down`). A document that is deleted
+(`shared/services/authorization/wall_cover.py::hand_down`). A document that is deleted
 for good hands its walls down in the same way, to the conversations about it and to runs
 without a corpus. That happens whichever way they are deleted, also while enforcement is
 off, and is in the audit trail. If the wall was limited to a permission such as
@@ -88,7 +88,7 @@ enforced when the corpus is deleted, and not if they are only switched on later.
 
 **A fork** is behind the walls of its source (`CorpusService.create_fork`), and so are the
 copies of documents, conversations, labels and the label set that have a wall of their own
-(`ethical_walls.py::copy_walls`). It is the same wall, so lifting it opens both. A wall
+(`wall_cover.py::copy_walls`). It is the same wall, so lifting it opens both. A wall
 that forbids no reading, such as a legal hold, stays with the source: whoever works on the
 copy may change it, and what has to be kept is the original. Taking the source off the wall
 leaves the fork on it, and a wall that goes up around the source later does not reach the
@@ -165,7 +165,7 @@ condition. The expected behaviour of each surface is in
   included.
 - What a screened user **made** about the walled matter: notes, threads, private
   chats, extracts, analyses, actions, metadata fields, posters, badges, feedback.
-  Authorship does not reach back over the wall (`ethical_walls.py::_ABOUT_A_MATTER`;
+  Authorship does not reach back over the wall (`wall_cover.py::_ABOUT_A_MATTER`;
   `test_policies.py::WallReachTests` fails for a new model that is left out).
 - Extracts and analyses without a corpus, as soon as one of their documents is
   behind the wall.

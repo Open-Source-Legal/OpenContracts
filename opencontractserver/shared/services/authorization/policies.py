@@ -72,6 +72,7 @@ class Policy(NamedTuple):
     change: Callable[..., bool] = _nobody
     # Fields that lead to what the row belongs to. ``change`` asks about the rights to
     # them, ``explain_access`` explains them, and the audit trail looks for walls there.
+    # What a wall covers follows from them as well (``wall_cover.py``).
     parents: tuple[str, ...] = ()
     # The fields that ``change`` asks about, where that is not all ``parents``.
     asks: tuple[str, ...] | None = None

@@ -42,7 +42,7 @@ from opencontractserver.constants.document_processing import (
 from opencontractserver.conversations.models import Conversation
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
-from opencontractserver.shared.services.authorization.ethical_walls import copy_walls
+from opencontractserver.shared.services.authorization.wall_cover import copy_walls
 from opencontractserver.tasks.export_tasks_v2 import build_corpus_v2_zip
 from opencontractserver.tasks.import_tasks_v2 import import_corpus_v2_from_bytes
 from opencontractserver.utils.export_v2 import Exported

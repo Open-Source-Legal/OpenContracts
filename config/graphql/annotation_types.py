@@ -77,7 +77,7 @@ from opencontractserver.enrichment.services.authority_mapping_service import (
 )
 from opencontractserver.shared.services.authorization.checked import is_checked
 from opencontractserver.shared.services.authorization.labels import (
-    rights_on_labels,
+    shown_by_label_sets,
     unscreened_labels,
 )
 from opencontractserver.shared.services.base import BaseService
@@ -1139,33 +1139,28 @@ AnnotationTypeConnection = make_connection_types(
 
 
 def _resolve_AnnotationLabelType_my_permissions(root, info):
-    """Inherit permissions from the LabelSet(s) that include this label.
+    """A label belongs to its creator, and is read with every label set that it is in.
+    Nobody changes one that is read-only (``LabelService.require_change``).
 
-    AnnotationLabels deliberately carry no object-permission
-    tables of their own — the LabelSet is the permissioned entity that
-    governs its labels. A label can belong to multiple labelsets; the
-    caller's effective permissions are the union of their permissions
-    across those labelsets. Public / built-in (``read_only``) labels are
-    always readable.
-
-    The starter labels are in the set of nearly every corpus, so the answer for
-    all listed labels comes from one query (``rights_on_labels``).
+    The starter labels are in the set of nearly every corpus, so the label sets are
+    looked up once for labels that are listed together.
     """
-    verbs: set[str] = set()
-    user = getattr(getattr(info, "context", None), "user", None)
-    if user is not None:
-        found = answer_for_page(
-            root,
-            info,
-            "rights through label sets",
-            lambda labels: rights_on_labels(user, labels),
-        )
-        verbs = set(found or ())
-        if not user.is_authenticated or user.id == get_anonymous_user_id():
-            verbs &= {"read"}
-    if getattr(root, "is_public", False) or getattr(root, "read_only", False):
-        verbs.add("read")
-    return [f"{verb}_annotationlabel" for verb in verbs]
+    read = ["read_annotationlabel"]
+    if root.read_only:
+        return read
+    names = core_permissions.resolve_my_permissions(root, info)
+    if names:  # Deleting one takes the right to change it as well.
+        may_update = "update_annotationlabel" in names
+        return [name for name in names if may_update or not name.startswith("remove_")]
+    user = getattr(info.context, "user", None)
+
+    def load(labels: list[Any]) -> dict[Any, bool]:
+        return dict.fromkeys(shown_by_label_sets(user, labels), True)
+
+    shown = root.is_public or (
+        user is not None and answer_for_page(root, info, "shown by label sets", load)
+    )
+    return read if shown else []
 
 
 @strawberry.type(name="AnnotationLabelType")

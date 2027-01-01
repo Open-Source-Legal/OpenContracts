@@ -31,11 +31,11 @@ class DocumentsConfig(AppConfig):
 
             # ETHICAL WALLS ############################################################################################
             # A wall around a corpus also covers the documents filed in it.
-            from opencontractserver.shared.services.authorization import (
-                ethical_walls,
+            from opencontractserver.shared.services.authorization.wall_cover import (
+                register_cascades,
             )
 
-            ethical_walls.register_cascades()
+            register_cascades()
 
             # STORAGE WARMING ##########################################################################################
             # Pre-warm the storage backend to avoid ~400ms cold start on first file URL access

@@ -58,7 +58,11 @@ const mockTextLabels = [
     text: "Important Text",
     description: "Marks important text passages",
     color: "0066cc",
-    myPermissions: ["READ", "UPDATE", "DELETE"],
+    myPermissions: [
+      "read_annotationlabel",
+      "update_annotationlabel",
+      "remove_annotationlabel",
+    ],
     isPublic: false,
     analyzer: null,
   },
@@ -74,7 +78,11 @@ const mockDocLabels = [
     text: "Contract",
     description: "Legal contract document",
     color: "00cc66",
-    myPermissions: ["READ", "UPDATE", "DELETE"],
+    myPermissions: [
+      "read_annotationlabel",
+      "update_annotationlabel",
+      "remove_annotationlabel",
+    ],
     isPublic: false,
     analyzer: null,
   },
@@ -87,7 +95,11 @@ const mockDocLabels = [
     text: "Invoice",
     description: "Financial invoice document",
     color: "cc6600",
-    myPermissions: ["READ", "UPDATE", "DELETE"],
+    myPermissions: [
+      "read_annotationlabel",
+      "update_annotationlabel",
+      "remove_annotationlabel",
+    ],
     isPublic: false,
     analyzer: null,
   },
@@ -103,7 +115,11 @@ const mockSpanLabels = [
     text: "Entity Name",
     description: "Identifies entity names",
     color: "cc0066",
-    myPermissions: ["READ", "UPDATE", "DELETE"],
+    myPermissions: [
+      "read_annotationlabel",
+      "update_annotationlabel",
+      "remove_annotationlabel",
+    ],
     isPublic: false,
     analyzer: null,
   },
@@ -116,7 +132,11 @@ const mockSpanLabels = [
     text: "Date",
     description: "Date annotations",
     color: "6600cc",
-    myPermissions: ["READ", "UPDATE", "DELETE"],
+    myPermissions: [
+      "read_annotationlabel",
+      "update_annotationlabel",
+      "remove_annotationlabel",
+    ],
     isPublic: false,
     analyzer: null,
   },
@@ -129,7 +149,11 @@ const mockSpanLabels = [
     text: "Amount",
     description: "Monetary amounts",
     color: "66cc00",
-    myPermissions: ["READ", "UPDATE", "DELETE"],
+    myPermissions: [
+      "read_annotationlabel",
+      "update_annotationlabel",
+      "remove_annotationlabel",
+    ],
     isPublic: false,
     analyzer: null,
   },
@@ -145,7 +169,11 @@ const mockRelationshipLabels = [
     text: "References",
     description: "Document references another document",
     color: "0099cc",
-    myPermissions: ["READ", "UPDATE", "DELETE"],
+    myPermissions: [
+      "read_annotationlabel",
+      "update_annotationlabel",
+      "remove_annotationlabel",
+    ],
     isPublic: false,
     analyzer: null,
   },
@@ -527,6 +555,66 @@ test.describe("LabelSetDetailPage", () => {
 
       // Edit button should become visible (actions have opacity 0 by default)
       // We check the DOM structure rather than visibility due to CSS opacity
+    });
+
+    test("offers to change a label only to whoever made it", async ({
+      mount,
+    }) => {
+      const [mine] = mockTextLabels;
+      const labelset = {
+        ...mockLabelsetWithPermissions,
+        allAnnotationLabels: [
+          mine,
+          {
+            ...mine,
+            id: "label-text-theirs",
+            text: "Made by somebody else",
+            myPermissions: ["read_annotationlabel"],
+          },
+        ],
+      };
+      const component = await mountLabelSetDetailPage(
+        mount,
+        [createLabelsetMock(labelset), createLabelsetMock(labelset)],
+        labelset.id
+      );
+      await component.getByRole("button", { name: /Text Labels/i }).click();
+      await expect(
+        component.getByText("Made by somebody else", { exact: true })
+      ).toBeVisible({ timeout: 10000 });
+      await expect(
+        component.getByRole("button", { name: /Add Label/i })
+      ).toBeVisible();
+      await expect(component.getByTitle("Edit", { exact: true })).toHaveCount(
+        1
+      );
+      await expect(component.getByTitle("Delete", { exact: true })).toHaveCount(
+        1
+      );
+    });
+
+    test("offers no change in a label set that the viewer only reads", async ({
+      mount,
+    }) => {
+      const labelset = {
+        ...mockLabelsetReadOnly,
+        allAnnotationLabels: mockTextLabels,
+      };
+      const component = await mountLabelSetDetailPage(
+        mount,
+        [createLabelsetMock(labelset), createLabelsetMock(labelset)],
+        labelset.id,
+        ["read_labelset"]
+      );
+      await component.getByRole("button", { name: /Text Labels/i }).click();
+      await expect(
+        component.getByText(mockTextLabels[0].text, { exact: true })
+      ).toBeVisible({ timeout: 10000 });
+      for (const title of ["Edit", "Delete"]) {
+        await expect(component.getByTitle(title, { exact: true })).toHaveCount(
+          0
+        );
+      }
     });
   });
 

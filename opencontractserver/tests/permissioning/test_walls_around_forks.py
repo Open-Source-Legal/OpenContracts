@@ -23,7 +23,7 @@ from opencontractserver.corpuses.services.description_cache import (
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.extracts.models import Column, Datacell, Fieldset
 from opencontractserver.extracts.services import MetadataService
-from opencontractserver.shared.services.authorization.ethical_walls import copy_walls
+from opencontractserver.shared.services.authorization.wall_cover import copy_walls
 from opencontractserver.tasks.export_tasks_v2 import build_corpus_v2_zip
 from opencontractserver.tasks.fork_tasks import copy_fork_walls, fork_corpus
 from opencontractserver.tests.helpers import execute_as

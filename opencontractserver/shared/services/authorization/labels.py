@@ -38,9 +38,9 @@ from opencontractserver.types.enums import LabelType
 from opencontractserver.types.enums import PermissionTypes as P
 
 from . import MALFORMED_KEY, may, refused, went_without
-from .actions import VERBS
 from .annotation_rights import allowed_by_parents
 from .annotations import copies_outside
+from .checked import checked
 from .ethical_walls import fence, walled, walled_rows
 from .standard import authorized, authorized_rows, can_access, holds, readable
 
@@ -58,7 +58,7 @@ def unscreened_labels(user, source):
 
     Reading either shows its labels. A wall around a label takes that one away.
     """
-    return source.annotation_labels.filter(fence(AnnotationLabel, user))
+    return checked(source.annotation_labels.filter(fence(AnnotationLabel, user)), user)
 
 
 def offered_labels(user, corpus):
@@ -122,30 +122,15 @@ def can_change_label_set(user, label_set, action):
 
 
 @deciding()
-def rights_on_labels(user, labels):
-    """What ``user`` may do to each label through the label sets that it is in.
-
-    Maps the IDs of the labels to action names as in ``VERBS``. One query.
-    """
-    memberships = AnnotationLabel.included_in_labelsets.through.objects.filter(
-        annotationlabel_id=OuterRef("pk")
+def shown_by_label_sets(user, labels):
+    """The IDs of those of ``labels`` that are in a label set that ``user`` can read."""
+    sets = LabelSet.objects.filter(label_sets(user, P.READ))
+    shown = AnnotationLabel.objects.filter(
+        fence(AnnotationLabel, user),
+        pk__in=[label.pk for label in labels],
+        included_in_labelset__in=sets,
     )
-    rows = AnnotationLabel.objects.filter(pk__in=[label.pk for label in labels])
-    allowed = rows.values_list(
-        "pk",
-        *(
-            Exists(
-                memberships.filter(
-                    labelset__in=LabelSet.objects.filter(label_sets(user, action))
-                )
-            )
-            for action in VERBS
-        ),
-    )
-    return {
-        pk: {verb for verb, held in zip(VERBS.values(), answers) if held}
-        for pk, *answers in allowed
-    }
+    return set(shown.values_list("pk", flat=True))
 
 
 def can_show(user, corpus, label_set):
