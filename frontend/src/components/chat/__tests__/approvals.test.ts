@@ -31,6 +31,10 @@ describe("toPendingApproval", () => {
     });
   });
 
+  it("keeps which prompt of an agent it is", () => {
+    expect(toPendingApproval("12", toolCall, null, "ab").approvalId).toBe("ab");
+  });
+
   it("shows the inner call of ask_document, and the document", () => {
     const call = (args: Record<string, unknown>) => ({
       name: "ask_document",
@@ -88,6 +92,18 @@ describe("storedRequest", () => {
     for (const other of [{ id: toGlobalId("UserType", 2) }, null]) {
       expect(storedRequest([plain, mine], other)).toBeNull();
     }
+  });
+
+  it("is for the corpus that it is about", () => {
+    const asked = (corpus_id: number | null) => [
+      { ...mine, data: { ...mine.data, corpus_id } },
+    ];
+    const [here, there] = [7, 8].map((pk) => toGlobalId("CorpusType", pk));
+    expect(storedRequest(asked(7), me, here)).not.toBeNull();
+    expect(storedRequest(asked(7), me, there)).toBeNull();
+    expect(storedRequest(asked(7), me)).toBeNull();
+    expect(storedRequest(asked(null), me, here)).toBeNull();
+    expect(storedRequest(asked(null), me)).not.toBeNull();
   });
 
   it("is none if the chat went on, was decided, or is empty", () => {

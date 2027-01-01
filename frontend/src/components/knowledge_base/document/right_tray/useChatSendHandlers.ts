@@ -167,6 +167,7 @@ export function useChatSendHandlers({
         const messageData = {
           approval_decision: approved,
           llm_message_id: pendingApproval.messageId,
+          approval_id: pendingApproval.approvalId,
         };
 
         const ok = wsSend(JSON.stringify(messageData));

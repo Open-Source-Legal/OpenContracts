@@ -1308,6 +1308,7 @@ test.describe("CorpusChat", () => {
       content: "",
       data: {
         message_id: 13,
+        approval_id: "second",
         pending_tool_call: { name: "add_note", arguments: {} },
       },
     });
@@ -1335,6 +1336,12 @@ test.describe("CorpusChat", () => {
       ).toBeVisible();
       await expect(next).toBeVisible();
     }
+    await page.getByRole("button", { name: "Approve", exact: true }).click();
+    expect(await page.evaluate(() => (window as any).sent)).toEqual({
+      approval_decision: true,
+      llm_message_id: 13,
+      approval_id: "second",
+    });
     await component.unmount();
   });
 

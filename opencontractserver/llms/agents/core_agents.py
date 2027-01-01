@@ -1089,6 +1089,11 @@ class CoreAgentBase(ABC):
     # Human-in-the-loop helpers
     # ------------------------------------------------------------------
 
+    @property
+    def corpus_id(self) -> int | None:
+        """The corpus that the tools of this agent work in."""
+        return None
+
     async def pause_for_approval(
         self,
         llm_message_id: int,
@@ -1117,6 +1122,7 @@ class CoreAgentBase(ABC):
                 },
                 "framework": framework,
                 "timeline": timeline or [],
+                "corpus_id": self.corpus_id,  # See ``asked_in``.
             },
         )
 

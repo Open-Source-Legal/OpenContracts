@@ -1,5 +1,6 @@
 import type { ChatMessageProps } from "../widgets/chat/ChatMessage";
 import { isOwnedBy, type CreatorRef } from "../../utils/userDisplay";
+import { isSameId } from "../../utils/idValidation";
 import type { ApprovalStatus, PendingApproval } from "./types";
 
 /** The parts of a stored message that say whether its agent waits for an approval. */
@@ -16,6 +17,8 @@ interface StoredRequest {
   approval_decision?: string;
   pending_tool_call?: PendingApproval["toolCall"];
   requesting_agent?: PendingApproval["requestingAgent"];
+  /** The corpus that the call is about; not stored before */
+  corpus_id?: number | null;
 }
 
 /**
@@ -26,9 +29,14 @@ interface StoredRequest {
 export function toPendingApproval(
   messageId: string,
   toolCall: PendingApproval["toolCall"],
-  requestingAgent?: PendingApproval["requestingAgent"]
+  requestingAgent?: PendingApproval["requestingAgent"],
+  approvalId?: string
 ): PendingApproval {
-  const approval = { messageId, requestingAgent: requestingAgent ?? null };
+  const approval = {
+    messageId,
+    requestingAgent: requestingAgent ?? null,
+    ...(approvalId && { approvalId }),
+  };
   const args = toolCall.arguments;
   const innerName = args?._sub_tool_name;
   if (
@@ -69,16 +77,22 @@ export function storedApprovalStatus(
 /**
  * The request that a chat stopped at, from its stored messages (oldest first). One that
  * was left behind by later messages is not brought up again, and nobody is shown what
- * somebody else was asked in a shared chat.
+ * somebody else was asked in a shared chat. What was asked about a document in its
+ * corpus is answered there, and not where the document is open without it.
  */
 export function storedRequest(
   messages: readonly StoredMessage[],
-  viewer: CreatorRef | null
+  viewer: CreatorRef | null,
+  corpusId?: string
 ): PendingApproval | null {
   const last = messages[messages.length - 1];
   if (!last || storedApprovalStatus(last) !== "awaiting") return null;
   if (last.creator && !isOwnedBy(last.creator, viewer)) return null;
   const data = last.data as StoredRequest;
+  const askedIn = data.corpus_id;
+  if (askedIn !== undefined && (askedIn !== null || corpusId)) {
+    if (!isSameId(askedIn, corpusId)) return null;
+  }
   return data.pending_tool_call
     ? toPendingApproval(last.id, data.pending_tool_call, data.requesting_agent)
     : null;

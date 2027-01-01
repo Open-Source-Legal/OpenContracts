@@ -351,7 +351,7 @@ export const ChatTray: React.FC<ChatTrayProps> = ({
     // Go on where the chat stopped, unless a live request is open already.
     const request = pendingApproval
       ? null
-      : storedRequest(messages, backendUserObj());
+      : storedRequest(messages, backendUserObj(), corpusId);
     if (request) {
       setPendingApproval(request);
       setShowApprovalModal(true);

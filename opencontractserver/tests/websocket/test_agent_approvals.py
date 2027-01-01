@@ -15,11 +15,13 @@ from asgiref.sync import sync_to_async
 from channels.db import database_sync_to_async
 from django.db import connection
 from django.test import override_settings
+from pydantic_ai.messages import ToolReturnPart
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
 from config.websocket.consumers.unified_agent_conversation import UnifiedAgentConsumer
 from config.websocket.middleware import WS_AUTH_SUBPROTOCOL
 from opencontractserver.agents.models import AgentConfiguration
+from opencontractserver.annotations.models import Note
 from opencontractserver.constants.conversations import (
     REQUEST_CLOSED_TEXT,
     WS_ERROR_REQUEST_CLOSED,
@@ -30,6 +32,7 @@ from opencontractserver.conversations.models import (
     ConversationTypeChoices,
 )
 from opencontractserver.corpuses.models import Corpus
+from opencontractserver.documents.models import Document
 from opencontractserver.llms.agents.core_agents import MessageState
 from opencontractserver.llms.tools.tool_registry import TOOLS_REQUIRING_APPROVAL
 from opencontractserver.tasks.agent_tasks import generate_agent_response
@@ -88,9 +91,11 @@ class AgentApprovalCase(WebsocketFixtureBaseTestCase):
         self.subprotocols = [WS_AUTH_SUBPROTOCOL, self.token]
 
     async def connect(
-        self, conversation=None, corpus=None, **query
+        self, conversation=None, corpus=None, *, without_corpus=False, **query
     ) -> WebsocketCommunicator:
-        query["corpus_id"] = (corpus or self.corpus).pk
+        if not without_corpus:
+            query["corpus_id"] = (corpus or self.corpus).pk
+        self.prompt = None
         if conversation is not None:
             query["conversation_id"] = to_global_id("ConversationType", conversation.pk)
         socket = WebsocketCommunicator(
@@ -116,11 +121,16 @@ class AgentApprovalCase(WebsocketFixtureBaseTestCase):
         call = frame["data"]["pending_tool_call"]
         self.assertEqual(call["name"], tool)
         self.shown = call["arguments"].get("new_content")
+        self.prompt = frame["data"].get("approval_id")
         return frame["data"]["message_id"]
 
     async def answer(self, socket, request, approved=True) -> dict:
         await socket.send_json_to(
-            {"approval_decision": approved, "llm_message_id": request}
+            {
+                "approval_decision": approved,
+                "llm_message_id": request,
+                "approval_id": self.prompt,
+            }
         )
         return await self.receive(socket, "ASYNC_APPROVAL_RESULT", "ASYNC_ERROR")
 
@@ -269,6 +279,51 @@ class ApprovalsAfterReconnectingTests(AgentApprovalCase):
                     )
                     self.assertTrue(await waiting.aexists())
 
+    async def test_a_document_with_its_corpus_and_without(self) -> None:
+        """The same call does something else there. A chat about a document can be open
+        in both ways, and each answers for itself."""
+
+        async def model(messages, info):
+            if getattr(messages[-1].parts[-1], "content", None) == QUESTION:
+                note = {"title": "Rent", "content": "Rent is 10"}
+                yield {0: DeltaToolCall("add_document_note", json.dumps(note))}
+            else:
+                yield "It is done"
+
+        self.enterContext(
+            patch(MODEL, return_value=FunctionModel(stream_function=model))
+        )
+        document = await self.document_in(self.corpus)
+        first = await self.connect(document_id=document.pk)
+        request = await self.asked(first, tool="add_document_note")
+        await first.disconnect(timeout=5)
+        chat = await Conversation.objects.aget(chat_with_document=document)
+
+        for named in (None, chat):
+            with self.subTest(named=bool(named)):
+                socket = await self.connect(
+                    named, without_corpus=True, document_id=document.pk
+                )
+                await self.assert_closed(socket, request)
+                # Nor does an agent that is there already act on it.
+                await socket.send_json_to({"query": "Hello"})
+                await self.receive(socket, "ASYNC_FINISH")
+                await self.assert_closed(socket, request)
+                await socket.disconnect(timeout=5)
+        self.assertFalse(await Note.objects.aexists())
+
+        socket = await self.connect(document_id=document.pk)
+        frame = await self.answer(socket, request)
+        self.assertEqual(frame["type"], "ASYNC_APPROVAL_RESULT", frame)
+        await self.receive(socket, "ASYNC_FINISH")
+        await socket.disconnect(timeout=5)
+        self.assertEqual((await Note.objects.aget()).corpus_id, self.corpus.pk)
+
+    @database_sync_to_async
+    def document_in(self, corpus) -> Document:
+        document = Document.objects.create(title="Lease", creator=self.user)
+        return corpus.add_document(document=document, user=self.user)[0]
+
     @database_sync_to_async
     def other_corpus(self) -> Corpus:
         return Corpus.objects.create(title="Other", creator=self.user)
@@ -351,6 +406,47 @@ class MarkedToolTests(AgentApprovalCase):
                 finish = await self.receive(socket, "ASYNC_FINISH")
                 self.assertEqual(finish["content"], "It is done")
                 await socket.disconnect(timeout=5)
+
+    async def test_a_second_answer_is_not_for_the_next_prompt(self) -> None:
+        """Both are shown with the message of the agent that passes them on."""
+        await self.agent(READ_TOOL)
+
+        async def model(messages, info):
+            parts = [part for message in messages for part in message.parts]
+            if HELPER in {tool.name for tool in info.function_tools}:
+                async for delta in scripted_model(messages, info):
+                    yield delta
+            elif sum(isinstance(part, ToolReturnPart) for part in parts) < 2:
+                yield {0: DeltaToolCall(READ_TOOL, "{}")}
+            else:
+                yield "It is done"
+
+        self.enterContext(
+            patch(MODEL, return_value=FunctionModel(stream_function=model))
+        )
+        socket = await self.connect()
+        request = await self.asked(
+            socket, f"[Lister](/agents/lister) {LIST}", READ_TOOL
+        )
+        first = self.prompt
+        answer = {"approval_decision": True, "llm_message_id": request}
+        await self.answer(socket, request)
+        following = (await self.receive(socket, "ASYNC_APPROVAL_NEEDED"))["data"]
+        self.assertEqual(following["message_id"], request)
+        self.assertNotEqual(following["approval_id"], first)
+
+        await socket.send_json_to({**answer, "approval_id": first})
+        self.prompt = following["approval_id"]
+        frame = await self.answer(socket, request, approved=False)
+        self.assertEqual(frame["data"]["decision"], "rejected", frame)
+        await self.receive(socket, "ASYNC_FINISH")
+        await socket.disconnect(timeout=5)
+
+        socket = await self.connect()
+        self.prompt = first
+        frame = await self.answer(socket, request)
+        self.assertEqual(frame["data"]["error_type"], WS_ERROR_REQUEST_CLOSED)
+        await socket.disconnect(timeout=5)
 
     async def test_a_visitor_without_an_account(self) -> None:
         await Corpus.objects.filter(pk=self.corpus.pk).aupdate(is_public=True)

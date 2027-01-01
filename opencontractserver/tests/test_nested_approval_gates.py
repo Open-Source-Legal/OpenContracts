@@ -1485,7 +1485,9 @@ class AskFirstTests(SubAgentCase):
             stored = ChatMessage.objects.get(pk=second.llm_message_id).data
             self.assertLess(len(json.dumps(stored)), 3 * FINISHED_CALL_MAX_CHARS)
 
-            *_, final = self.decide(second)
+            with self.assertLogs("opencontractserver.llms", "INFO") as logs:
+                *_, final = self.decide(second)
+        self.assertNotIn("Rent is 10", "".join(logs.output))
         for part in ("It ends in May.", *(f'"annotation_id": {n}' for n in (7, 8, 9))):
             self.assertIn(part, self.prompts[-1])
         self.assertEqual([s.annotation_id for s in final.sources], [7, 8, 9])

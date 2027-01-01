@@ -56,6 +56,15 @@ class SavedMessage(NamedTuple):
     mentions_linked: bool
 
 
+def asked_in(message: "ChatMessage", corpus_id: int | None) -> bool:
+    """Whether ``message`` asks for the approval of a call about this corpus.
+
+    A chat about a document can be open in its corpus and without it, and does not say
+    which. Requests from before this was stored do not either.
+    """
+    return (message.data or {}).get("corpus_id", corpus_id) == corpus_id
+
+
 class ConversationService(BaseService):
     """Reading, writing and moderating conversations."""
 
@@ -149,7 +158,9 @@ class ConversationService(BaseService):
             data__has_key="pending_tool_call",
         )
         # An agent writes in the name of the person it talks to.
-        return owned_rows(requests, user).first()
+        mine = owned_rows(requests, user).first()
+        here = corpus.pk if corpus is not None else None
+        return mine if mine is not None and asked_in(mine, here) else None
 
     @staticmethod
     def _held(conversation_id: int) -> "QuerySet[Conversation]":

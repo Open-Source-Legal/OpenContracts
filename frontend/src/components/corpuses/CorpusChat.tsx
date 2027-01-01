@@ -360,7 +360,7 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
     // Go on where the chat stopped, unless a live request is open already.
     const request = pendingApprovalRef.current
       ? null
-      : storedRequest(messages, backendUserObj());
+      : storedRequest(messages, backendUserObj(), corpusId);
     if (request) {
       setPendingApproval(request);
       setShowApprovalModal(true);
@@ -473,7 +473,8 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
                 toPendingApproval(
                   data.message_id,
                   data.pending_tool_call,
-                  data.requesting_agent
+                  data.requesting_agent,
+                  data.approval_id
                 )
               );
               setShowApprovalModal(true);
@@ -1088,6 +1089,7 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
         const messageData = {
           approval_decision: approved,
           llm_message_id: pendingApproval.messageId,
+          approval_id: pendingApproval.approvalId,
         };
 
         console.log(

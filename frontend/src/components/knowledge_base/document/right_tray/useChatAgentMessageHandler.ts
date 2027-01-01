@@ -131,7 +131,8 @@ export function useChatAgentMessageHandler({
                 toPendingApproval(
                   data.message_id,
                   data.pending_tool_call,
-                  data.requesting_agent
+                  data.requesting_agent,
+                  data.approval_id
                 )
               );
               setShowApprovalModal(true);

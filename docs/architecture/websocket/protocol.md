@@ -90,10 +90,10 @@ The client sends a JSON payload with the user's prompt:
 For approval gates, the client replies with an approval decision:
 
 ```json
-{ "approval_decision": true, "llm_message_id": 123 }
+{ "approval_decision": true, "llm_message_id": 123, "approval_id": "…" }
 ```
 
-The ID is the one in the frame or the relay ID of the stored message. The answer can come over another connection than the request: the server finds the request by its ID, and the connection goes on with its chat. Only the user who was asked can answer. If nobody can any more, the client gets `ASYNC_ERROR` with `error_type = WS_ERROR_REQUEST_CLOSED`. Chats of visitors are not stored, so their requests end with the connection.
+The ID is the one in the frame or the relay ID of the stored message. `approval_id` is in the frame of a prompt from a `@mentioned` agent, and goes back with the decision: all of its prompts in a turn have the same message, and a decision counts for one of them. Other requests have none. The answer can come over another connection than the request: the server finds the request by its ID, and the connection goes on with its chat. Only the user who was asked can answer, and where they were asked: a request about a document in its corpus is not answered where the document is open without it. If nobody can any more, the client gets `ASYNC_ERROR` with `error_type = WS_ERROR_REQUEST_CLOSED`. Chats of visitors are not stored, so their requests end with the connection.
 
 The client can refresh its token and respond to a waiting sub-agent while an answer streams, even when the question queue is full. If several sub-agents ask for approval in parallel, the server shows one prompt at a time. It sends the decision for that prompt before presenting the next one.
 

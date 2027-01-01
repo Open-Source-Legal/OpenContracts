@@ -47,6 +47,8 @@ export interface MessageData {
     };
     /** Approval decision echo from backend */
     decision?: string;
+    /** Which prompt of a sub-agent this is; goes back with the decision */
+    approval_id?: string;
     /** That decision was made before, so nothing follows it here */
     already_decided?: boolean;
     /** Approval decision used in document chat flow */
@@ -139,4 +141,6 @@ export interface PendingApproval {
     name: string;
   } | null;
   documentName?: string;
+  /** Goes back with the decision: one message can show several prompts in turn */
+  approvalId?: string;
 }

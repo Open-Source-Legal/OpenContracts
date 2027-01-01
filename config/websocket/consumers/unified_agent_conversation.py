@@ -136,6 +136,10 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
         # the lock until the displayed request has received its decision.
         self._approval_lock = asyncio.Lock()
         self._pending_approvals: dict[tuple[int, int], asyncio.Future] = {}
+        # The prompt of a delegate that is open, and those that were answered. All of
+        # one turn are shown with the same message, so that does not tell them apart.
+        self._open_prompt: str | None = None
+        self._answered_prompts: set[str] = set()
         # The ``delegate_to_<slug>`` tools that the agent was built with, for the
         # turn that mentioned those agents. The next question gets an agent
         # without them, so that they don't leak into a turn the user didn't
@@ -1243,12 +1247,14 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
                     future = asyncio.get_running_loop().create_future()
                     key = (parent_id, agent.pk)
                     consumer._pending_approvals[key] = future
+                    consumer._open_prompt = uuid.uuid4().hex
                     try:
                         sent = await consumer._send_safe(
                             msg_type="ASYNC_APPROVAL_NEEDED",
                             content="",
                             data={
                                 "message_id": parent_id,
+                                "approval_id": consumer._open_prompt,
                                 "pending_tool_call": pending_tool_call,
                                 "tool_name": pending_tool_call.get("name"),
                                 "tool_arguments": pending_tool_call.get("arguments"),
@@ -1260,6 +1266,7 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
                         return await future
                     finally:
                         consumer._pending_approvals.pop(key, None)
+                        consumer._open_prompt = None
 
             async def on_finish(final_text: str) -> int | None:
                 """Persist the sub-agent's reply (pinned only) and emit ASYNC_FINISH.
@@ -1603,30 +1610,41 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
             )
             return
 
-        # The approval lock permits just one prompt, even when multiple
-        # delegates request approval in parallel for the same parent message.
-        for (parent_id, agent_id), future in self._pending_approvals.items():
-            if parent_id != llm_msg_id:
-                continue
-            if not future.done():
-                await self._send_safe(
-                    msg_type="ASYNC_APPROVAL_RESULT",
-                    data={
-                        "message_id": llm_msg_id,
-                        "decision": "approved" if approved else "rejected",
-                        "requesting_agent_id": agent_id,
-                    },
-                )
-                if not future.done():
-                    future.set_result(
-                        {"approved": approved, "llm_message_id": llm_msg_id}
-                    )
+        prompt = payload.get("approval_id")
+        if prompt is not None:
+            await self._answer_delegate(str(prompt), llm_msg_id, approved)
             return
 
         await self._submit_turn(
             partial(self._resume_after_approval, llm_msg_id, approved),
             background=background,
         )
+
+    async def _answer_delegate(
+        self, prompt: str, llm_msg_id: int, approved: bool
+    ) -> None:
+        """Pass the decision to the delegate that asked with this very ``prompt``.
+
+        The approval lock permits just one at a time, and the next can be about another
+        call. A second answer to an earlier one decides nothing.
+        """
+        if prompt in self._answered_prompts:
+            return
+        if prompt != self._open_prompt:
+            await self._report_closed_request(llm_msg_id)
+            return
+        self._answered_prompts.add(prompt)
+        ((_, agent_id), future), *_ = self._pending_approvals.items()
+        await self._send_safe(
+            msg_type="ASYNC_APPROVAL_RESULT",
+            data={
+                "message_id": llm_msg_id,
+                "decision": "approved" if approved else "rejected",
+                "requesting_agent_id": agent_id,
+            },
+        )
+        if not future.done():  # It is, if the turn was cancelled meanwhile.
+            future.set_result({"approved": approved, "llm_message_id": llm_msg_id})
 
     async def _find_request(self, llm_msg_id: int) -> ChatMessage | None:
         """The message that asked for approval, if the user may answer it here.

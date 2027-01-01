@@ -57,6 +57,7 @@ from opencontractserver.conversations.models import (
     Conversation,
     MessageTypeChoices,
 )
+from opencontractserver.conversations.services.conversation_service import asked_in
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.llms.agents.core_agents import (
@@ -426,7 +427,6 @@ def _to_source_node(raw: Any) -> SourceNode:
     if hasattr(raw, "model_dump"):
         raw = raw.model_dump()
 
-    logger.info(f"[search_exact_text_tool] Raw source: {raw!r}")
     # raw is now a dict - handle both 'content' and 'rawText' keys
     # (SourceNode.to_dict() uses 'rawText' for frontend compatibility)
     content = raw.get("content") or raw.get("rawText", "")
@@ -917,7 +917,7 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
         self, message: str, **kwargs
     ) -> tuple[str, list[SourceNode], dict]:
         """Low-level chat; returns content, sources, metadata (no DB ops)."""
-        logger.info(f"[PydanticAI sync chat] Starting chat with message: {message!r}")
+        logger.info("[PydanticAI sync chat] Starting, %d characters", len(message))
 
         history_result = await self._get_message_history()
         self._refresh_context_budget(history_result)
@@ -975,7 +975,7 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
                 f"_stream_core got unexpected keyword arguments: {sorted(kwargs)}"
             )
 
-        logger.info(f"[PydanticAI stream] Starting stream with message: {message!r}")
+        logger.info("[PydanticAI stream] Starting, %d characters", len(message))
 
         user_msg_id: int | None = force_user_msg_id
         llm_msg_id: int | None = force_llm_id
@@ -1972,7 +1972,8 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
         # Only among the requests to this user in this chat, so that nobody approves or
         # rejects another one by its ID.
         paused_msg = await self.conversation_manager.find_request(llm_message_id)
-        if paused_msg is None:
+        # The same call would do something else there.
+        if paused_msg is None or not asked_in(paused_msg, self.corpus_id):
             raise RequestClosed(f"ChatMessage {llm_message_id} not found")
 
         paused_data = paused_msg.data or {}
@@ -2022,38 +2023,24 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
             )
         tool_args_raw = pending.get("arguments", {})
 
-        # Log the raw state for debugging
-        logger.info(
-            f"Resume approval for tool '{tool_name}': "
-            f"raw args type={type(tool_args_raw)}, value={tool_args_raw!r}"
-        )
-
         # Normalize tool_args to always be a dict
         if isinstance(tool_args_raw, str):
             # Try to parse as JSON first
             try:
                 tool_args = json.loads(tool_args_raw)
-                logger.info(f"Parsed JSON args: {tool_args}")
             except json.JSONDecodeError:
                 # If not JSON, assume it's a single string argument
                 # For update_document_summary, the parameter is 'new_content'
                 if tool_name == "update_document_summary":
                     tool_args = {"new_content": tool_args_raw}
-                    logger.info(f"String arg for update_document_summary: {tool_args}")
                 elif tool_name == "update_document_description":
                     tool_args = {"new_description": tool_args_raw}
-                    logger.info(
-                        f"String arg for update_document_description: {tool_args}"
-                    )
                 else:
                     # Generic fallback for other tools
-                    logger.warning(
-                        f"Tool args is plain string for {tool_name}: {tool_args_raw}"
-                    )
+                    logger.warning("Tool args is plain string for %s", tool_name)
                     tool_args = {"arg": tool_args_raw}
         elif isinstance(tool_args_raw, dict):
             tool_args = tool_args_raw
-            logger.info(f"Args already dict: {tool_args}")
         else:
             logger.error(f"Unexpected tool_args type: {type(tool_args_raw)}")
             tool_args = {}
@@ -2303,9 +2290,7 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
                     "about what happened and wait for their guidance."
                 )
 
-            logger.info(
-                f"Resuming with native tool history and prompt: {continuation_prompt}"
-            )
+            logger.info("Resuming after approved tool '%s'", tool_name)
 
             async for ev in self._stream_core(
                 continuation_prompt,
@@ -2336,6 +2321,10 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
                 logger.exception("Failed to patch approval_decision on resumed msg")
 
             return
+
+    @property
+    def corpus_id(self) -> int | None:
+        return self.agent_deps.corpus_id
 
     def only_reads(self, tool_name: str) -> bool:
         """Whether this is a tool that asks because the agent marks it, and that writes
@@ -2790,7 +2779,7 @@ class PydanticAIDocumentAgent(PydanticAICoreAgent):
         async def search_exact_text_tool(search_strings: list[str]) -> list[dict]:
             """Search for exact text matches and return source nodes with location information."""
             logger.info(
-                f"[search_exact_text_tool] Called with search_strings: {search_strings}"
+                "[search_exact_text_tool] Called with %d strings", len(search_strings)
             )
             sources = await asearch_exact_text_as_sources(
                 document_id=context.document.id,
@@ -2815,13 +2804,6 @@ class PydanticAIDocumentAgent(PydanticAICoreAgent):
                 )
 
             logger.info(f"[search_exact_text_tool] Returning {len(result)} dicts")
-            if result:
-                logger.info(
-                    f"[search_exact_text_tool] First dict keys: {list(result[0].keys())}"
-                )
-                logger.info(
-                    f"[search_exact_text_tool] First source content: {result[0].get('content', 'MISSING')[:50]}..."
-                )
             return result
 
         search_exact_text_wrapped = PydanticAIToolFactory.from_function(
