@@ -44,6 +44,7 @@ from opencontractserver.shared.audit_actor import coming_by
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization import not_found, refused
 from opencontractserver.shared.services.authorization.corpus_actions import RunScope
+from opencontractserver.shared.services.authorization.discussions import changed_by
 from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
@@ -309,7 +310,7 @@ async def _check_target_permissions(
             or not thread.can_moderate(user, action, message)
         ):
             if row is not None and action is not None:  # Else it is about reading.
-                refused(user, row, PermissionTypes.UPDATE)
+                refused(user, row, changed_by(action))
             raise PermissionError("Only a moderator of the thread can do this")
 
     if parameters.get("include_deleted") and parameters.get("thread_id"):

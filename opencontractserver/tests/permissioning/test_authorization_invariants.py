@@ -1267,7 +1267,7 @@ class RelationshipAuthorizationInvariantsTestCase(_UserCanInvariantsMixin, TestC
         """A READ grant on the source analysis via a GROUP must unlock the
         analysis-rooted relationship on BOTH surfaces (filter/check parity
         for group grants — the list-side gates consult the group
-        object-permission tables via ``source_visibility``)."""
+        object-permission tables via ``sources.py``)."""
         from opencontractserver.annotations.models import Relationship
 
         self.assertTrue(
@@ -1677,7 +1677,7 @@ class AnnotationAuthorizationInvariantsTestCase(_UserCanInvariantsMixin, TestCas
         privacy recursion grants READ on ``is_public`` sources via
         ``Extract.objects.user_can``, and the list gates previously omitted
         the flag for extracts (while honouring it for analyses) — a latent
-        filter/check parity violation. ``visible_extracts_for`` now includes
+        filter/check parity violation. ``extracts_by_own_rights`` now includes
         ``is_public`` on the authenticated branch; this pins the two
         surfaces agreeing. (Anonymous users still see nothing —
         the extract policy denies them outright.)

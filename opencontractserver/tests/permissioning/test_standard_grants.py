@@ -8,6 +8,7 @@ from django.db import OperationalError, connection, transaction
 from django.test import TestCase, TransactionTestCase
 from walls.shortcuts import assign_perm
 
+from opencontractserver.annotations.models import AnnotationLabel
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.shared.request_memo import answering
 from opencontractserver.shared.services.authorization import policies, standard
@@ -51,6 +52,34 @@ class StandardGrantsTests(TestCase):
             with self.subTest(actor=actor):
                 self.assertTrue(self.matches(actor))
                 self.assertFalse(self.matches(actor, P.UPDATE))
+
+    def test_a_list_and_a_check_agree_on_every_action_and_bundle(self):
+        label = AnnotationLabel.objects.create(text="Term", creator=self.owner)
+        shared = Corpus.objects.create(creator=self.owner, title="Open", is_public=True)
+        editor, manager = (
+            User.objects.create_user(username=name) for name in ("editor", "manager")
+        )
+        for corpus in (self.corpus, shared):
+            set_permissions_for_obj_to_user(self.reader, corpus, [P.READ])
+            set_permissions_for_obj_to_user(editor, corpus, [P.CRUD])
+            set_permissions_for_obj_to_user(manager, corpus, [P.ALL])
+        actors = (self.owner, self.reader, editor, manager, AnonymousUser())
+        held = set()
+        # Labels have no grant tables.
+        for row in (self.corpus, shared, label):
+            rows = type(row).objects.filter(pk=row.pk)
+            for actor in actors:
+                for action in P:
+                    with self.subTest(row=row, actor=actor.username, action=action):
+                        allowed = standard.can_access(actor, row, action)
+                        scope = standard.authorized(type(row), actor, action)
+                        self.assertEqual(rows.filter(scope).exists(), allowed)
+                    if allowed and row == self.corpus:
+                        held.add((actor.username, action))
+        self.assertIn(("editor", P.CRUD), held)
+        self.assertNotIn(("editor", P.ALL), held)
+        self.assertIn(("manager", P.ALL), held)
+        self.assertNotIn(("grant_reader", P.EDIT), held)
 
     def test_publication_uses_the_configured_group(self):
         self.assertEqual(policies.published([self.corpus]), set())

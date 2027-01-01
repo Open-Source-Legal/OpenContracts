@@ -625,6 +625,12 @@ class AuthorityPackService:
                     make_public=make_public,
                     relink=False,
                 )
+                if out["refused_keys"]:
+                    raise CommandError(
+                        f"Nothing was installed. {creator.username} may not replace "
+                        f"the documents of {', '.join(out['refused_keys'])} in the "
+                        f"corpus {corpus_spec.title!r}. A legal hold can be the reason."
+                    )
                 service._bind_corpus_authority_prefixes(
                     corpus_id=out["corpus_id"],
                     prefixes=corpus_spec.authority_prefixes,

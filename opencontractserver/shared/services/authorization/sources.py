@@ -26,11 +26,13 @@ from .standard import (
 )
 
 
-def visible_analyses_for(user, action=P.READ):
+def analyses_by_own_rights(user, action=P.READ):
+    """Not asked here is their corpus, as ``analysis_details`` does."""
     return authorized_rows(Analysis, user, action)
 
 
-def visible_extracts_for(user, action=P.READ):
+def extracts_by_own_rights(user, action=P.READ):
+    """Not asked here is their corpus, as ``extract_details`` does."""
     if getattr(user, "is_anonymous", True):
         return Extract.objects.none()
     return authorized_rows(Extract, user, action)
@@ -51,8 +53,8 @@ def source_visible(user, action=P.READ):
     What an extract quotes is in the name of whoever set the run off, such as with an
     upload, and that person may not be meant to see it. So authors have no say there.
     """
-    analyses = visible_analyses_for(user, action)
-    extracts = visible_extracts_for(user, action)
+    analyses = analyses_by_own_rights(user, action)
+    extracts = extracts_by_own_rights(user, action)
     if action != P.READ:  # Nobody changes what they cannot open.
         analyses = source_details(analyses, user, "analyzed_corpus")
         extracts = source_details(extracts, user, "corpus")
@@ -110,7 +112,7 @@ def can_change_column(user, column, action):
 
 def extract_details(user, corpus_id=None):
     """A readable parent alone cannot disclose private extract results."""
-    return source_details(visible_extracts_for(user), user, "corpus", corpus_id)
+    return source_details(extracts_by_own_rights(user), user, "corpus", corpus_id)
 
 
 def previewed_extracts():
@@ -126,7 +128,7 @@ def previewed_extracts():
 
 def analysis_details(user, corpus_id=None):
     return source_details(
-        visible_analyses_for(user), user, "analyzed_corpus", corpus_id
+        analyses_by_own_rights(user), user, "analyzed_corpus", corpus_id
     )
 
 

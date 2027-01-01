@@ -29,8 +29,9 @@ methods ask again. It grants access to:
 
 For automated actions triggered by corpus actions, the corpus owner (who
 configured the action) inherently has moderation rights, so passing their
-user ID as moderator_id will always succeed. For anyone else a call fails with
-PermissionError, the same for a hidden thread as for one that does not exist.
+user ID as moderator_id will always succeed. For an agent acting for anyone else a call
+fails with PermissionError, the same for a hidden thread as for one that does not exist.
+The functions here make the same distinction for themselves (``_to_moderate``).
 """
 
 from __future__ import annotations
@@ -40,7 +41,10 @@ from typing import Any
 
 from asgiref.sync import sync_to_async
 
+from opencontractserver.shared.services.authorization import refused
+from opencontractserver.shared.services.authorization.discussions import changed_by
 from opencontractserver.shared.services.base import BaseService
+from opencontractserver.types.enums import PermissionTypes
 
 from .core_tools._helpers import get_user_or_none
 
@@ -243,6 +247,26 @@ def _moderator(moderator_id: int) -> Any:
     return moderator
 
 
+def _to_moderate(model: Any, pk: int, action: str, moderator_id: int) -> tuple:
+    """The thread or message with this ID, and the account that is to moderate it.
+
+    Whoever can neither moderate nor read it is told that it does not exist, and a
+    reader that they may not. Only a moderator learns what state it is in.
+    """
+    row = model.objects.filter(pk=pk).first()
+    moderator = _moderator(moderator_id)
+    thread = getattr(row, "conversation", row)
+    message = None if row is thread else row
+    if thread is not None:
+        if thread.can_moderate(moderator, action, message):
+            return row, moderator
+        refused(moderator, row, changed_by(action))
+    if row is None or not BaseService.user_has(row, moderator, PermissionTypes.READ):
+        kind = "Message" if model.__name__ == "ChatMessage" else "Thread"
+        raise ValueError(f"{kind} with id={pk} does not exist.")
+    raise PermissionError("Only a moderator of the thread can do this")
+
+
 # The field an action sets, to what, and how it is reported.
 _THREAD_ACTIONS = {
     "lock": ("is_locked", True, "locked"),
@@ -258,10 +282,7 @@ def _moderate_thread(
     from opencontractserver.conversations.models import Conversation
 
     field, value, done = _THREAD_ACTIONS[action]
-    thread = Conversation.objects.filter(pk=thread_id).first()
-    if thread is None:
-        raise ValueError(f"Thread with id={thread_id} does not exist.")
-    moderator = _moderator(moderator_id)
+    thread, moderator = _to_moderate(Conversation, thread_id, action, moderator_id)
     if getattr(thread, field) == value:
         state = f"already {done}" if value else f"not {done.removeprefix('un')}"
         return {
@@ -300,12 +321,9 @@ def delete_message(
     """
     from opencontractserver.conversations.models import ChatMessage
 
-    msg = (
-        ChatMessage.objects.select_related("conversation").filter(pk=message_id).first()
+    msg, moderator = _to_moderate(
+        ChatMessage, message_id, "soft_delete_message", moderator_id
     )
-    if msg is None:
-        raise ValueError(f"Message with id={message_id} does not exist.")
-    moderator = _moderator(moderator_id)
     msg.soft_delete_message(moderator=moderator, reason=reason)
 
     logger.info(
@@ -419,8 +437,6 @@ def add_thread_message(
     Returns:
         Created message details
     """
-    from django.contrib.auth import get_user_model
-
     from opencontractserver.agents.models import AgentConfiguration
     from opencontractserver.conversations.models import (
         ChatMessage,
@@ -429,13 +445,11 @@ def add_thread_message(
     )
     from opencontractserver.conversations.services import ConversationService
 
-    try:
-        thread = Conversation.objects.get(pk=thread_id)
-    except Conversation.DoesNotExist:
-        raise ValueError(f"Thread with id={thread_id} does not exist.")
-
     # The agent writes for ``creator_id``, so it can post where they can.
-    creator = get_user_model().objects.filter(pk=creator_id).first()
+    creator = get_user_or_none(creator_id)
+    thread = BaseService.get_or_none(Conversation, thread_id, creator)
+    if thread is None:
+        raise ValueError(f"Thread with id={thread_id} does not exist.")
     if not ConversationService.can_post(creator, thread.pk):
         raise ValueError(
             f"Thread {thread_id} is locked, or user {creator_id} cannot post in it"

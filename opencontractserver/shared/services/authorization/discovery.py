@@ -16,7 +16,7 @@ from opencontractserver.types.enums import PermissionTypes as P
 from .corpuses import covered_paths
 from .ethical_walls import fence, scope_fence, walled_rows
 from .roles import site_admin
-from .sources import visible_analyses_for, visible_extracts_for
+from .sources import analyses_by_own_rights, extracts_by_own_rights
 from .standard import authorized_rows, readable_rows
 
 
@@ -39,8 +39,8 @@ def sources_out_of_reach(user):
     return {
         "searched_corpus_ids": hidden(Corpus, readable_rows(Corpus, user)),
         "cited_document_ids": walled_rows(Document, user),
-        "cited_analysis_ids": hidden(Analysis, visible_analyses_for(user)),
-        "cited_extract_ids": hidden(Extract, visible_extracts_for(user)),
+        "cited_analysis_ids": hidden(Analysis, analyses_by_own_rights(user)),
+        "cited_extract_ids": hidden(Extract, extracts_by_own_rights(user)),
     }
 
 

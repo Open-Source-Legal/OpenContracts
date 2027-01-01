@@ -213,6 +213,43 @@ def walled_rows(model: type[Model], user: Any, action: P = P.READ) -> QuerySet:
     return without_tree_walk(model._base_manager.filter(closed))
 
 
+def closed_to_some_readers(corpus: Corpus, model: type[Model]) -> Q:
+    """``Q`` matching the ``model`` rows that a wall keeps a reader of ``corpus`` from.
+
+    For what all of its readers are shown alike, such as a count. A wall that closes the
+    corpus itself does not count: whoever is behind it is shown nothing of the corpus.
+    """
+    if not barriers.enforced_for(None):
+        return Q(pk__in=[])
+    around = WallObject.objects.filter(
+        wall__in=_walls_on_reading(Corpus).values("pk"),
+        content_type=get_content_type(Corpus),
+        object_pk=str(corpus.pk),
+    )
+    walls = _walls_on_reading(model).exclude(pk__in=around.values("wall_id"))
+    return _behind(list(walls.values_list("pk", flat=True)), model)
+
+
+def _walls_on_reading(model: type[Model]) -> QuerySet:
+    """The walls in force that take READ on ``model`` rows from somebody."""
+    read = f"{VERBS[P.READ]}_{model._meta.model_name}"
+    named = Q(permissions__isnull=True) | Q(permissions__codename=read)
+    return Wall.objects.in_force().filter(named)
+
+
+def _behind(walls: list[int], model: type[Model]) -> Q:
+    """``Q`` matching the ``model`` rows that ``walls`` are around, or around a parent."""
+    around = WallObject.objects.filter(
+        wall__in=walls, content_type=get_content_type(model)
+    )
+    closed = Q(pk__in=list(around.values_list("object_pk", flat=True)))
+    for parent, via in barriers.cascades_for(model) if walls else ():
+        rows = parent._base_manager.filter(_behind(walls, parent))
+        pks = without_tree_walk(rows).values("pk")
+        closed |= via(pks) if callable(via) else Q(**{f"{via}__in": pks})
+    return closed
+
+
 # What has no rights of its own and answers for its corpus and document, with the lookups
 # from the row to what it answers for. The rules of these models ask about the walls around
 # all of it, also around the run that made the row.

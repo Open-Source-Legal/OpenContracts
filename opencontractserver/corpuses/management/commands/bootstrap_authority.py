@@ -110,6 +110,13 @@ class Command(BaseCommand):
                 f"{out['documents_restamped']} restamped."
             )
         )
+        if out["refused_keys"]:
+            self.stdout.write(
+                self.style.WARNING(
+                    f"Left as they are, because {user.username} may not replace the "
+                    f"documents: {', '.join(out['refused_keys'])}."
+                )
+            )
         relink = out.get("relink")
         if relink is not None:
             self.stdout.write(

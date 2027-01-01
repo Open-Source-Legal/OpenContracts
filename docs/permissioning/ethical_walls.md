@@ -290,10 +290,12 @@ access, when, for which user or group, and on which object, and what people were
   nothing. A new version of a document records the grants it takes over. Grants that go
   because their object or holder is deleted are not recorded, and neither are those that
   `remove_unread_grants` or `corpuses.0064` deletes, which never counted;
-- every corpus, extract, analysis, schema, analyzer and corpus group that is made public or
-  private (`made_public`, `made_private`), also along with a corpus. The documents that open
-  or close with it have no entry of their own, and neither has the label set that a public
-  corpus shows. In the admin site only the flag of a corpus or document does this;
+- every corpus, extract, analysis, schema, analyzer, agent and corpus group that is made
+  public or private (`made_public`, `made_private`), also along with a corpus. So is a
+  document or version that is uploaded as public into a private corpus or none. The
+  documents that open or close with their corpus have no entry of their own, and neither
+  has the label set that a public corpus shows. In the admin site only the flag of a corpus
+  or document does this;
 - everyone who joins or leaves a group (`group_joined`, `group_left`);
 - every change of `is_superuser`, `is_staff` or `is_active` of an account
   (`account_changed`);

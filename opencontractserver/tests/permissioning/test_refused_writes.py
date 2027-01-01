@@ -46,6 +46,7 @@ from opencontractserver.conversations.models import (
     Conversation,
     ConversationTypeChoices,
 )
+from opencontractserver.conversations.services import ConversationService
 from opencontractserver.corpuses.models import (
     Corpus,
     CorpusCategory,
@@ -62,6 +63,7 @@ from opencontractserver.documents.services.relationships import (
 )
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.extracts.services.extract_service import ExtractService
+from opencontractserver.llms.tools.moderation_tools import delete_message
 from opencontractserver.shared.refusals import Refusals, stored_afterwards
 from opencontractserver.shared.services.authorization import refused
 from opencontractserver.shared.services.authorization.annotations import (
@@ -547,6 +549,33 @@ class RolesTests(RefusalCase):
             [
                 ("permission_corpus", "corpus", str(self.corpus.pk)),
                 ("update_conversation", "conversation", str(thread.pk)),
+            ],
+        )
+
+    def test_deleting_is_recorded_as_deleting(self):
+        thread = Conversation.objects.create(
+            title="T",
+            conversation_type=ConversationTypeChoices.THREAD,
+            chat_with_corpus=self.corpus,
+            creator=self.owner,
+        )
+        message = ChatMessage.objects.create(
+            conversation=thread, msg_type="HUMAN", content="Hi", creator=self.owner
+        )
+        refusals = Refusals()
+        with refusals.collecting():
+            for action in ("soft_delete_thread", "pin"):
+                result = ConversationService.moderate(self.reader, thread.pk, action)
+                self.assertFalse(result.ok)
+            with self.assertRaises(PermissionError):
+                delete_message(message.pk, "", self.reader.pk)
+        refusals.store()
+        self.assertEqual(
+            [row[1:] for row in self.refusals()],
+            [
+                ("remove_conversation", "conversation", str(thread.pk)),
+                ("update_conversation", "conversation", str(thread.pk)),
+                ("remove_chatmessage", "chatmessage", str(message.pk)),
             ],
         )
 

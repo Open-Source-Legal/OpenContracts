@@ -15,7 +15,7 @@ from . import (
     refused,
     went_without,
 )
-from .roles import site_admin
+from .roles import is_creator, site_admin
 from .standard import readable, readable_rows
 
 PUBLICATION_BLOCKED = (
@@ -302,7 +302,7 @@ def can_view_moderators(user, corpus):
         getattr(user, "is_authenticated", False)
         and (
             site_admin(user)
-            or corpus.creator_id == user.pk
+            or is_creator(user, corpus)
             or corpus.moderators.filter(user=user).exists()
         )
         and not ethical_walls.walled(user, corpus, PermissionTypes.READ)

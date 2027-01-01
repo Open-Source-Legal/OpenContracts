@@ -344,9 +344,13 @@ Authorization: WorkerKey <token>
 - **Processing**: 202 + batch id; a drain task
   (`worker_uploads/tasks.py::process_pending_section_batches`) feeds
   `bootstrap_authority_corpus` (idempotent: unchanged text skips, changed
-  text version-ups, metadata-only changes restamp) with an async relink of
-  citing corpora. Poll `GET /api/worker-uploads/authority-sections/<id>/`
-  for the bootstrap/equivalence report.
+  text version-ups, a new heading or new metadata restamps) with an async relink of
+  citing corpora. It runs as the creator of the corpus. If they may not
+  replace the document that has the key of a changed section, that section stays
+  as it is and `report.bootstrap.refused_keys` lists the key. Where only the
+  title is the same, the section is filed next to the document. Poll
+  `GET /api/worker-uploads/authority-sections/<id>/` for the
+  bootstrap/equivalence report.
 - **Caps**: `MAX_AUTHORITY_SECTION_PAYLOAD_BYTES` (default 32 MB) and the
   token's `rate_limit_per_minute` apply per batch.
   `WORKER_AUTHORITY_SECTION_BATCH_CAP` (default 5) bounds how many staged

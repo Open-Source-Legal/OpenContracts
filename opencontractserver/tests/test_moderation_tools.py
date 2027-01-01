@@ -39,6 +39,8 @@ from opencontractserver.llms.tools.moderation_tools import (
     unlock_thread,
     unpin_thread,
 )
+from opencontractserver.types.enums import PermissionTypes
+from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 User = get_user_model()
 
@@ -638,3 +640,92 @@ class TestAddThreadMessage(TestCase):
         self.assertIn(
             "AgentConfiguration with id=999999 does not exist", str(context.exception)
         )
+
+
+class TestWhoLearnsAboutAThread(TestCase):
+    """What a tool answers depends on what its user can see of the thread."""
+
+    def setUp(self):
+        self.owner, self.reader, self.outsider, self.moderator = (
+            User.objects.create_user(username=name)
+            for name in ("owner", "reader", "outsider", "moderator")
+        )
+        self.corpus = Corpus.objects.create(title="Matter", creator=self.owner)
+        set_permissions_for_obj_to_user(
+            self.reader, self.corpus, [PermissionTypes.READ]
+        )
+        CorpusModerator.objects.create(
+            corpus=self.corpus,
+            user=self.moderator,
+            permissions=[ModeratorPermissionChoices.LOCK_THREADS],
+            creator=self.owner,
+        )
+        self.agent = AgentConfiguration.objects.create(
+            name="Helper",
+            system_instructions="Help",
+            scope="GLOBAL",
+            creator=self.owner,
+        )
+        self.thread = Conversation.objects.create(
+            title="Strategy",
+            conversation_type=ConversationTypeChoices.THREAD,
+            chat_with_corpus=self.corpus,
+            creator=self.owner,
+        )
+        self.message = ChatMessage.objects.create(
+            conversation=self.thread,
+            msg_type=MessageTypeChoices.HUMAN,
+            content="Hello",
+            creator=self.owner,
+        )
+
+    def answers(self, user):
+        """What each tool says about the thread: a result, or the error."""
+        calls = {
+            "lock": lambda pk: lock_thread(pk, "", user.pk),
+            "unlock": lambda pk: unlock_thread(pk, "", user.pk),
+            "pin": lambda pk: pin_thread(pk, "", user.pk),
+            "unpin": lambda pk: unpin_thread(pk, "", user.pk),
+            "post": lambda pk: add_thread_message(pk, "Hi", self.agent.pk, user.pk),
+        }
+        for name, call in calls.items():
+            yield name, call, self.thread.pk
+        yield (
+            "delete",
+            lambda pk: delete_message(pk, "", user.pk),
+            self.message.pk,
+        )
+
+    def test_a_hidden_thread_is_like_one_that_does_not_exist(self):
+        for locked in (False, True):
+            Conversation.objects.update(is_locked=locked, is_pinned=locked)
+            for name, call, pk in self.answers(self.outsider):
+                with self.subTest(tool=name, locked=locked):
+                    with self.assertRaises(ValueError) as hidden:
+                        call(pk)
+                    with self.assertRaises(ValueError) as missing:
+                        call(999999)
+                    self.assertEqual(
+                        str(hidden.exception).replace(str(pk), "999999"),
+                        str(missing.exception),
+                    )
+
+    def test_a_reader_is_told_that_they_may_not(self):
+        for locked in (False, True):
+            Conversation.objects.update(is_locked=locked, is_pinned=locked)
+            for name, call, pk in self.answers(self.reader):
+                if name == "post":
+                    continue
+                with self.subTest(tool=name, locked=locked):
+                    with self.assertRaises(PermissionError):
+                        call(pk)
+
+    def test_a_moderator_needs_no_read(self):
+        """As in the mutations, each with the power it takes."""
+        self.assertTrue(lock_thread(self.thread.pk, "", self.moderator.pk)["success"])
+        self.assertEqual(
+            lock_thread(self.thread.pk, "", self.moderator.pk)["message"],
+            "Thread is already locked",
+        )
+        with self.assertRaises(ValueError):
+            pin_thread(self.thread.pk, "", self.moderator.pk)

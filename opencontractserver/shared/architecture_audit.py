@@ -1,7 +1,7 @@
 """Architecture invariants for ``config/graphql/`` (Phase 6 — issue #1720).
 
 Single source of truth for the rule "no config/graphql/ file may inline
-``visible_to_user`` / ``user_can`` / ``user_has_permission_for_obj``".
+``visible_to_user`` / ``user_can``".
 Imported by two enforcement layers that share this exact same scanner:
 
 - ``opencontractserver/tests/architecture/test_graphql_service_layer.py`` —
@@ -27,9 +27,7 @@ from opencontractserver.constants.tools import TOOL_ACTOR_IDENTITY_PARAMS
 #
 # E001 checks GraphQL at startup. The wider transport audit runs in CI so
 # workers and Django startup never have to load or parse unrelated packages.
-FORBIDDEN_NAMES: frozenset[str] = frozenset(
-    {"visible_to_user", "user_can", "user_has_permission_for_obj"}
-)
+FORBIDDEN_NAMES: frozenset[str] = frozenset({"visible_to_user", "user_can"})
 
 # Top-level packages whose APIs read or write object permissions directly.
 # ``walls`` is the first-party library in use; ``guardian`` is what it replaced
@@ -75,7 +73,7 @@ def scan_forbidden(source: str) -> list[tuple[int, str]]:
     Detects:
         - ``Model.objects.visible_to_user(...)``  → Attribute access
         - ``obj.user_can(...)`` / ``manager.user_can(...)``  → Attribute access
-        - ``user_has_permission_for_obj(...)``  → Name access
+        - ``check = user_can``  → Name access
         - ``from opencontractserver... import visible_to_user``  → Import alias
 
     Comments and docstrings are intentionally ignored (the AST does not
@@ -162,14 +160,6 @@ _RECIPES: dict[str, str] = {
         "  # boolean for UI-state fields (can_edit_summary, can_view_history,\n"
         "  # etc.) — returns True/False\n"
         "  has_perm = BaseService.user_has(obj, user, PermissionTypes.UPDATE)\n"
-    ),
-    "user_has_permission_for_obj": (
-        "Forbidden:\n"
-        "  user_has_permission_for_obj(user, obj, permission)\n"
-        "\n"
-        "Use instead: the same BaseService helpers as ``user_can`` above —\n"
-        "  - BaseService.require_permission(...) for a fail-fast gate\n"
-        "  - BaseService.user_has(...) for a True/False UI flag\n"
     ),
 }
 
@@ -262,18 +252,9 @@ def iter_jobs_and_tools():
 
 
 def iter_services():
-    """Services, signals and other code that is called for somebody by one of the above.
-
-    The ingestion pipeline and the benchmarks work for nobody in particular.
-    """
+    """Everything else on the server: services, signals, the pipeline, models, commands."""
     others = {*iter_request_modules(), *iter_jobs_and_tools()}
-    root = GRAPHQL_DIR.parents[1] / "opencontractserver"
-    for path in iter_authorization_consumers():
-        if path not in others and path.relative_to(root).parts[0] not in {
-            "pipeline",
-            "benchmarks",
-        }:
-            yield path
+    yield from (path for path in _server_modules() if path not in others)
 
 
 def iter_production_modules():

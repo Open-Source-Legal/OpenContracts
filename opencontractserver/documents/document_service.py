@@ -28,6 +28,7 @@ from django.db.models import Exists, OuterRef, Q, QuerySet
 
 from opencontractserver.constants.document_processing import OCTET_STREAM_MIME_TYPE
 from opencontractserver.pipeline.registry import get_allowed_mime_types
+from opencontractserver.shared.access_events import record_publication
 from opencontractserver.shared.services.authorization import refused, went_without
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
@@ -253,6 +254,8 @@ class DocumentService:
                 else:
                     return None, f"Unsupported file type: {mime_type}"
 
+                if is_public:
+                    record_publication(document)
                 # Set permissions for creator
                 set_permissions_for_obj_to_user(
                     user,

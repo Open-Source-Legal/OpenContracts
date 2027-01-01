@@ -39,6 +39,7 @@ from django.db.models import Q
 from opencontractserver.constants.document_processing import TEXT_MIMETYPES
 from opencontractserver.corpuses.models import Corpus, CorpusFolder
 from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.shared.access_events import record_publication
 from opencontractserver.shared.services.authorization import refused
 from opencontractserver.shared.services.authorization.corpuses import (
     can_replace_document,
@@ -276,6 +277,15 @@ def _carry_document_relationships(old_doc, new_doc, corpus):
     DocumentRelationship.objects.bulk_create(copies)
 
 
+def _record_if_opened(document: Document, corpus: Corpus) -> None:
+    """Record a document that is public although its corpus is not.
+
+    What a public corpus holds opens with it, and has no entry of its own.
+    """
+    if document.is_public and not corpus.is_public:
+        record_publication(document)
+
+
 def add_version(
     current_path: DocumentPath,
     user: "User",
@@ -310,6 +320,7 @@ def add_version(
         is_public=corpus.is_public or is_public,
         creator_id=version_tree_owner_id(old_doc),
     )
+    _record_if_opened(new_doc, corpus)
     copy_grants(old_doc, new_doc)
     # Of every version: this one may have the content of any of them.
     versions = Document.objects.filter(version_tree_id=old_doc.version_tree_id)
@@ -517,6 +528,8 @@ def import_document(
                         document_updates.append(field_name)
                 if document_updates:
                     old_doc.save(update_fields=[*document_updates, "modified"])
+                if "is_public" in document_updates:
+                    _record_if_opened(old_doc, corpus)
 
                 effective_path_values = {
                     "ingestion_source": current_path.ingestion_source,
@@ -711,6 +724,7 @@ def import_document(
                     if k not in ["title", "description", "file_type", "is_public"]
                 },
             )
+            _record_if_opened(doc, corpus)
             version = 1
             status = "created"
             logger.info(

@@ -3,7 +3,7 @@
 from django.contrib.auth import get_user_model
 from django.db.models import Q
 
-from opencontractserver.conversations.models import Conversation
+from opencontractserver.conversations.models import ChatMessage, Conversation
 from opencontractserver.conversations.models import ConversationTypeChoices as Kind
 from opencontractserver.conversations.models import CorpusModerator
 from opencontractserver.conversations.models import ModeratorPermissionChoices as Power
@@ -80,16 +80,12 @@ def lost_threads(user) -> set[int]:
 
 def _started(conversation, user) -> bool:
     """Whoever started a thread has a say in it as long as its matter is open to them."""
-    return conversation.creator_id == user.pk and conversation.pk not in lost_threads(
-        user
-    )
+    return is_creator(user, conversation) and conversation.pk not in lost_threads(user)
 
 
 def can_change(user, conversation, action):
     """Any action but READ. Authorship counts as in ``_started``."""
-    if conversation.creator_id == getattr(user, "pk", None) and not _started(
-        conversation, user
-    ):
+    if is_creator(user, conversation) and not _started(conversation, user):
         return False
     return holds(user, conversation, action)
 
@@ -108,6 +104,11 @@ _CHANGES_MESSAGE = {
     "restore_message": P.UPDATE,
     "soft_delete_message": P.DELETE,
 }
+
+
+def changed_by(action: str) -> P:
+    """What ``action`` does to the thread or message, for ``refused``."""
+    return {**_CHANGES_THREAD, **_CHANGES_MESSAGE}[action]
 
 
 def _has_to_stay(user, conversation, action: str | None, message) -> bool:
@@ -180,7 +181,7 @@ def can_undo(action, conversation, user, method: str) -> bool:
         return False
     return (
         message is None
-        or message.creator_id != user.pk
+        or not is_creator(user, message)
         or action.moderator_id == user.pk
         or _moderates_context(conversation, user, method)
     )
@@ -194,10 +195,10 @@ def _moderates_context(conversation, user, action: str | None) -> bool:
         # Owning the corpus or document a chat is about gives no say over it.
         return False
     corpus = conversation.chat_with_corpus
-    if corpus and corpus.creator_id == user.pk:
+    if corpus and is_creator(user, corpus):
         return True
     document = conversation.chat_with_document
-    if document and document.creator_id == user.pk:
+    if document and is_creator(user, document):
         return True
     if not corpus:
         return False
@@ -311,6 +312,33 @@ def messages(rows, user):
         )
         allowed |= own & ethical_walls.scope_fence(user, **_MESSAGE_ABOUT)
     return rows.filter(allowed, deleted_at__isnull=True).order_by("created")
+
+
+def open_to_every_reader(corpus):
+    """The threads about ``corpus``, and the messages in them, that nobody who reads the
+    corpus is kept from. For numbers that all of its readers are shown alike.
+
+    ``conversations`` and ``messages`` decide for one person. A thread that is about a
+    document as well takes READ on that, which the corpus does not give.
+    """
+
+    def closed(model):
+        return ethical_walls.closed_to_some_readers(corpus, model)
+
+    documents = Document._base_manager.filter(closed(Document))
+    threads = Conversation.objects.filter(
+        Q(is_public=True)
+        | Q(chat_with_document__isnull=True)
+        | Q(chat_with_document__is_public=True),
+        ~closed(Conversation),
+        chat_with_corpus=corpus,
+        conversation_type=Kind.THREAD,
+        deleted_at__isnull=True,
+    ).exclude(chat_with_document__in=documents)
+    messages = ChatMessage.objects.filter(
+        ~closed(ChatMessage), conversation__in=threads, deleted_at__isnull=True
+    )
+    return threads, messages
 
 
 def moderators(rows, user):
