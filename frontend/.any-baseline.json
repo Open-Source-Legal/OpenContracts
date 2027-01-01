@@ -1,12 +1,12 @@
 {
-  "total": 411,
+  "total": 410,
   "byArea": {
     "components_other": 113,
     "annotator": 78,
     "utils": 76,
     "graphql": 27,
-    "knowledge_base": 27,
     "types": 27,
+    "knowledge_base": 26,
     "other": 24,
     "widgets_other": 17,
     "routing": 13,

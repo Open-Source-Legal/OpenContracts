@@ -7,12 +7,13 @@ matter in between, which changes the public flag of everything in it.
 import io
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from threading import Event
 from typing import Any
 from unittest import skipUnless
 from unittest.mock import patch
 
 from django.contrib.auth.models import AnonymousUser
-from django.db import connection, transaction
+from django.db import OperationalError, connection, transaction
 from django.test import TransactionTestCase
 from rest_framework.test import APIRequestFactory
 
@@ -27,6 +28,9 @@ from opencontractserver.corpuses.models import (
     CorpusActionTrigger,
 )
 from opencontractserver.corpuses.services import CorpusService
+from opencontractserver.corpuses.services.data_story import (
+    get_or_create_default_profile_fieldset,
+)
 from opencontractserver.corpuses.services.visibility import CorpusVisibilityService
 from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
@@ -41,7 +45,11 @@ from opencontractserver.tasks.extract_orchestrator_tasks import (
     mark_extract_complete,
     run_extract,
 )
-from opencontractserver.tests.helpers import execute_as, run_while_uncommitted
+from opencontractserver.tests.helpers import (
+    execute_as,
+    run_while_uncommitted,
+    wait_for_a_blocked_query,
+)
 from opencontractserver.tests.permissioning.test_private_names import NamesTestCase
 from opencontractserver.types.enums import JobStatus
 from opencontractserver.types.enums import PermissionTypes as P
@@ -437,6 +445,232 @@ class TwoChangesOfAnExtractTests(TransactionTestCase):
         missing = self.update()
         self.assertFalse(missing["ok"])
         self.assertEqual([handed_over, deleted], [missing, missing])
+
+    def move_by_mutation(self) -> dict:
+        return self.execute(
+            """mutation ($id: ID!, $corpus: ID) {
+                updateExtract(id: $id, corpusId: $corpus) { ok message } }""",
+            corpus=self.there,
+        )["updateExtract"]
+
+    def add_document(self) -> dict:
+        return self.execute(
+            """mutation ($id: ID!, $document: ID!) {
+                addDocsToExtract(extractId: $id, documentIds: [$document]) {
+                    ok message } }""",
+            document=self.document,
+        )["addDocsToExtract"]
+
+    def test_documents_that_are_added_while_it_moves(self):
+        answer = run_while_uncommitted(self.move_by_mutation, self.add_document)
+        self.assertIn("skipped 1", answer["message"])
+        self.extract.refresh_from_db()
+        self.assertEqual(self.extract.corpus, self.there)
+        self.assertFalse(self.extract.documents.exists())
+
+    def test_a_move_while_documents_are_added(self):
+        answer = run_while_uncommitted(self.add_document, self.move_by_mutation)
+        self.assertFalse(answer["ok"])
+        self.assertIn("are not in that corpus", answer["message"])
+        self.extract.refresh_from_db()
+        self.assertEqual(self.extract.corpus, self.here)
+        self.assertEqual(self.extract.documents.get(), self.document)
+
+    def test_a_move_while_an_action_adds_documents(self):
+        self.rows.update(corpus_action=self.an_action())
+        answer = run_while_uncommitted(self.run_actions, self.move_by_mutation)
+        self.assertFalse(answer["ok"])
+        self.assertIn("are not in that corpus", answer["message"])
+        self.assertEqual(self.rows.get().corpus, self.here)
+        self.assertEqual(self.extract.documents.get(), self.document)
+
+    def test_a_request_that_changes_the_corpus_and_sets_it_up(self):
+        """Documents are added to the extract of the setup in between."""
+        fieldset, _ = get_or_create_default_profile_fieldset(self.owner)
+        self.rows.update(fieldset=fieldset, corpus_action=self.an_action(fieldset))
+        service = extract_service.ExtractService
+        go_on, adding = service.for_action, []
+
+        def add():
+            try:
+                return self.add_document()
+            finally:
+                connection.close()
+
+        def after_an_addition(*args):
+            adding.append(pool.submit(add))
+            wait_for_a_blocked_query()
+            return go_on(*args)
+
+        with (
+            ThreadPoolExecutor(1) as pool,
+            patch.object(run_extract, "delay") as run,
+            patch.object(service, "for_action", after_an_addition),
+        ):
+            with transaction.atomic():  # ``ATOMIC_REQUESTS``
+                done = execute_as(
+                    self.owner,
+                    """mutation ($id: String!, $corpus: ID!) {
+                        updateCorpus(id: $id, title: "New") { ok }
+                        setupCorpusIntelligence(corpusId: $corpus) { ok } }""",
+                    id=to_global_id("CorpusType", self.here.pk),
+                    corpus=to_global_id("CorpusType", self.here.pk),
+                )
+            self.assertTrue(adding[0].result(timeout=10)["ok"])
+        self.assertEqual([each["ok"] for each in done.values()], [True, True])
+        run.assert_called_once_with(self.extract.pk, self.owner.pk)
+        self.assertIsNotNone(self.rows.get().started)
+        self.assertEqual(self.extract.documents.get(), self.document)
+
+    def test_one_that_gets_a_corpus_meanwhile(self):
+        """It is locked with this one, which publishing waits for."""
+        self.rows.update(corpus=None)
+        found = Extract.objects.get(pk=self.extract.pk)
+        self.move()
+        with transaction.atomic():
+            service = extract_service.ExtractService
+            self.assertEqual(service._lock_with_corpus(found).corpus, self.there)
+            with ThreadPoolExecutor(1) as pool:
+                free = pool.submit(self.is_free, self.there).result(timeout=10)
+        self.assertFalse(free)
+
+    @staticmethod
+    def is_free(corpus) -> bool:
+        """Whether another connection can lock it."""
+        rows = Corpus.objects.without_tree_fields().select_for_update(nowait=True)
+        try:
+            with transaction.atomic():
+                return bool(rows.get(pk=corpus.pk))
+        except OperationalError:
+            return False
+        finally:
+            connection.close()
+
+    def test_the_corpus_that_it_has_left_is_free(self):
+        """Another one can be waiting for it, with the lock of the new corpus."""
+        locked, done = Event(), Event()
+
+        def change():
+            try:
+                with transaction.atomic():
+                    service = extract_service.ExtractService
+                    found = service.lock_editable(self.owner, self.extract.pk)
+                    locked.set()
+                    done.wait(10)
+                    return found and found.corpus
+            finally:
+                connection.close()
+
+        with ThreadPoolExecutor(1) as pool:
+            with transaction.atomic():
+                self.assertTrue(self.move_by_mutation()["ok"])
+                changing = pool.submit(change)
+                wait_for_a_blocked_query()
+            self.assertTrue(locked.wait(10))
+            try:
+                self.assertTrue(self.is_free(self.here))
+                self.assertFalse(self.is_free(self.there))
+            finally:
+                done.set()
+            self.assertEqual(changing.result(timeout=10), self.there)
+
+    def test_a_malformed_id_reads_like_any_other_that_is_not_there(self):
+        answers = [
+            execute_as(
+                self.owner,
+                """mutation ($id: ID!, $corpus: ID) {
+                    updateExtract(id: $id, corpusId: $corpus) { ok message } }""",
+                id=to_global_id("ExtractType", key),
+                corpus=to_global_id("CorpusType", self.there.pk),
+            )["updateExtract"]
+            for key in ("not-a-number", self.extract.pk + 1000)
+        ]
+        self.assertFalse(answers[0]["ok"])
+        self.assertEqual(*answers)
+
+    def an_action(self, fieldset=None) -> CorpusAction:
+        return CorpusAction.objects.create(
+            name="Profile",
+            corpus=self.here,
+            fieldset=fieldset or self.fits_both,
+            trigger=CorpusActionTrigger.ADD_DOCUMENT,
+            creator=self.owner,
+        )
+
+    def run_actions(self):
+        with patch("opencontractserver.tasks.corpus_tasks.chord"):
+            process_corpus_action(
+                corpus_id=self.here.pk,
+                document_ids=[self.document.pk],
+                user_id=self.owner.pk,
+                trigger=CorpusActionTrigger.ADD_DOCUMENT,
+            )
+
+    def test_an_action_does_not_follow_an_extract_that_moves(self):
+        """It goes on with a new one for its corpus."""
+        action = self.an_action()
+        self.rows.update(corpus_action=action)
+        run_while_uncommitted(self.move_by_mutation, self.run_actions)
+        self.assertFalse(self.extract.documents.exists())
+        other = Extract.objects.exclude(pk=self.extract.pk).get(corpus_action=action)
+        self.assertEqual(other.corpus, self.here)
+        self.assertEqual(other.documents.get(), self.document)
+
+    def test_its_corpus_is_published_while_documents_are_added(self):
+        """Publishing holds the corpus, its documents and the extract."""
+        answer = run_while_uncommitted(
+            lambda: CorpusVisibilityService.publish(self.here.pk, self.owner.pk),
+            self.add_document,
+        )
+        self.assertTrue(answer["ok"], answer)
+        self.extract.refresh_from_db()
+        self.assertTrue(self.extract.is_public)
+        self.assertEqual(self.extract.documents.get(), self.document)
+
+    def test_its_corpus_is_published_after_documents_were_added(self):
+        """The list refers to both of them, and is checked at the very end."""
+        self.rows.update(corpus_action=self.an_action())
+        for add in (self.add_document, self.run_actions):
+            with self.subTest(add.__name__):
+                self.extract.documents.clear()
+                for row in (self.here, self.document, self.extract):
+                    type(row).objects.filter(pk=row.pk).update(is_public=False)
+                run_while_uncommitted(
+                    add,
+                    lambda: CorpusVisibilityService.publish(
+                        self.here.pk, self.owner.pk
+                    ),
+                )
+                self.assertEqual(self.extract.documents.get(), self.document)
+                for row in (self.here, self.document, self.extract):
+                    row.refresh_from_db()
+                    self.assertTrue(row.is_public)
+
+    def test_its_corpus_is_deleted_while_an_action_collects_cells(self):
+        """The action saves the extract again before it is done."""
+        action = self.an_action()
+        self.rows.update(corpus_action=action)
+
+        def delete():
+            try:
+                return CorpusService.delete_corpus(
+                    self.owner, Corpus.objects.get(pk=self.here.pk)
+                )
+            finally:
+                connection.close()
+
+        with ThreadPoolExecutor(1) as pool:
+            with transaction.atomic():
+                extract, created = extract_service.ExtractService.for_action(
+                    action, self.here, self.fits_both, self.owner.pk
+                )
+                deleted = pool.submit(delete)
+                wait_for_a_blocked_query()
+                extract.save()
+            self.assertTrue(deleted.result(timeout=10).ok)
+        self.assertEqual((extract.pk, created), (self.extract.pk, False))
+        self.assertIsNone(self.rows.get().corpus_id)
+        self.assertFalse(Corpus.objects.filter(pk=self.here.pk).exists())
 
     def test_its_corpus_is_published_during_a_change(self):
         """Publishing holds the corpus and its documents while it waits."""

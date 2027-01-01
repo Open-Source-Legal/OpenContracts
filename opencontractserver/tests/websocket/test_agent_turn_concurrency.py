@@ -168,6 +168,7 @@ class AgentTurnConcurrencyTests(WebsocketFixtureBaseTestCase):
                 {
                     "approval_decision": True,
                     "llm_message_id": request["data"]["message_id"],
+                    "approval_id": request["data"]["approval_id"],
                 }
             )
             result = await self._receive(socket, "ASYNC_APPROVAL_RESULT")
@@ -241,6 +242,7 @@ class AgentTurnConcurrencyTests(WebsocketFixtureBaseTestCase):
                     await socket.send_json_to(
                         {
                             "llm_message_id": request["message_id"],
+                            "approval_id": request["approval_id"],
                             "approval_decision": approved,
                         }
                     )
@@ -577,9 +579,17 @@ class AgentTurnConcurrencyTests(WebsocketFixtureBaseTestCase):
             await socket.send_json_to({"query": "[Filer](/agents/filer) file it"})
             request = await self._receive(socket, "ASYNC_APPROVAL_NEEDED")
             message_id = request["data"]["message_id"]
-            for decided_id, approved in ((message_id + 1, True), (message_id, False)):
+            prompt = request["data"]["approval_id"]
+            for decided_id, prompt_id, approved in (
+                (message_id + 1, None, True),
+                (message_id, prompt, False),
+            ):
                 await socket.send_json_to(
-                    {"approval_decision": approved, "llm_message_id": decided_id}
+                    {
+                        "approval_decision": approved,
+                        "llm_message_id": decided_id,
+                        "approval_id": prompt_id,
+                    }
                 )
             result = await self._receive(socket, "ASYNC_APPROVAL_RESULT")
             self.assertEqual(result["data"]["message_id"], message_id)

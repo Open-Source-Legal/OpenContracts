@@ -21,7 +21,6 @@ from typing import (
 
 from asgiref.sync import sync_to_async
 from django.conf import settings
-from django.db.models import Q
 from django.utils import timezone
 
 from opencontractserver.constants.context_guardrails import (
@@ -50,7 +49,6 @@ from opencontractserver.llms.tools.tool_factory import CoreTool
 from opencontractserver.llms.vector_stores.core_vector_stores import (
     CoreAnnotationVectorStore,
 )
-from opencontractserver.shared.services.authorization.discussions import postable
 from opencontractserver.users.types import resolve_user_or_anon
 from opencontractserver.utils.embeddings import aget_embedder
 from opencontractserver.utils.prompt_sanitization import (
@@ -304,12 +302,19 @@ class AgentConfig:
     store_llm_messages: bool = True
 
     # Where messages are persisted.  "db" = normal DB-backed conversation,
-    # "ephemeral" = in-memory buffer (anonymous sessions), "none" = no
-    # storage at all (caller explicitly disabled both store_* flags).
+    # "ephemeral" = in-memory buffer (anonymous sessions, and callers that ask
+    # for it), "none" = no storage at all (caller explicitly disabled both
+    # store_* flags).  An agent goes on after an approval from what is stored.
     storage_backend: Literal["db", "ephemeral", "none"] = "db"
 
     # Tool configuration
     tools: list[Any] = field(default_factory=list)
+
+    # Tools that ask a person before every call, besides those that always do
+    # (``AgentConfiguration.permission_required_tools``).
+    ask_first_tools: list[str] = field(default_factory=list)
+    # Whether somebody is there to answer. If not, the agent gets no tool that asks.
+    can_ask: bool = True
 
     # Corpus action linkage — set when running as a corpus action agent
     corpus_action_id: Optional[int] = None
@@ -952,6 +957,19 @@ class CoreAgentBase(ABC):
                         pass
                     else:
                         # Set identifiers only if the adapter has not already done so.
+                        # One that did not know the message could not pause it either.
+                        if (
+                            isinstance(evt, ApprovalNeededEvent)
+                            and evt.llm_message_id is None
+                            and llm_msg_id is not None
+                        ):
+                            call = evt.pending_tool_call
+                            await self.pause_for_approval(
+                                llm_msg_id,
+                                tool_name=call["name"],
+                                tool_args=call["arguments"],
+                                tool_call_id=call.get("tool_call_id"),
+                            )
                         if getattr(evt, "user_message_id", None) is None:
                             evt.user_message_id = user_msg_id
                         if getattr(evt, "llm_message_id", None) is None:
@@ -1071,6 +1089,11 @@ class CoreAgentBase(ABC):
     # Human-in-the-loop helpers
     # ------------------------------------------------------------------
 
+    @property
+    def corpus_id(self) -> int | None:
+        """The corpus that the tools of this agent work in."""
+        return None
+
     async def pause_for_approval(
         self,
         llm_message_id: int,
@@ -1099,6 +1122,7 @@ class CoreAgentBase(ABC):
                 },
                 "framework": framework,
                 "timeline": timeline or [],
+                "corpus_id": self.corpus_id,  # See ``asked_in``.
             },
         )
 
@@ -1275,10 +1299,7 @@ async def _aget_conversation_visible_to_user(
 ) -> Optional[Conversation]:
     """Resolve a conversation only if ``user_id`` may continue it here.
 
-    Resuming appends messages, so it takes the right to post
-    (``discussions.py::postable``), and the conversation must belong to the
-    document or corpus this agent is bound to. Otherwise one context's retrieved
-    sources would be written into another context's history.
+    ``ConversationService.resumable`` has the rule.
 
     Returns None if the row doesn't exist OR fails any of those checks — the
     cases collapse to the same observable outcome so a caller can't enumerate
@@ -1294,24 +1315,17 @@ async def _aget_conversation_visible_to_user(
     def _lookup() -> Optional[Conversation]:
         from django.contrib.auth import get_user_model
 
+        from opencontractserver.conversations.services import ConversationService
+
         user_model = get_user_model()
         try:
             user = user_model.objects.get(pk=user_id)
         except user_model.DoesNotExist:
             return None
-        rows = postable(Conversation.objects.filter(id=cid), user)
-        if chat_with_document is not None:
-            # Document chats have no corpus binding. A document thread can
-            # bind both, in which case even a standalone resume must match.
-            rows = rows.filter(
-                Q(chat_with_corpus__isnull=True) | Q(chat_with_corpus=chat_with_corpus),
-                chat_with_document=chat_with_document,
-            )
-        elif chat_with_corpus is not None:
-            rows = rows.filter(
-                chat_with_corpus=chat_with_corpus, chat_with_document__isnull=True
-            )
-        return rows.first()
+        rows = ConversationService.resumable(
+            user, document=chat_with_document, corpus=chat_with_corpus
+        )
+        return rows.filter(pk=cid).first()
 
     return await sync_to_async(_lookup)()
 
@@ -1382,14 +1396,14 @@ class CoreConversationManager:
 
         # Anonymous users get an ephemeral in-memory conversation so
         # multi-turn context works without DB persistence.
-        if user_id is None:
+        if user_id is None or config.storage_backend == "ephemeral":
             logger.debug(
-                f"Creating ephemeral (non-stored) conversation for anonymous user on document {document.id}"
+                f"Creating ephemeral (non-stored) conversation for user {user_id} on document {document.id}"
             )
             config.storage_backend = "ephemeral"
             config.store_user_messages = True
             config.store_llm_messages = True
-            return cls(None, None, config)
+            return cls(None, user_id, config)
 
         # Authenticated caller explicitly disabled storage — respect the
         # flags and return a no-op manager (no DB row, no ephemeral buffer).
@@ -1466,14 +1480,14 @@ class CoreConversationManager:
 
         # Anonymous users get an ephemeral in-memory conversation so
         # multi-turn context works without DB persistence.
-        if user_id is None:
+        if user_id is None or config.storage_backend == "ephemeral":
             logger.debug(
-                f"Creating ephemeral (non-stored) conversation for anonymous user on corpus {corpus.id}"
+                f"Creating ephemeral (non-stored) conversation for user {user_id} on corpus {corpus.id}"
             )
             config.storage_backend = "ephemeral"
             config.store_user_messages = True
             config.store_llm_messages = True
-            return cls(None, None, config)
+            return cls(None, user_id, config)
 
         # Authenticated caller explicitly disabled storage — respect the
         # flags and return a no-op manager (no DB row, no ephemeral buffer).
@@ -1644,9 +1658,11 @@ class CoreConversationManager:
         content: str,
         sources: list["SourceNode"] | None = None,
         metadata: dict[str, Any] | None = None,
+        replace: bool = False,
     ) -> bool:
         """Update an ephemeral message in a single pass.
 
+        ``metadata`` is added to what the message has, or takes its place (``replace``).
         Adjusts the token estimate based on content length delta.
         Returns True if the message was found and updated, False otherwise.
         """
@@ -1660,8 +1676,9 @@ class CoreConversationManager:
                 )
                 if sources is not None:
                     msg.sources = sources
-                if metadata is not None:
-                    msg.metadata = metadata
+                # Like ``data`` in the database, which says what the message waits for.
+                before = {} if replace else msg.metadata
+                msg.metadata = {**before, **(metadata or {})}
                 return True
         return False
 
@@ -1741,6 +1758,27 @@ class CoreConversationManager:
         message.data = data
         await message.asave()
 
+    async def find_request(self, message_id: int) -> ChatMessage | None:
+        """The message of this chat with which an agent asked the user of this one.
+
+        Others can write in a shared chat as well, and answer for themselves only. A
+        message that is kept in memory is not saved: its ID can be that of another one
+        in the database.
+        """
+        if self.conversation:
+            return await ChatMessage.objects.filter(
+                pk=message_id, conversation=self.conversation, creator_id=self.user_id
+            ).afirst()
+        for kept in self._ephemeral_messages:
+            if kept.id == message_id:
+                return ChatMessage(
+                    pk=kept.id,
+                    msg_type=kept.msg_type,
+                    content=kept.content,
+                    data=kept.metadata,
+                )
+        return None
+
     async def record_decision(self, message: ChatMessage, approved: bool) -> bool:
         """Record what a person decided about the tool call that ``message`` waits for.
 
@@ -1750,22 +1788,23 @@ class CoreConversationManager:
         and the same call is not offered again.
         """
         now = timezone.now()
-        waiting = ChatMessage.objects.filter(
-            pk=message.pk, data__state=MessageState.AWAITING_APPROVAL
-        )
+        text = APPROVED_TEXT if approved else REJECTED_TEXT
+        data = {
+            **(message.data or {}),
+            "state": MessageState.COMPLETED if approved else MessageState.CANCELLED,
+            "approval_decision": "approved" if approved else "rejected",
+            "message_id": str(message.pk),
+            "completed_at": now.isoformat(),
+        }
+        waits = MessageState.AWAITING_APPROVAL
+        if not self.conversation:
+            kept = await self.find_request(message.pk)
+            if kept is None or (kept.data or {}).get("state") != waits:
+                return False
+            return self._ephemeral_update(message.pk, text, metadata=data, replace=True)
+        waiting = ChatMessage.objects.filter(pk=message.pk, data__state=waits)
         changed = await waiting.aupdate(
-            content=APPROVED_TEXT if approved else REJECTED_TEXT,
-            state=MessageState.COMPLETED,
-            modified=now,
-            data={
-                **(message.data or {}),
-                "state": (
-                    MessageState.COMPLETED if approved else MessageState.CANCELLED
-                ),
-                "approval_decision": "approved" if approved else "rejected",
-                "message_id": str(message.pk),
-                "completed_at": now.isoformat(),
-            },
+            content=text, state=MessageState.COMPLETED, modified=now, data=data
         )
         return changed == 1
 
@@ -1774,6 +1813,11 @@ class CoreConversationManager:
 
         ``message`` is as it was before ``record_decision``.
         """
+        if not self.conversation:
+            self._ephemeral_update(
+                message.pk, message.content, metadata=message.data, replace=True
+            )
+            return
         await ChatMessage.objects.filter(pk=message.pk).aupdate(
             content=message.content,
             state=message.state,

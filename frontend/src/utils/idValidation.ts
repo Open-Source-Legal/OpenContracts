@@ -34,6 +34,27 @@ export function getNumericIdFromGlobalId(globalId: string): number {
 }
 
 /**
+ * Whether two IDs mean the same row. Queries return Relay global IDs, and WebSocket
+ * frames the bare number (or its text).
+ */
+export function isSameId(
+  a: string | number | null | undefined,
+  b: string | number | null | undefined
+): boolean {
+  if (a == null || b == null) return false;
+  return primaryKey(String(a)) === primaryKey(String(b));
+}
+
+function primaryKey(id: string): string {
+  if (/^\d+$/.test(id)) return id;
+  try {
+    return atob(id).match(/^\w+:(\d+)$/)?.[1] ?? id;
+  } catch {
+    return id; // An ID that the client made up.
+  }
+}
+
+/**
  * Checks if a value is a valid GraphQL ID (base64 encoded, gid: prefixed, or numeric)
  */
 export function isValidGraphQLId(value: string | undefined | null): boolean {

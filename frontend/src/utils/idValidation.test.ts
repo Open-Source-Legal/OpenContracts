@@ -7,6 +7,8 @@ import {
   validateGraphQLVariables,
   createSafeCorpusReference,
   createSafeDocumentReference,
+  isSameId,
+  toGlobalId,
 } from "./idValidation";
 
 describe("idValidation utilities", () => {
@@ -186,5 +188,27 @@ describe("idValidation utilities", () => {
     it("should return null for slugs", () => {
       expect(createSafeDocumentReference("doc-slug")).toBeNull();
     });
+  });
+});
+
+describe("isSameId", () => {
+  it("compares Relay IDs with the numbers in WebSocket frames", () => {
+    const id = toGlobalId("MessageType", 2504);
+    for (const other of [id, 2504, "2504"]) {
+      expect(isSameId(id, other)).toBe(true);
+      expect(isSameId(other, 2504)).toBe(true);
+    }
+    expect(isSameId(id, 250)).toBe(false);
+  });
+
+  it("does not take the digits in other IDs for a number", () => {
+    expect(isSameId("12ab-uuid", 12)).toBe(false);
+    expect(isSameId("msg_1", "msg_1")).toBe(true);
+    expect(isSameId("msg_1", "msg_2")).toBe(false);
+  });
+
+  it("finds nothing the same as a missing ID", () => {
+    expect(isSameId(undefined, undefined)).toBe(false);
+    expect(isSameId(null, 12)).toBe(false);
   });
 });

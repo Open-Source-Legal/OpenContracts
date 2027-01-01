@@ -301,6 +301,9 @@ def build_delegation_tool(
         common_kwargs: dict[str, Any] = {
             "user_id": user_id,
             "persist": False,
+            # Kept in memory, so that it can go on after an approval.
+            "storage_backend": "ephemeral",
+            "ask_first_tools": agent.permission_required_tools or [],
         }
         if agent.system_instructions:
             common_kwargs["system_prompt"] = agent.system_instructions

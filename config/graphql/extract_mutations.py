@@ -1306,18 +1306,19 @@ def _mutate_AddDocumentsToExtract(payload_cls, root, info, extract_id, document_
     try:
         user = info.context.user
 
-        extract = ExtractService.editable_for_documents(
-            user, from_global_id(extract_id)[1]
-        )
-
+        extract_pk = from_global_id(extract_id)[1]
         doc_pks = list(
             map(lambda graphene_id: from_global_id(graphene_id)[1], document_ids)
         )
         requested = Document.objects.filter(pk__in=doc_pks)
-        doc_objs = list(
-            ExtractService.filter_documents_in_scope(user, extract.corpus, requested)
-        )
-        extract.documents.add(*doc_objs)
+        with transaction.atomic():
+            extract = ExtractService.editable_for_documents(user, extract_pk)
+            doc_objs = list(
+                ExtractService.filter_documents_in_scope(
+                    user, extract.corpus, requested
+                )
+            )
+            extract.documents.add(*doc_objs)
         left_out = {int(pk) for pk in doc_pks} - {doc.pk for doc in doc_objs}
         _log_left_out(user, extract, left_out, PermissionTypes.CREATE)
 
@@ -1368,18 +1369,18 @@ def _mutate_RemoveDocumentsFromExtract(
 
     try:
         user = info.context.user
-        extract = ExtractService.editable_for_documents(
-            user, from_global_id(extract_id)[1]
-        )
+        extract_pk = from_global_id(extract_id)[1]
         requested = {int(from_global_id(gid)[1]): gid for gid in document_ids_to_remove}
-        documents = list(
-            ExtractService.filter_documents_in_scope(
-                user,
-                extract.corpus,
-                extract.documents.filter(pk__in=requested),
+        with transaction.atomic():
+            extract = ExtractService.editable_for_documents(user, extract_pk)
+            documents = list(
+                ExtractService.filter_documents_in_scope(
+                    user,
+                    extract.corpus,
+                    extract.documents.filter(pk__in=requested),
+                )
             )
-        )
-        extract.documents.remove(*documents)
+            extract.documents.remove(*documents)
         left_out = requested.keys() - {doc.pk for doc in documents}
         _log_left_out(user, extract, left_out, PermissionTypes.UPDATE)
         return payload_cls(

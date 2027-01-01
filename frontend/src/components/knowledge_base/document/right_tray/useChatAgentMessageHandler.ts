@@ -21,6 +21,9 @@ import type {
   ContextStatus,
   MessageData,
 } from "../../../chat/types";
+import { WS_ERROR_REQUEST_CLOSED } from "../../../../assets/configurations/constants";
+import { isSameId } from "../../../../utils/idValidation";
+import { assistantReply, toPendingApproval } from "../../../chat/approvals";
 import type { PendingApproval } from "../../../chat/types";
 import type { UseChatStreamHandlersReturn } from "./useChatStreamHandlers";
 
@@ -107,7 +110,7 @@ export function useChatAgentMessageHandler({
             appendStreamingTokenToChat(content, data?.message_id);
             if (
               currentApproval &&
-              data?.message_id === currentApproval.messageId
+              isSameId(data?.message_id, currentApproval.messageId)
             ) {
               setPendingApproval(null);
               updateMessageApprovalStatus(
@@ -123,57 +126,51 @@ export function useChatAgentMessageHandler({
             mergeSourcesIntoMessage(data?.sources, data?.message_id);
             break;
           case "ASYNC_APPROVAL_NEEDED":
-            // NOTE: No sub-tool unwrapping (_sub_tool_name) needed here.
-            // ChatTray handles document-level chat which talks to a document
-            // agent directly — it never goes through ask_document, so nested
-            // sub-agent approvals don't occur. Sub-tool unwrapping is only
-            // relevant in CorpusChat.
             if (data?.pending_tool_call && data?.message_id) {
-              setPendingApproval({
-                messageId: data.message_id,
-                toolCall: data.pending_tool_call,
-                // Rich-mention agent delegation: when the conductor
-                // delegates to a sub-agent, the backend forwards the
-                // sub-agent's identity here so the approval modal can
-                // attribute the request to the right `@<slug>` chip.
-                // ``data.requesting_agent`` is the canonical wire shape
-                // (see ``components/chat/types.ts``).
-                requestingAgent: data.requesting_agent ?? null,
-              });
+              setPendingApproval(
+                toPendingApproval(
+                  data.message_id,
+                  data.pending_tool_call,
+                  data.requesting_agent,
+                  data.approval_id
+                )
+              );
               setShowApprovalModal(true);
 
               setChat((prev) =>
                 prev.map((msg) =>
-                  msg.messageId === data.message_id
+                  isSameId(msg.messageId, data.message_id)
                     ? { ...msg, approvalStatus: "awaiting" as const }
                     : msg
                 )
               );
               setServerMessages((prev) =>
                 prev.map((msg) =>
-                  msg.messageId === data.message_id
+                  isSameId(msg.messageId, data.message_id)
                     ? { ...msg, approvalStatus: "awaiting" as const }
                     : msg
                 )
               );
             }
             break;
-          case "ASYNC_APPROVAL_RESULT":
+          case "ASYNC_APPROVAL_RESULT": {
             if (
               currentApproval &&
-              data?.message_id === currentApproval.messageId
+              isSameId(data?.message_id, currentApproval.messageId)
             ) {
               setPendingApproval(null);
               setShowApprovalModal(false);
-              const decision = asApprovalDecision(data?.decision);
-              if (decision !== null) {
-                updateMessageApprovalStatus(
-                  currentApproval.messageId,
-                  decision
-                );
-              }
+            }
+            // The first decision counts, whatever was clicked here.
+            const decision = asApprovalDecision(data?.decision);
+            if (decision !== null && data?.message_id) {
+              updateMessageApprovalStatus(data.message_id, decision);
+            }
+            if (data?.already_decided) {
+              setChat((prev) => [...prev, assistantReply(content)]);
             }
             break;
+          }
           case "ASYNC_RESUME":
             // Agent is resuming after approval.  Unlike CorpusChat (which has
             // an explicit isProcessing state), ChatTray derives its processing
@@ -202,14 +199,23 @@ export function useChatAgentMessageHandler({
             // handler's persistence target (ChatSourceAtom) does not store
             // timelines; thought entries are already accumulated on the
             // in-memory chat message via appendThoughtToMessage.
-            finalizeStreamingResponse(content, data?.sources, data?.message_id);
+            if (data?.approval_decision === "rejected" && data.message_id) {
+              // The request itself ends with this, and no answer follows.
+              updateMessageApprovalStatus(data.message_id, "rejected", content);
+            } else {
+              finalizeStreamingResponse(
+                content,
+                data?.sources,
+                data?.message_id
+              );
+            }
             setCompactionNotice(null);
             if (data?.context_status) {
               setContextStatus(data.context_status as ContextStatus);
             }
             if (
               currentApproval &&
-              data?.message_id === currentApproval.messageId
+              isSameId(data?.message_id, currentApproval.messageId)
             ) {
               setPendingApproval(null);
               const finishDecision = asApprovalDecision(
@@ -224,6 +230,15 @@ export function useChatAgentMessageHandler({
             }
             break;
           case "ASYNC_ERROR":
+            if (
+              data?.error_type === WS_ERROR_REQUEST_CLOSED &&
+              data.message_id
+            ) {
+              updateMessageApprovalStatus(data.message_id, "closed");
+              setShowApprovalModal(false);
+              setChat((prev) => [...prev, assistantReply(data.error ?? "")]);
+              break;
+            }
             // Set error state for the banner, but ALSO finalize the response
             // with the error content so it appears as a chat message.
             setWsError(data?.error || "Agent error");
@@ -239,7 +254,7 @@ export function useChatAgentMessageHandler({
               {
                 messageId: data?.message_id || `asst_${Date.now()}`,
                 user: "Assistant",
-                content: content,
+                content: content || data?.error || "",
                 timestamp: new Date().toLocaleString(),
                 isAssistant: true,
                 isComplete: true,

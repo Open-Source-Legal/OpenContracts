@@ -11,6 +11,7 @@ import {
 import { useSetAtom } from "jotai";
 
 import { isSpanBasedFileType } from "../../../utils/files";
+import type { ApprovalStatus } from "../../chat/types";
 import { chatSourcesAtom } from "../../annotator/context/ChatSourceAtom";
 import { useCreateAnnotation } from "../../annotator/hooks/AnnotationHooks";
 import { useCorpusState } from "../../annotator/context/CorpusAtom";
@@ -65,7 +66,7 @@ export interface ChatMessageProps {
     onClick?: () => void;
   }>;
   timeline?: TimelineEntry[];
-  approvalStatus?: "approved" | "rejected" | "awaiting";
+  approvalStatus?: ApprovalStatus;
   isComplete?: boolean;
   /**
    * Backend-resolved metadata for inline mentions (rich-mention agent
@@ -128,11 +129,12 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
     }
   };
 
-  const getApprovalIcon = (status: "approved" | "rejected" | "awaiting") => {
+  const getApprovalIcon = (status: ApprovalStatus) => {
     switch (status) {
       case "approved":
         return <CheckCircle size={14} />;
       case "rejected":
+      case "closed":
         return <XCircle size={14} />;
       case "awaiting":
         return <AlertCircle size={14} />;
@@ -141,7 +143,7 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
     }
   };
 
-  const getApprovalText = (status: "approved" | "rejected" | "awaiting") => {
+  const getApprovalText = (status: ApprovalStatus) => {
     switch (status) {
       case "approved":
         return "Approved";
@@ -149,6 +151,8 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
         return "Rejected";
       case "awaiting":
         return "Awaiting Approval";
+      case "closed":
+        return "No Longer Open";
       default:
         return "";
     }

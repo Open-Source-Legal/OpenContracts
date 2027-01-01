@@ -30,6 +30,16 @@ def lock_current(row: Any) -> Any:
     return without_tree_walk(rows).get(pk=row.pk)
 
 
+def hold_row(rows: QuerySet) -> None:
+    """Lock the one row in ``rows``, if it is there, until the transaction ends.
+
+    For a row that stands for what belongs to it, and is not read or saved here. Others
+    can still refer to it.
+    """
+    rows = without_tree_walk(rows).select_for_update(no_key=True)
+    rows.values_list("pk").first()
+
+
 def in_event_loop() -> bool:
     """Whether this runs inside an event loop, where Django refuses any query."""
     try:

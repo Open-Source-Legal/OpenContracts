@@ -32,6 +32,7 @@ from django.utils import timezone
 from opencontractserver.constants.corpus_forking import FORK_TITLE_PREFIX
 from opencontractserver.constants.discovery import MAX_AMBIGUOUS_CORPUSES_LISTED
 from opencontractserver.corpuses.services.visibility import CorpusVisibilityService
+from opencontractserver.shared.db_utils import hold_row
 from opencontractserver.shared.services.authorization import refused
 from opencontractserver.shared.services.authorization.ethical_walls import walled
 from opencontractserver.shared.services.authorization.roles import is_creator, owns
@@ -334,6 +335,7 @@ class CorpusService(BaseService):
         relationships and metadata), so a legal hold on one of them keeps the
         corpus.
         """
+        from opencontractserver.corpuses.models import Corpus
         from opencontractserver.documents.models import Document
 
         if corpus.is_personal:
@@ -373,6 +375,8 @@ class CorpusService(BaseService):
         cls.log_action("Deleting", corpus, user)
         try:
             with transaction.atomic():
+                # Before its extracts, as in everything else that changes both.
+                hold_row(Corpus.objects.filter(pk=corpus.pk))
                 corpus.delete()
                 # Deleting a document deletes later versions of it. A memory
                 # has one only if someone once uploaded a file over it, and

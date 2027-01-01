@@ -4,7 +4,8 @@ import inspect
 import logging
 from collections.abc import Awaitable, Iterable
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import wraps
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -978,6 +979,35 @@ class PydanticAIToolWrapper:
     def __repr__(self) -> str:
         """String representation."""
         return f"PydanticAIToolWrapper(name='{self.name}', description='{self.description[:50]}...')"
+
+
+def asks_first(tool: Callable) -> Callable:
+    """``tool``, which asks a person before every call. ``asks_if_marked`` tells it from
+    one that always does."""
+    if getattr(tool, "requires_approval", False):
+        return tool
+    wrapper = getattr(tool, "_pydantic_ai_wrapper", None)
+    if isinstance(wrapper, PydanticAIToolWrapper):
+        marked = PydanticAIToolWrapper(
+            replace(wrapper.core_tool, requires_approval=True),
+            inject_params=wrapper.inject_params,
+        ).callable_function
+        marked.asks_if_marked = True  # type: ignore[attr-defined]
+        return marked
+
+    # The search of an agent works on its context, without a wrapper.
+    @wraps(tool)
+    async def ask(ctx: RunContext[PydanticAIDependencies], *args, **kwargs):
+        if not ctx.deps.skip_approval_gate:
+            bound = inspect.signature(tool).bind(ctx, *args, **kwargs)
+            _, *arguments = bound.arguments.items()
+            raise ToolConfirmationRequired(
+                tool.__name__, dict(arguments), getattr(ctx, "tool_call_id", None)
+            )
+        return await tool(ctx, *args, **kwargs)
+
+    ask.requires_approval = ask.asks_if_marked = True  # type: ignore[attr-defined]
+    return ask
 
 
 class PydanticAIToolFactory:

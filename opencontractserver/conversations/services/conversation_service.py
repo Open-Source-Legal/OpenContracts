@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django.db import transaction
-from django.db.models import Count, OuterRef, QuerySet, Subquery
+from django.db.models import Count, OuterRef, Q, QuerySet, Subquery
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
@@ -54,6 +54,15 @@ class SavedMessage(NamedTuple):
 
     message: "ChatMessage"
     mentions_linked: bool
+
+
+def asked_in(message: "ChatMessage", corpus_id: int | None) -> bool:
+    """Whether ``message`` asks for the approval of a call about this corpus.
+
+    A chat about a document can be open in its corpus and without it, and does not say
+    which. Requests from before this was stored do not either.
+    """
+    return (message.data or {}).get("corpus_id", corpus_id) == corpus_id
 
 
 class ConversationService(BaseService):
@@ -110,6 +119,52 @@ class ConversationService(BaseService):
 
         rows = Conversation.objects.filter(pk=conversation_id)
         return postable(rows, user).exists()
+
+    @staticmethod
+    def resumable(
+        user: Any, *, document: Any = None, corpus: Any = None
+    ) -> "QuerySet[Conversation]":
+        """The conversations that ``user`` may go on with in a chat about this.
+
+        Going on adds messages, so it takes the right to post. And the conversation has
+        to be about the same document or corpus. Otherwise the sources from one would be
+        written into the history of the other.
+        """
+        from opencontractserver.conversations.models import Conversation
+
+        rows = postable(Conversation.objects.all(), user)
+        if document is not None:
+            # Document chats have no corpus binding. A document thread can bind both,
+            # in which case even a standalone resume must match.
+            return rows.filter(
+                Q(chat_with_corpus__isnull=True) | Q(chat_with_corpus=corpus),
+                chat_with_document=document,
+            )
+        if corpus is not None:
+            rows = rows.filter(chat_with_corpus=corpus, chat_with_document__isnull=True)
+        return rows
+
+    @classmethod
+    def find_request(
+        cls, user: Any, message_id: int, *, document: Any = None, corpus: Any = None
+    ) -> "ChatMessage | None":
+        """The message with which an agent asked ``user`` for an approval in a chat about
+        this, whether or not it still waits for the answer."""
+        from opencontractserver.conversations.models import ChatMessage
+
+        requests = ChatMessage.objects.filter(
+            pk=message_id,
+            conversation__in=cls.resumable(user, document=document, corpus=corpus),
+            data__has_key="pending_tool_call",
+        ).filter(
+            # What an older one is about is not known, unless the chat says so.
+            Q(data__has_key="corpus_id")
+            | Q(conversation__chat_with_corpus__isnull=False)
+        )
+        # An agent writes in the name of the person it talks to.
+        mine = owned_rows(requests, user).first()
+        here = corpus.pk if corpus is not None else None
+        return mine if mine is not None and asked_in(mine, here) else None
 
     @staticmethod
     def _held(conversation_id: int) -> "QuerySet[Conversation]":

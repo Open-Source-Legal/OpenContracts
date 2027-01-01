@@ -32,7 +32,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from contextlib import aclosing
 from functools import partial
-from typing import Any
+from typing import Any, cast
 
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncWebsocketConsumer
@@ -50,11 +50,16 @@ from config.websocket.middleware import (
 from config.websocket.utils.auth_helpers import check_auth_and_close_if_failed
 from opencontractserver.agents.models import AgentConfiguration
 from opencontractserver.constants.context_guardrails import WS_ERROR_CONTEXT_EXHAUSTED
+from opencontractserver.constants.conversations import (
+    REQUEST_CLOSED_TEXT,
+    REQUEST_DECIDED_TEXT,
+    WS_ERROR_REQUEST_CLOSED,
+)
 from opencontractserver.constants.websocket import (
     AGENT_MAX_PENDING_TURNS,
     AGENT_TURN_DISCONNECT_GRACE_SECONDS,
 )
-from opencontractserver.conversations.models import MessageType
+from opencontractserver.conversations.models import ChatMessage, MessageType
 from opencontractserver.conversations.services import ConversationService
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
@@ -63,9 +68,11 @@ from opencontractserver.llms.agents.core_agents import (
     ApprovalNeededEvent,
     ApprovalResultEvent,
     ContentEvent,
+    CoreAgent,
     CoreConversationManager,
     ErrorEvent,
     FinalEvent,
+    MessageState,
     ResumeEvent,
     SourceEvent,
     ThoughtEvent,
@@ -74,6 +81,7 @@ from opencontractserver.llms.agents.mention_extractor import (
     ExtractedMention,
     extract_agent_mentions,
 )
+from opencontractserver.llms.exceptions import RequestClosed
 from opencontractserver.llms.tools.delegation_tools import (
     StreamRelay,
     build_delegation_tool,
@@ -128,6 +136,10 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
         # the lock until the displayed request has received its decision.
         self._approval_lock = asyncio.Lock()
         self._pending_approvals: dict[tuple[int, int], asyncio.Future] = {}
+        # The prompt of a delegate that is open, and those that were answered. All of
+        # one turn are shown with the same message, so that does not tell them apart.
+        self._open_prompt: str | None = None
+        self._answered_prompts: set[str | None] = set()
         # The ``delegate_to_<slug>`` tools that the agent was built with, for the
         # turn that mentioned those agents. The next question gets an agent
         # without them, so that they don't leak into a turn the user didn't
@@ -926,6 +938,12 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
         if self.agent_config and self.agent_config.preferred_llm:
             agent_kwargs["agent_preferred_llm"] = self.agent_config.preferred_llm
 
+        # Unlike the instructions and tools, this takes nothing away from the persona of
+        # a default agent, so it counts for those as well.
+        marked = getattr(self.agent_config, "permission_required_tools", None)
+        if marked:
+            agent_kwargs["ask_first_tools"] = marked
+
         if config_tools or extra_tools:
             agent_kwargs["tools"] = [*config_tools, *(extra_tools or [])]
 
@@ -1229,12 +1247,14 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
                     future = asyncio.get_running_loop().create_future()
                     key = (parent_id, agent.pk)
                     consumer._pending_approvals[key] = future
+                    consumer._open_prompt = uuid.uuid4().hex
                     try:
                         sent = await consumer._send_safe(
                             msg_type="ASYNC_APPROVAL_NEEDED",
                             content="",
                             data={
                                 "message_id": parent_id,
+                                "approval_id": consumer._open_prompt,
                                 "pending_tool_call": pending_tool_call,
                                 "tool_name": pending_tool_call.get("name"),
                                 "tool_arguments": pending_tool_call.get("arguments"),
@@ -1246,6 +1266,7 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
                         return await future
                     finally:
                         consumer._pending_approvals.pop(key, None)
+                        consumer._open_prompt = None
 
             async def on_finish(final_text: str) -> int | None:
                 """Persist the sub-agent's reply (pinned only) and emit ASYNC_FINISH.
@@ -1514,6 +1535,10 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
 
         elif isinstance(event, FinalEvent):
             sources_payload = [s.to_dict() for s in event.sources]
+            # A rejected request ends with its own message. An approved one is followed
+            # by an answer, which has the decision as well, but is not about it.
+            decision = (event.metadata or {}).get("approval_decision")
+            rejected = decision if decision == "rejected" else None
             await self._send_safe(
                 msg_type="ASYNC_FINISH",
                 content=event.accumulated_content or event.content,
@@ -1530,6 +1555,7 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
                         if isinstance(event.metadata, dict)
                         else None
                     ),
+                    "approval_decision": rejected,
                 },
             )
             if hasattr(self, "_sent_start"):
@@ -1574,7 +1600,8 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
     ) -> None:
         """Resolve a waiting delegate inline, or queue the conductor's resume."""
         approved: bool = bool(payload.get("approval_decision"))
-        llm_msg_id = payload.get("llm_message_id")
+        # The history has relay IDs, and the frames of this socket have bare ones.
+        llm_msg_id = primary_key(str(payload.get("llm_message_id")))
 
         if llm_msg_id is None:
             await self._send_safe(
@@ -1583,24 +1610,13 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
             )
             return
 
-        # The approval lock permits just one prompt, even when multiple
-        # delegates request approval in parallel for the same parent message.
-        for (parent_id, agent_id), future in self._pending_approvals.items():
-            if parent_id != llm_msg_id:
-                continue
-            if not future.done():
-                await self._send_safe(
-                    msg_type="ASYNC_APPROVAL_RESULT",
-                    data={
-                        "message_id": llm_msg_id,
-                        "decision": "approved" if approved else "rejected",
-                        "requesting_agent_id": agent_id,
-                    },
-                )
-                if not future.done():
-                    future.set_result(
-                        {"approved": approved, "llm_message_id": llm_msg_id}
-                    )
+        prompt = payload.get("approval_id")
+        prompt = None if prompt is None else str(prompt)
+        delegate = next(
+            (key for key in self._pending_approvals if key[0] == llm_msg_id), None
+        )
+        if prompt is not None or delegate is not None:
+            await self._answer_delegate(delegate, prompt, llm_msg_id, approved)
             return
 
         await self._submit_turn(
@@ -1608,15 +1624,106 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
             background=background,
         )
 
-    async def _resume_after_approval(self, llm_msg_id: int, approved: bool) -> None:
-        """Continue a turn that paused for approval of the conductor's own tool."""
-        if self.agent is None:
+    async def _answer_delegate(
+        self,
+        delegate: tuple[int, int] | None,
+        prompt: str | None,
+        llm_msg_id: int,
+        approved: bool,
+    ) -> None:
+        """Pass the decision to ``delegate``, if it asked with this very ``prompt``.
+
+        The approval lock permits just one prompt at a time, and the next can be about
+        another call. A second answer to an earlier one decides nothing.
+        """
+        if prompt in self._answered_prompts:
+            return
+        if delegate is None or prompt != self._open_prompt:
+            await self._report_closed_request(llm_msg_id)
+            if delegate is None or prompt is not None:
+                return
+            # The client does not know prompts by their ID, and would not answer any
+            # better later on. So nothing is approved, and the turn goes on.
+            approved = False
+        self._answered_prompts.add(self._open_prompt)
+        await self._send_safe(
+            msg_type="ASYNC_APPROVAL_RESULT",
+            data={
+                "message_id": llm_msg_id,
+                "decision": "approved" if approved else "rejected",
+                "requesting_agent_id": delegate[1],
+            },
+        )
+        future = self._pending_approvals.get(delegate)
+        if (
+            future is not None and not future.done()
+        ):  # The turn can be cancelled by now.
+            future.set_result({"approved": approved, "llm_message_id": llm_msg_id})
+
+    async def _find_request(self, llm_msg_id: int) -> ChatMessage | None:
+        """The message that asked for approval, if the user may answer it here.
+
+        A new chat has its conversation from the first question on, and the client does
+        not hear which one. So a socket that comes back without one finds it by the
+        message. Nothing of a chat without an account is stored.
+        """
+        if not self.user_id:
+            return None
+        request = await database_sync_to_async(ConversationService.find_request)(
+            self.scope["user"], llm_msg_id, document=self.document, corpus=self.corpus
+        )
+        if request is None or self.conversation_id not in (
+            None,
+            request.conversation_id,
+        ):
+            return None
+        return request
+
+    async def _report_closed_request(self, llm_msg_id: int) -> None:
+        """Tell the client what was decided, or that nobody can decide it any more."""
+        request = await self._find_request(llm_msg_id)
+        manager = getattr(self.agent, "conversation_manager", None)
+        if request is None and isinstance(manager, CoreConversationManager):
+            request = await manager.find_request(llm_msg_id)
+        decision = ((request and request.data) or {}).get("approval_decision")
+        if decision:
             await self._send_safe(
-                msg_type="SYNC_CONTENT",
-                data={"error": "Agent not initialized for approval"},
+                msg_type="ASYNC_APPROVAL_RESULT",
+                content=REQUEST_DECIDED_TEXT.format(decision=decision),
+                data={
+                    "message_id": llm_msg_id,
+                    "decision": decision,
+                    # Nothing follows, as it does after a decision that counts.
+                    "already_decided": True,
+                },
             )
             return
-        if not await self._agent_fits():
+        await self._send_safe(
+            msg_type="ASYNC_ERROR",
+            data={
+                "error": REQUEST_CLOSED_TEXT,
+                "error_type": WS_ERROR_REQUEST_CLOSED,
+                "message_id": llm_msg_id,
+            },
+        )
+
+    async def _resume_after_approval(self, llm_msg_id: int, approved: bool) -> None:
+        """Continue a turn that paused for approval of the conductor's own tool.
+
+        An earlier connection may have asked. The request is stored with its message, so
+        a new agent for the same chat can go on with it.
+        """
+        if self.agent is None:
+            request = await self._find_request(llm_msg_id)
+            if request is not None:
+                # The client shows this chat, so the next question belongs there too.
+                self.conversation_id = request.conversation_id
+            waits = MessageState.AWAITING_APPROVAL
+            if request is None or (request.data or {}).get("state") != waits:
+                await self._report_closed_request(llm_msg_id)
+                return
+            await self._initialize_agent()
+        elif not await self._agent_fits():
             # This is still the turn that the delegation tools were meant for.
             await self._initialize_agent(extra_tools=self._delegation_tools)
 
@@ -1626,20 +1733,26 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
         # dev/CI dep we don't want imported on the production cold path).
         from opencontractserver.utils.vcr_replay import maybe_vcr_cassette
 
+        answered = False
         try:
             with maybe_vcr_cassette():
-                stream = self.agent.resume_with_approval(
+                stream = cast(CoreAgent, self.agent).resume_with_approval(
                     llm_msg_id, approved, stream=True
                 )
                 async with aclosing(stream) as events:
                     async for event in events:
+                        answered = True
                         if not self._is_connected:
                             logger.debug(
                                 f"[Session {self.session_id}] Client disconnected during approval stream."
                             )
                             break
                         await self._handle_agent_event(event)
+            if not answered:  # Another connection was faster.
+                await self._report_closed_request(llm_msg_id)
 
+        except RequestClosed:
+            await self._report_closed_request(llm_msg_id)
         except Exception as e:
             if not self._is_connected:
                 logger.debug(

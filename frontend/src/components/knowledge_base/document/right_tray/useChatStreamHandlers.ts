@@ -32,7 +32,8 @@ import {
   deriveTimelineEntryType,
 } from "../../../widgets/chat/timelineEntryFactory";
 import { CHAT_AUTOSCROLL_THRESHOLD_PX } from "../../../../assets/configurations/constants";
-import type { PendingApproval } from "../../../chat/types";
+import { isSameId } from "../../../../utils/idValidation";
+import type { ApprovalStatus, PendingApproval } from "../../../chat/types";
 
 export interface UseChatStreamHandlersParams {
   setChat: React.Dispatch<React.SetStateAction<ChatMessageProps[]>>;
@@ -48,10 +49,14 @@ export interface UseChatStreamHandlersParams {
 }
 
 export interface UseChatStreamHandlersReturn {
-  /** Update approval status of a message in both serverMessages and chat arrays. */
+  /**
+   * Update approval status of a message in both serverMessages and chat arrays, and
+   * what it says, if that is known.
+   */
   updateMessageApprovalStatus: (
     messageId: string,
-    status: "approved" | "rejected"
+    status: Exclude<ApprovalStatus, "awaiting">,
+    content?: string
   ) => void;
   /**
    * Append a streaming token to the current assistant message (creating one if
@@ -119,31 +124,27 @@ export function useChatStreamHandlers({
   messagesContainerRef,
 }: UseChatStreamHandlersParams): UseChatStreamHandlersReturn {
   const updateMessageApprovalStatus = useCallback(
-    (messageId: string, status: "approved" | "rejected") => {
-      setPendingApproval((current) => {
-        if (current?.messageId === messageId) {
-          return null;
-        }
-        return current;
-      });
-
-      setServerMessages((prev) =>
-        prev.map((msg) => {
-          if (msg.messageId === messageId) {
-            return { ...msg, approvalStatus: status, isComplete: true };
-          }
-          return msg;
-        })
+    (
+      messageId: string,
+      status: Exclude<ApprovalStatus, "awaiting">,
+      content?: string
+    ) => {
+      setPendingApproval((current) =>
+        isSameId(current?.messageId, messageId) ? null : current
       );
-
-      setChat((prev) =>
-        prev.map((msg) => {
-          if (msg.messageId === messageId) {
-            return { ...msg, approvalStatus: status, isComplete: true };
-          }
-          return msg;
-        })
-      );
+      const update = (messages: ChatMessageProps[]) =>
+        messages.map((msg) =>
+          isSameId(msg.messageId, messageId)
+            ? {
+                ...msg,
+                content: content ?? msg.content,
+                approvalStatus: status,
+                isComplete: true,
+              }
+            : msg
+        );
+      setServerMessages(update);
+      setChat(update);
     },
     [setPendingApproval, setServerMessages, setChat]
   );

@@ -694,7 +694,11 @@ class UnifiedAgentConsumerDelegationTestCase(WebsocketFixtureBaseTestCase):
             else:
                 raise RuntimeError("relay never registered the approval future")
             await consumer._handle_approval_decision(
-                {"approval_decision": True, "llm_message_id": 1234}
+                {
+                    "approval_decision": True,
+                    "llm_message_id": 1234,
+                    "approval_id": consumer._open_prompt,
+                }
             )
 
         # Run the approval await + the consumer's decision dispatch concurrently.
@@ -906,7 +910,11 @@ class UnifiedAgentConsumerDelegationTestCase(WebsocketFixtureBaseTestCase):
             else:
                 raise RuntimeError("sub-agent future never registered")
             await consumer._handle_approval_decision(
-                {"approval_decision": True, "llm_message_id": 100}
+                {
+                    "approval_decision": True,
+                    "llm_message_id": 100,
+                    "approval_id": consumer._open_prompt,
+                }
             )
 
         sub_decision, _ = await asyncio.gather(

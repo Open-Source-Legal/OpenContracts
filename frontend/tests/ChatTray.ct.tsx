@@ -211,7 +211,6 @@ const createChatMessagesMock = (
     query: GET_CHAT_MESSAGES,
     variables: {
       conversationId,
-      limit: 10,
     },
   },
   result: {
@@ -788,6 +787,34 @@ test("handles tool approval flow", async ({ mount, page }) => {
   await expect(
     page.getByText("Summary updated successfully!", { exact: true })
   ).toBeVisible({
+    timeout: TIMEOUTS.MEDIUM,
+  });
+});
+
+test("others can go on in a chat where somebody was asked", async ({
+  mount,
+  page,
+}) => {
+  await mountChatTray(mount, [
+    createConversationsMock(mockConversations),
+    createChatMessagesMock(TEST_CONVERSATION_ID, [
+      ...mockChatMessages,
+      {
+        ...mockAwaitingApprovalMessage,
+        // As the server stores it: what it waits for is in the data.
+        state: "COMPLETED",
+        creator: { __typename: "UserType", id: "somebody-else" },
+      },
+    ]),
+  ]);
+  await page.getByText("Test Conversation 1").click();
+  await expect(page.getByText("Awaiting Approval").first()).toBeVisible({
+    timeout: TIMEOUTS.MEDIUM,
+  });
+  await expect(
+    page.getByText("Tool Approval Required", { exact: true })
+  ).toHaveCount(0);
+  await expect(page.locator("textarea").last()).toBeEnabled({
     timeout: TIMEOUTS.MEDIUM,
   });
 });
@@ -2083,16 +2110,17 @@ test.beforeEach(async ({ page }) => {
               },
             });
 
-            // Send a follow-up SYNC_CONTENT so the success / rejection text appears as standalone chat message
-            emit({
-              type: "SYNC_CONTENT",
-              content: msg.approval_decision
-                ? "Summary updated successfully!"
-                : "Tool execution was rejected. How else can I help you?",
-              data: {
-                message_id: `${msg.llm_message_id}_result`,
-              },
-            });
+            // An approved call is followed by an answer. A rejected one ends with
+            // the frame above, which the request itself shows.
+            if (msg.approval_decision) {
+              emit({
+                type: "SYNC_CONTENT",
+                content: "Summary updated successfully!",
+                data: {
+                  message_id: `${msg.llm_message_id}_result`,
+                },
+              });
+            }
           }
         } catch {}
       }

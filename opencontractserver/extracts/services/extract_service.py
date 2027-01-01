@@ -5,8 +5,9 @@ from typing import Optional
 from django.db import transaction
 from django.db.models import Exists, OuterRef, QuerySet
 
+from opencontractserver.corpuses.models import Corpus
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
-from opencontractserver.shared.db_utils import lock_current
+from opencontractserver.shared.db_utils import hold_row, lock_current
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization import (
     one_of,
@@ -88,39 +89,76 @@ class ExtractService(BaseService):
         )
 
     @classmethod
-    def lock_editable(cls, user, extract_id) -> "Extract | None":
+    def lock_editable(cls, user, extract_id, *, among=None) -> "Extract | None":
         """An extract that ``user`` may change, locked until the transaction ends.
 
-        Its corpus stays the same until then, and decides which fieldsets go with it.
-        Publishing that corpus waits for the lock, so do not go on to anything that
-        refers to the corpus or to a document in it.
+        Its corpus and its documents go together, and its corpus decides which fieldsets
+        go with it. All of them stay the same until then. ``among`` is for ``refused``.
         """
         update = PermissionTypes.UPDATE
-        found = one_of(cls._editable(user), extract_id, user, update)
+        found = one_of(cls._editable(user), extract_id, user, update, among=among)
         if found is None:
             return None
         try:
-            extract = lock_current(found)
+            extract = cls._lock_with_corpus(found)
         except Extract.DoesNotExist:
             return None
         # It may have moved to another corpus before it was locked.
         return None if cls.require_permission(extract, user, update) else extract
 
+    @staticmethod
+    def _lock_with_corpus(extract: Extract) -> Extract:
+        """``extract`` as it is now. It leaves its corpus only once that is unlocked.
+
+        The corpus comes first: whoever publishes or deletes one locks it, and then its
+        documents and its extracts.
+        """
+        while True:
+            with transaction.atomic():
+                hold_row(Corpus.objects.filter(pk=extract.corpus_id))
+                current = lock_current(extract)
+                if current.corpus_id == extract.corpus_id:
+                    return current
+                # Let go of both. Whoever holds the corpus that it is in now can be
+                # waiting for one of them.
+                transaction.set_rollback(True)
+            extract = current
+
     @classmethod
     def editable_for_documents(cls, user, extract_id) -> "Extract":
-        """Changing membership requires a readable, open extract and UPDATE."""
-        extract = one_of(
-            cls._editable(user).select_related("corpus"),
-            extract_id,
-            user,
-            PermissionTypes.UPDATE,
-            among=Extract.objects.filter(finished__isnull=True),
+        """Changing membership requires a readable, open extract and UPDATE.
+
+        The extract stays in its corpus until the transaction ends.
+        """
+        extract = cls.lock_editable(
+            user, extract_id, among=Extract.objects.filter(finished__isnull=True)
         )
         if extract is None:
             raise PermissionError("Extract not found or access denied.")
         if extract.finished is not None:
             raise ValueError("A finished extract cannot be edited.")
         return extract
+
+    @classmethod
+    def for_action(
+        cls, action, corpus, fieldset, creator_id: int
+    ) -> tuple["Extract", bool]:
+        """The extract that collects the cells of ``action`` in ``corpus``, and whether
+        it is new. It stays in the corpus until the transaction ends.
+
+        Its name and its creator can change, so they are not what it is found by.
+        """
+        # As in ``_lock_with_corpus``. None of its extracts can leave it from here on.
+        hold_row(Corpus.objects.filter(pk=corpus.pk))
+        return Extract.objects.get_or_create(
+            corpus=corpus,
+            fieldset=fieldset,
+            corpus_action=action,
+            defaults={
+                "name": f"Action {action.name} for {corpus.title}",
+                "creator_id": creator_id,
+            },
+        )
 
     @classmethod
     def startable(cls, user, extract_id) -> "Extract | None":

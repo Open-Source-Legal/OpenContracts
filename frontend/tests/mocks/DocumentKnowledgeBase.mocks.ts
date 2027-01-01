@@ -5650,7 +5650,6 @@ export const chatTrayMocks = [
       query: GET_CHAT_MESSAGES,
       variables: {
         conversationId: "Q29udmVyc2F0aW9uVHlwZToz", // first conv edge
-        limit: 10, // ← added field
       },
     },
     result: { data: CHAT_MESSAGES_PAYLOAD },

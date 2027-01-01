@@ -47,6 +47,10 @@ export interface MessageData {
     };
     /** Approval decision echo from backend */
     decision?: string;
+    /** Which prompt of a sub-agent this is; goes back with the decision */
+    approval_id?: string;
+    /** That decision was made before, so nothing follows it here */
+    already_decided?: boolean;
     /** Approval decision used in document chat flow */
     approval_decision?: string;
     /** Error description from backend */
@@ -105,6 +109,12 @@ export interface CompactionNotice {
 }
 
 /**
+ * What became of a request for approval. `closed` is one that nobody can answer any
+ * more, so the agent has to be asked again.
+ */
+export type ApprovalStatus = "approved" | "rejected" | "awaiting" | "closed";
+
+/**
  * Shape of a pending approval surfaced to the user when an agent tool call
  * requires human confirmation. Shared between ``ChatTray`` (document chat) and
  * ``CorpusChat`` (corpus chat) so the approval modal/overlay component, the
@@ -131,4 +141,6 @@ export interface PendingApproval {
     name: string;
   } | null;
   documentName?: string;
+  /** Goes back with the decision: one message can show several prompts in turn */
+  approvalId?: string;
 }

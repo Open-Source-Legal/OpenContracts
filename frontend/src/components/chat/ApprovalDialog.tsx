@@ -13,12 +13,15 @@ export interface ApprovalDialogProps {
   pendingApproval: PendingApproval;
   onHide: () => void;
   onDecision: (approved: boolean) => void;
+  /** Without a connection the decision waits. The request stays open meanwhile. */
+  connected?: boolean;
 }
 
 export const ApprovalDialog: React.FC<ApprovalDialogProps> = ({
   pendingApproval,
   onHide,
   onDecision,
+  connected = true,
 }) => {
   const titleId = useId();
 
@@ -174,15 +177,30 @@ export const ApprovalDialog: React.FC<ApprovalDialogProps> = ({
         <div
           style={{
             display: "flex",
+            alignItems: "center",
+            flexWrap: "wrap",
             gap: "1rem",
             justifyContent: "flex-end",
             marginTop: "1.5rem",
             flexShrink: 0,
           }}
         >
+          {!connected && (
+            <span
+              role="status"
+              style={{
+                marginRight: "auto",
+                fontSize: "0.875rem",
+                color: OS_LEGAL_COLORS.textTertiary,
+              }}
+            >
+              Reconnecting…
+            </span>
+          )}
           <Button
             variant="danger"
             size="md"
+            disabled={!connected}
             onClick={() => onDecision(false)}
             leftIcon={<XCircle size={16} />}
           >
@@ -191,6 +209,7 @@ export const ApprovalDialog: React.FC<ApprovalDialogProps> = ({
           <Button
             variant="primary"
             size="md"
+            disabled={!connected}
             onClick={() => onDecision(true)}
             leftIcon={<CheckCircle size={16} />}
           >
