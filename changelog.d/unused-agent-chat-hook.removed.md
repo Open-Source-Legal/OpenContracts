@@ -1,0 +1,1 @@
+- **The `useAgentChat` hook, which no component used** (`frontend/src/hooks/useAgentChat.ts`). The document chat (`ChatTray.tsx`) and the corpus chat (`CorpusChat.tsx`) have their own handlers and do not change. `clearRateLimitNotice` and the optional argument of `onSent` in `frontend/src/hooks/useRateLimitNotice.ts`, which only the hook needed, are gone too.

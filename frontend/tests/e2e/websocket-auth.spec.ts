@@ -312,11 +312,11 @@ test.describe("WebSocket auth handshake (full-stack)", () => {
 
     // Open the corpus, find the InlineChatBar on the landing view, type
     // a query, and submit. Corpuses.tsx wires the bar's onSubmit to set
-    // `chatExpanded=true`, which mounts CorpusChat → useAgentChat →
-    // useWebSocketAuth → opens the `/ws/agent-chat/` socket. We use the
-    // visible placeholder text (stable copy in InlineChatBar.tsx) as
-    // the locator anchor — the generated `data-testid` depends on a
-    // parent's `testId` prop that varies with corpus mode.
+    // `chatExpanded=true`, which mounts CorpusChat → useWebSocketAuth →
+    // opens the `/ws/agent-chat/` socket. We use the visible placeholder
+    // text (stable copy in InlineChatBar.tsx) as the locator anchor — the
+    // generated `data-testid` depends on a parent's `testId` prop that
+    // varies with corpus mode.
     await spaNavigate(page, "/corpuses");
     await page.getByText(CORPUS_TITLE).first().click();
     await expect(page).toHaveURL(/\/c\/[^/]+\/[^/?#]+/, { timeout: 15_000 });

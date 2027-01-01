@@ -2,7 +2,7 @@
  * useWebSocketAuth — shared hook that owns a single WebSocket and the auth
  * handshake/refresh lifecycle on top of it.
  *
- * Other hooks (useAgentChat, useNotificationWebSocket, etc.) compose this
+ * The chats (CorpusChat, ChatTray) and useNotificationWebSocket compose this
  * to get:
  *   - Sec-WebSocket-Protocol auth on initial connect (no token in URL)
  *   - In-band AUTH frame refresh when the authToken reactive var rotates

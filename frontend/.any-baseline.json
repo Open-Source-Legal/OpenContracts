@@ -1,5 +1,5 @@
 {
-  "total": 419,
+  "total": 411,
   "byArea": {
     "components_other": 113,
     "annotator": 78,
@@ -8,8 +8,8 @@
     "knowledge_base": 27,
     "types": 27,
     "other": 24,
-    "hooks": 17,
     "widgets_other": 17,
-    "routing": 13
+    "routing": 13,
+    "hooks": 9
   }
 }

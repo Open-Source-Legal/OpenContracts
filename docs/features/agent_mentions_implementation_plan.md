@@ -14,7 +14,7 @@
 |-------|-------------|--------|
 | Phase 0 | Default global agents + slug field | ✅ Complete |
 | Phase 1 | Unified backend WebSocket consumer | ✅ Complete |
-| Phase 2 | Shared useAgentChat() hook | ✅ Complete |
+| Phase 2 | Shared frontend chat hook | ❌ Dropped (see [Phase 2](#phase-2-frontend-dry-dropped)) |
 | Phase 3 | Agent mention parsing | ✅ Complete |
 | Phase 4 | Agent autocomplete GraphQL | ✅ Complete |
 | Phase 5 | Agent response generation | ✅ Complete |
@@ -36,15 +36,8 @@
 - All existing WebSocket tests pass (42 tests)
 
 **Phase 2:**
-- Created `frontend/src/hooks/useAgentChat.ts` (~550 lines)
 - Added `getUnifiedAgentWebSocket()` to `get_websockets.ts`
-- Frontend builds and lints successfully
-- Hook provides unified interface for:
-  - WebSocket connection management
-  - Streaming message handling (ASYNC_START, ASYNC_CONTENT, ASYNC_FINISH, etc.)
-  - Approval flow for permission-required tools
-  - Source/timeline integration with ChatSourceAtom
-  - Error handling
+- The shared chat hook was written, but no component ever used it, so it was removed as dead code
 
 ### Files Created/Modified
 
@@ -55,7 +48,6 @@
 | `opencontractserver/agents/migrations/0004_ensure_default_agents.py` | Created | Data migration for default agents |
 | `config/websocket/consumers/unified_agent_conversation.py` | Created | Unified WebSocket consumer (~500 lines) |
 | `config/asgi.py` | Modified | Added `/ws/agent-chat/` route |
-| `frontend/src/hooks/useAgentChat.ts` | Created | Shared chat hook (~550 lines) |
 | `frontend/src/components/chat/get_websockets.ts` | Modified | Added `getUnifiedAgentWebSocket()` |
 | `docs/features/agent_mentions_implementation_plan.md` | Modified | Updated progress tracking |
 | `opencontractserver/conversations/models.py` | Modified | Added `mentioned_agents` M2M field |
@@ -219,7 +211,6 @@ Both share ~80% of their logic:
 2. **Default Global Agents** - Pre-configured agents for corpus/document contexts
 3. **Agent Mention Parsing** - No `@agent:` pattern in `mention_parser.py`
 4. **Agent Autocomplete Query** - No `search_agents_for_mention` GraphQL resolver
-5. **Shared Frontend Chat Hook** - No `useAgentChat()` to consolidate logic
 
 ---
 
@@ -275,37 +266,6 @@ AgentConfiguration.objects.create(
     system_instructions=settings.DEFAULT_DOCUMENT_AGENT_INSTRUCTIONS,
     available_tools=["similarity_search", "load_document_text"],
 )
-```
-
-### Frontend Shared Hook Design
-
-```typescript
-// useAgentChat.ts - ALL shared WebSocket/chat logic
-export function useAgentChat(options: {
-  corpusId?: string;
-  documentId?: string;
-  conversationId?: string;
-  agentId?: string;  // Optional - uses default if not specified
-}) {
-  // WebSocket connection
-  // Message state management
-  // Streaming logic
-  // Approval flow
-  // Source/timeline handling
-
-  return {
-    messages,
-    sendMessage,
-    isConnected,
-    isStreaming,
-    pendingApproval,
-    sendApprovalDecision,
-    // ...
-  };
-}
-
-// CorpusChat.tsx becomes ~200 lines (UI only)
-// ChatTray.tsx becomes ~200 lines (UI only)
 ```
 
 ---
@@ -701,423 +661,23 @@ websocket_urlpatterns = [
 
 ---
 
-### Phase 2: Frontend DRY - Shared useAgentChat() Hook
-
-Extract ~80% shared logic from CorpusChat.tsx and ChatTray.tsx into a single hook.
-
-#### 2.1 Create useAgentChat Hook
-
-**File:** `frontend/src/hooks/useAgentChat.ts` (NEW)
-
-```typescript
-/**
- * Unified hook for agent chat WebSocket connections.
- *
- * Replaces duplicated logic in:
- * - CorpusChat.tsx (corpus-level chat)
- * - ChatTray.tsx (document-level chat)
- *
- * Both components now become thin UI wrappers around this hook.
- */
-import { useState, useEffect, useRef, useCallback } from "react";
-
-export interface AgentChatOptions {
-  corpusId?: string;
-  documentId?: string;
-  conversationId?: string;
-  agentId?: string;  // Optional - uses default if not specified
-}
-
-export interface AgentMessage {
-  id: string;
-  content: string;
-  role: "user" | "assistant";
-  timestamp: Date;
-  agentName?: string;
-  agentId?: string;
-  sources?: AgentSource[];
-  isStreaming?: boolean;
-}
-
-export interface AgentSource {
-  annotationId: string;
-  documentId: string;
-  text: string;
-  relevance: number;
-}
-
-export interface ApprovalRequest {
-  tool: string;
-  args: Record<string, unknown>;
-}
-
-export function useAgentChat(options: AgentChatOptions) {
-  const { corpusId, documentId, conversationId, agentId } = options;
-
-  // Connection state
-  const wsRef = useRef<WebSocket | null>(null);
-  const [isConnected, setIsConnected] = useState(false);
-  const [connectionError, setConnectionError] = useState<string | null>(null);
-
-  // Message state
-  const [messages, setMessages] = useState<AgentMessage[]>([]);
-  const [isStreaming, setIsStreaming] = useState(false);
-  const [streamingContent, setStreamingContent] = useState("");
-
-  // Approval flow
-  const [pendingApproval, setPendingApproval] = useState<ApprovalRequest | null>(null);
-
-  // Sources/timeline
-  const [sources, setSources] = useState<AgentSource[]>([]);
-
-  // Build WebSocket URL
-  const wsUrl = useCallback(() => {
-    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const params = new URLSearchParams();
-    if (corpusId) params.set("corpus_id", corpusId);
-    if (documentId) params.set("document_id", documentId);
-    if (conversationId) params.set("conversation_id", conversationId);
-    if (agentId) params.set("agent_id", agentId);
-    return `${protocol}//${window.location.host}/ws/agent-chat/?${params}`;
-  }, [corpusId, documentId, conversationId, agentId]);
-
-  // Connect to WebSocket
-  useEffect(() => {
-    // Need at least corpus or document context
-    if (!corpusId && !documentId) return;
-
-    const ws = new WebSocket(wsUrl());
-    wsRef.current = ws;
-
-    ws.onopen = () => {
-      setIsConnected(true);
-      setConnectionError(null);
-    };
-
-    ws.onclose = (event) => {
-      setIsConnected(false);
-      if (event.code !== 1000) {
-        setConnectionError(`Connection closed: ${event.code}`);
-      }
-    };
-
-    ws.onerror = () => {
-      setConnectionError("WebSocket error");
-    };
-
-    ws.onmessage = (event) => {
-      const data = JSON.parse(event.data);
-      handleMessage(data);
-    };
-
-    return () => {
-      ws.close();
-    };
-  }, [corpusId, documentId, conversationId, agentId, wsUrl]);
-
-  // Handle incoming WebSocket messages
-  const handleMessage = useCallback((data: any) => {
-    switch (data.type) {
-      case "ASYNC_START":
-        setIsStreaming(true);
-        setStreamingContent("");
-        break;
-
-      case "ASYNC_CONTENT":
-        setStreamingContent(prev => prev + data.content);
-        break;
-
-      case "ASYNC_FINISH":
-        setIsStreaming(false);
-        // Add completed message
-        setMessages(prev => [...prev, {
-          id: Date.now().toString(),
-          content: streamingContent,
-          role: "assistant",
-          timestamp: new Date(),
-          agentName: data.agent_name,
-        }]);
-        setStreamingContent("");
-        break;
-
-      case "APPROVAL_NEEDED":
-        setPendingApproval({
-          tool: data.tool,
-          args: data.args,
-        });
-        break;
-
-      case "SOURCES":
-        setSources(data.sources);
-        break;
-
-      case "ERROR":
-        setIsStreaming(false);
-        setConnectionError(data.error);
-        break;
-    }
-  }, [streamingContent]);
-
-  // Send user message
-  const sendMessage = useCallback((content: string) => {
-    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-      setConnectionError("Not connected");
-      return;
-    }
-
-    // Add user message to state
-    setMessages(prev => [...prev, {
-      id: Date.now().toString(),
-      content,
-      role: "user",
-      timestamp: new Date(),
-    }]);
-
-    // Send to WebSocket
-    wsRef.current.send(JSON.stringify({
-      type: "chat_message",
-      message: content,
-    }));
-  }, []);
-
-  // Send approval decision
-  const sendApprovalDecision = useCallback((approved: boolean) => {
-    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
-
-    wsRef.current.send(JSON.stringify({
-      type: "approval",
-      approved,
-    }));
-    setPendingApproval(null);
-  }, []);
-
-  // Cancel current generation
-  const cancelGeneration = useCallback(() => {
-    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
-
-    wsRef.current.send(JSON.stringify({
-      type: "cancel",
-    }));
-    setIsStreaming(false);
-  }, []);
-
-  // Clear messages
-  const clearMessages = useCallback(() => {
-    setMessages([]);
-    setSources([]);
-  }, []);
-
-  return {
-    // Connection
-    isConnected,
-    connectionError,
-
-    // Messages
-    messages,
-    isStreaming,
-    streamingContent,
-
-    // Approval
-    pendingApproval,
-    sendApprovalDecision,
-
-    // Sources
-    sources,
-
-    // Actions
-    sendMessage,
-    cancelGeneration,
-    clearMessages,
-  };
-}
-```
-
-#### 2.2 Refactor CorpusChat.tsx
-
-**File:** `frontend/src/components/corpuses/CorpusChat.tsx`
-
-Reduce from ~2000 lines to ~200 lines (UI only):
-
-```typescript
-/**
- * Corpus-level chat component.
- *
- * Uses useAgentChat hook for all WebSocket/message logic.
- * This component only handles corpus-specific UI.
- */
-import { useAgentChat } from "../../hooks/useAgentChat";
-import { ChatUI } from "../shared/ChatUI";
-
-interface CorpusChatProps {
-  corpusId: string;
-}
-
-export function CorpusChat({ corpusId }: CorpusChatProps) {
-  const chat = useAgentChat({ corpusId });
-
-  return (
-    <ChatUI
-      messages={chat.messages}
-      isStreaming={chat.isStreaming}
-      streamingContent={chat.streamingContent}
-      sources={chat.sources}
-      pendingApproval={chat.pendingApproval}
-      isConnected={chat.isConnected}
-      connectionError={chat.connectionError}
-      onSendMessage={chat.sendMessage}
-      onApprovalDecision={chat.sendApprovalDecision}
-      onCancel={chat.cancelGeneration}
-      onClear={chat.clearMessages}
-      placeholder="Ask about this corpus..."
-    />
-  );
-}
-```
-
-#### 2.3 Refactor ChatTray.tsx (Document Chat)
-
-**File:** `frontend/src/components/knowledge_base/document/right_tray/ChatTray.tsx`
-
-Similar refactor to CorpusChat:
-
-```typescript
-/**
- * Document-level chat component (in right tray).
- *
- * Uses useAgentChat hook for all WebSocket/message logic.
- * This component only handles document-specific UI.
- */
-import { useAgentChat } from "../../../../hooks/useAgentChat";
-import { ChatUI } from "../../../shared/ChatUI";
-
-interface ChatTrayProps {
-  documentId: string;
-  corpusId?: string;  // Optional corpus context
-}
-
-export function ChatTray({ documentId, corpusId }: ChatTrayProps) {
-  const chat = useAgentChat({ documentId, corpusId });
-
-  return (
-    <ChatUI
-      messages={chat.messages}
-      isStreaming={chat.isStreaming}
-      streamingContent={chat.streamingContent}
-      sources={chat.sources}
-      pendingApproval={chat.pendingApproval}
-      isConnected={chat.isConnected}
-      connectionError={chat.connectionError}
-      onSendMessage={chat.sendMessage}
-      onApprovalDecision={chat.sendApprovalDecision}
-      onCancel={chat.cancelGeneration}
-      onClear={chat.clearMessages}
-      placeholder="Ask about this document..."
-    />
-  );
-}
-```
-
-#### 2.4 Create Shared ChatUI Component
-
-**File:** `frontend/src/components/shared/ChatUI.tsx` (NEW)
-
-Extract shared chat UI elements:
-
-```typescript
-/**
- * Shared chat UI component used by both CorpusChat and ChatTray.
- */
-import React, { useState, useRef, useEffect } from "react";
-import styled from "styled-components";
-import { AgentMessage, AgentSource, ApprovalRequest } from "../../hooks/useAgentChat";
-import { MessageComposer } from "../threads/MessageComposer";
-import { ApprovalDialog } from "./ApprovalDialog";
-import { SourcesPanel } from "./SourcesPanel";
-import { StreamingMessage } from "./StreamingMessage";
-
-interface ChatUIProps {
-  messages: AgentMessage[];
-  isStreaming: boolean;
-  streamingContent: string;
-  sources: AgentSource[];
-  pendingApproval: ApprovalRequest | null;
-  isConnected: boolean;
-  connectionError: string | null;
-  onSendMessage: (content: string) => void;
-  onApprovalDecision: (approved: boolean) => void;
-  onCancel: () => void;
-  onClear: () => void;
-  placeholder?: string;
-}
-
-export function ChatUI({
-  messages,
-  isStreaming,
-  streamingContent,
-  sources,
-  pendingApproval,
-  isConnected,
-  connectionError,
-  onSendMessage,
-  onApprovalDecision,
-  onCancel,
-  onClear,
-  placeholder,
-}: ChatUIProps) {
-  const messagesEndRef = useRef<HTMLDivElement>(null);
-
-  // Auto-scroll on new messages
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, streamingContent]);
-
-  return (
-    <Container>
-      {connectionError && (
-        <ErrorBanner>{connectionError}</ErrorBanner>
-      )}
-
-      <MessagesContainer>
-        {messages.map(message => (
-          <MessageBubble key={message.id} role={message.role}>
-            {message.content}
-          </MessageBubble>
-        ))}
-
-        {isStreaming && (
-          <StreamingMessage content={streamingContent} onCancel={onCancel} />
-        )}
-
-        <div ref={messagesEndRef} />
-      </MessagesContainer>
-
-      {sources.length > 0 && (
-        <SourcesPanel sources={sources} />
-      )}
-
-      {pendingApproval && (
-        <ApprovalDialog
-          tool={pendingApproval.tool}
-          args={pendingApproval.args}
-          onDecision={onApprovalDecision}
-        />
-      )}
-
-      <MessageComposer
-        onSend={onSendMessage}
-        disabled={!isConnected || isStreaming}
-        placeholder={placeholder}
-      />
-    </Container>
-  );
-}
-
-// Styled components...
-const Container = styled.div`/* ... */`;
-const MessagesContainer = styled.div`/* ... */`;
-const MessageBubble = styled.div<{ role: string }>`/* ... */`;
-const ErrorBanner = styled.div`/* ... */`;
-```
+### Phase 2: Frontend DRY (dropped)
+
+> **Status**: DROPPED. The plan was one hook with all chat logic and one
+> `ChatUI` component. `CorpusChat.tsx` and `ChatTray.tsx` were never moved onto
+> the hook, and it was removed as dead code.
+
+Each chat handles its own messages:
+
+- Corpus chat: `frontend/src/components/corpuses/CorpusChat.tsx`
+- Document chat: `ChatTray.tsx` in
+  `frontend/src/components/knowledge_base/document/right_tray/`, with
+  `useChatStreamHandlers.ts`, `useChatAgentMessageHandler.ts` and
+  `useChatSendHandlers.ts`
+
+They share the socket (`frontend/src/hooks/useWebSocketAuth.ts`), the rate limit
+notice (`frontend/src/hooks/useRateLimitNotice.ts`), and the types and URL
+builders in `frontend/src/components/chat/`.
 
 ---
 
@@ -2078,8 +1638,6 @@ test.describe("AgentMentionPicker", () => {
 | File | Description | Phase |
 |------|-------------|-------|
 | `config/websocket/consumers/unified_agent_conversation.py` | Unified agent WebSocket consumer | 1 |
-| `frontend/src/hooks/useAgentChat.ts` | Shared hook for agent chat | 2 |
-| `frontend/src/components/shared/ChatUI.tsx` | Shared chat UI component | 2 |
 | `opencontractserver/tasks/agent_tasks.py` | Celery tasks for agent response generation | 5 |
 | `config/websocket/consumers/thread_conversation.py` | WebSocket consumer for thread updates | 5 |
 | `frontend/src/components/threads/AgentMentionPicker.tsx` | Agent autocomplete component | 6 |
@@ -2095,8 +1653,6 @@ test.describe("AgentMentionPicker", () => {
 | `opencontractserver/agents/models.py` | Add `slug` field | 0 |
 | `opencontractserver/agents/migrations/` | Add default global agents | 0 |
 | `config/asgi.py` | Add unified agent route, thread route | 1, 5 |
-| `frontend/src/components/corpuses/CorpusChat.tsx` | Refactor to use `useAgentChat` | 2 |
-| `frontend/src/components/knowledge_base/document/right_tray/ChatTray.tsx` | Refactor to use `useAgentChat` | 2 |
 | `opencontractserver/conversations/models.py` | Add `mentioned_agents` M2M | 3 |
 | `opencontractserver/utils/mention_parser.py` | Parse `@agent:` mentions | 3 |
 | `config/graphql/queries.py` | Add `search_agents_for_mention` resolver | 4 |
@@ -2116,7 +1672,7 @@ test.describe("AgentMentionPicker", () => {
 
 1. **Phase 0** - Default global agents & slug field (data migration)
 2. **Phase 1** - Unified backend WebSocket consumer (replaces 3 consumers)
-3. **Phase 2** - Shared frontend `useAgentChat` hook (reduces ~4000 lines to ~400)
+3. **Phase 2** - Dropped (see [Phase 2](#phase-2-frontend-dry-dropped))
 
 ### Stage 2: Agent Mention Feature
 
@@ -2137,8 +1693,6 @@ test.describe("AgentMentionPicker", () => {
 - [ ] Unified WebSocket consumer handles corpus, document, and explicit agent contexts
 - [ ] Existing corpus chat works with unified consumer + default corpus agent
 - [ ] Existing document chat works with unified consumer + default document agent
-- [ ] `useAgentChat` hook replaces duplicated WebSocket logic in frontend
-- [ ] CorpusChat.tsx and ChatTray.tsx reduced to ~200 lines each (UI only)
 - [ ] All existing chat functionality preserved (streaming, sources, approval flow)
 
 ### Stage 2: Agent Mentions

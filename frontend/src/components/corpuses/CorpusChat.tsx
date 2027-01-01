@@ -231,7 +231,8 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
 
   /**
    * Update approval status on a message in both chat and serverMessages arrays.
-   * Mirrors the updateMessageApprovalStatus helper in ChatTray / useAgentChat.
+   * Mirrors the updateMessageApprovalStatus helper of the document chat
+   * (useChatStreamHandlers).
    */
   const updateMessageApprovalStatus = useCallback(
     (
