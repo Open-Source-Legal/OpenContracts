@@ -234,7 +234,7 @@ def _mutate_CreateDocumentRelationship(payload_cls, root, info, **kwargs):
                 relationship_type=relationship_type,
                 annotation_label_id=annotation_label_pk,
                 corpus_id=corpus_pk,
-                data=data or {},
+                data=DocumentRelationshipService.edited_data(data) or {},
             )
 
             return CreateDocumentRelationship(
@@ -453,7 +453,9 @@ def _mutate_UpdateDocumentRelationship(payload_cls, root, info, **kwargs):
 
             # Handle data update
             if data is not None:
-                doc_relationship.data = data
+                doc_relationship.data = DocumentRelationshipService.edited_data(
+                    data, doc_relationship
+                )
 
             # Validate before saving
             doc_relationship.full_clean()

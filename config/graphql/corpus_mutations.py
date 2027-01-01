@@ -421,6 +421,9 @@ def _mutate_StartCorpusFork(
                 new_corpus=None,
             )
 
+        if error := CorpusService.embedder_error(preferred_embedder):
+            return payload_cls(ok=False, message=error, new_corpus=None)
+
         # Collect all object IDs using the shared collector
         collected = collect_corpus_objects(corpus, include_metadata=True)
 
@@ -504,8 +507,6 @@ def _mutate_ReEmbedCorpus(payload_cls, root, info, corpus_id, new_embedder):
     # @login_required (graphql_jwt) — inlined; see _mutate_StartCorpusFork.
     require_authenticated(info)
 
-    from opencontractserver.pipeline.base.embedder import BaseEmbedder
-    from opencontractserver.pipeline.utils import get_component_by_name
     from opencontractserver.tasks.corpus_tasks import reembed_corpus
 
     user = info.context.user
@@ -521,24 +522,10 @@ def _mutate_ReEmbedCorpus(payload_cls, root, info, corpus_id, new_embedder):
     if corpus is None or not CorpusService.creator_may_change(user, corpus):
         return payload_cls(ok=False, message="Corpus not found")
 
-    # Validate the new embedder exists in the registry and is an embedder
-    try:
-        embedder_class = get_component_by_name(new_embedder)
-        if embedder_class is None:
-            return payload_cls(
-                ok=False,
-                message=f"Embedder '{new_embedder}' not found in the registry.",
-            )
-        if not issubclass(embedder_class, BaseEmbedder):
-            return payload_cls(
-                ok=False,
-                message=f"'{new_embedder}' is not an embedder component.",
-            )
-    except Exception as e:
-        return payload_cls(
-            ok=False,
-            message=f"Invalid embedder path: {e}",
-        )
+    if not new_embedder:
+        return payload_cls(ok=False, message="Name the new embedder.")
+    if error := CorpusService.embedder_error(new_embedder):
+        return payload_cls(ok=False, message=error)
 
     # The task sets the preferred embedder before dispatching capped batches.
     # Only a retry needs to check whether there is still work to do.

@@ -27,7 +27,7 @@ def require_access(request, obj, permission):
         raise NotFound()
 
 
-def corpus_page(request, documents, corpus):
+def corpus_page(request, documents, corpus, *, viewer=None):
     try:
         after = int(request.query_params.get("after", 0))
         limit = int(request.query_params.get("limit", DEFAULT_PAGE_SIZE))
@@ -43,7 +43,7 @@ def corpus_page(request, documents, corpus):
             "schema_version": 1,
             "scope": "document_page",
             "corpus_id": corpus.pk,
-            "documents": assess_documents(page[:limit], corpus),
+            "documents": assess_documents(page[:limit], corpus, viewer=viewer),
             "next_after": page[limit - 1].pk if len(page) > limit else None,
         }
     )
@@ -83,14 +83,17 @@ class DocumentReadinessView(APIView):
 
     def get(self, request, document_id):
         document, corpus = self._context(request, document_id)
-        return Response(assess_document(document, corpus))
+        return Response(assess_document(document, corpus, viewer=request.user))
 
     def post(self, request, document_id):
         document, corpus = self._context(request, document_id)
         try:
-            result = request_repair(document, corpus, user=request.user)
+            request_repair(document, corpus, user=request.user)
         except PermissionError:
             raise NotFound() from None
+        # As they are by now. The repair may have waited for its lock.
+        document, corpus = self._context(request, document_id)
+        result = assess_document(document, corpus, viewer=request.user)
         return Response(result, status=202)
 
 
@@ -100,7 +103,7 @@ class CorpusReadinessView(APIView):
         if corpus is None:
             raise NotFound()
         documents = CorpusDocumentService.get_corpus_documents(request.user, corpus)
-        return corpus_page(request, documents, corpus)
+        return corpus_page(request, documents, corpus, viewer=request.user)
 
 
 class WorkerReadinessView(WorkerView):

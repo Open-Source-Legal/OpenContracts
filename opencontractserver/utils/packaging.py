@@ -10,6 +10,7 @@ from django.core.files.base import ContentFile
 
 from opencontractserver.annotations.models import LabelSet
 from opencontractserver.corpuses.models import Corpus
+from opencontractserver.corpuses.services.corpus_service import CorpusService
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.dicts import (
     OpenContractCorpusType,
@@ -210,8 +211,10 @@ def unpack_corpus_from_export(
             # ``post_processors`` is the V2 discriminator above so it is
             # guaranteed present here — copy it without a redundant guard.
             v2_fields["post_processors"] = v2_data["post_processors"]
-            if "preferred_embedder" in v2_data:
-                v2_fields["preferred_embedder"] = v2_data["preferred_embedder"]
+            # One that this installation does not use leaves the corpus with the default.
+            embedder = v2_data.get("preferred_embedder")
+            if embedder and not CorpusService.embedder_error(embedder):
+                v2_fields["preferred_embedder"] = embedder
             if "corpus_agent_instructions" in v2_data:
                 v2_fields["corpus_agent_instructions"] = v2_data[
                     "corpus_agent_instructions"

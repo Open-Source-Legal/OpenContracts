@@ -521,7 +521,7 @@ class EnrichmentWriter:
             pk
             for pk, src, tgt, data in projection_rows
             if isinstance(data, dict)
-            and "analysis_id" in data  # enrichment-owned only
+            and C.DOC_REL_RUN_KEY in data  # enrichment-owned only
             and (src, tgt) not in expected
         ]
         if stale_ids:
@@ -548,7 +548,7 @@ class EnrichmentWriter:
                 defaults={
                     "creator_id": self.creator_id,
                     "data": {
-                        "analysis_id": self.analysis.id if self.analysis else None
+                        C.DOC_REL_RUN_KEY: (self.analysis.id if self.analysis else None)
                     },
                 },
             )

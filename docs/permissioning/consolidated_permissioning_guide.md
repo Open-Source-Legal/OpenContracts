@@ -306,6 +306,8 @@ set and row that carries it
   quotes. A grant on the cell is not needed (`sources.py::datacell_details`).
 - Correcting, approving or rejecting a cell takes UPDATE on the extract and READ on the
   document itself (`ExtractService.editable_datacell`).
+- A corpus can choose the embedders that are enabled in the pipeline settings
+  (`CorpusService.embedder_error`).
 - Tracebacks and logs are for whoever the row belongs to and for site administrators:
   those of analyses, cells, documents and corpus actions
   (`config/graphql/core/permissions.py::resolve_diagnostics`). The short error message of
@@ -410,10 +412,14 @@ object. See [`mention_permissioning_spec.md`](mention_permissioning_spec.md).
   GraphQL, use `User.public_handle`.
 - An award is visible with the profile of its holder, and so is a reputation score. One
   for a corpus also takes READ on that corpus, and so does the badge itself, even a
-  public one.
+  public one. Badges are awarded to people whose profile the awarder can open,
+  and to those with whom the corpus of the badge is shared. Superusers award them to
+  anybody.
 - Notifications are for their recipient, assignments for the people involved. A
   notification names a corpus only if its recipient can read that corpus. So does what
-  an agent reads about a thread.
+  an agent reads about a thread. It quotes a message or the title of a thread for as long
+  as the recipient can read that, and gives the reason of a moderator for as long as they
+  can read the thread, or could until it was deleted.
 - Exports belong to their creator and can be shared. Imports cannot be shared.
 
 ## Research reports

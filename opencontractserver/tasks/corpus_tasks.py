@@ -319,7 +319,7 @@ def process_corpus_action(
                     )
                 # Appending to an existing action extract does not change
                 # its sharing settings, even for the current uploader.
-                extract.save()
+                extract.save(update_fields=["started", "finished", "modified"])
                 # The extract's grid lists rows for its ``documents`` only.
                 extract.documents.add(*int_document_ids)
 

@@ -133,13 +133,13 @@ def auto_create_doc_analyzers(
                 continue
 
             # Update existing analyzer if needed
-            updated = False
+            updated: list[str] = []
 
             # Update input_schema if the field exists and needs updating
             if has_input_schema and hasattr(existing_analyzer, "input_schema"):
                 if existing_analyzer.input_schema != schema:
                     existing_analyzer.input_schema = schema
-                    updated = True
+                    updated.append("input_schema")
                     logger.info(f"Updated input_schema for Analyzer {analyzer_id}")
 
             # Update description if it's the default and we have a better one
@@ -148,18 +148,18 @@ def auto_create_doc_analyzers(
                 and description != default_desc
             ):
                 existing_analyzer.description = description
-                updated = True
+                updated.append("description")
                 logger.info(f"Updated description for Analyzer {analyzer_id}")
 
             # Update task_name if it's null/empty
             if not existing_analyzer.task_name:
                 existing_analyzer.task_name = task_name
-                updated = True
+                updated.append("task_name")
                 logger.info(f"Updated task_name for Analyzer {analyzer_id}")
 
             if updated:
                 try:
-                    existing_analyzer.save()
+                    existing_analyzer.save(update_fields=[*updated, "modified"])
                 except Exception as e:
                     logger.warning(f"Error updating Analyzer {analyzer_id}: {e}")
         else:

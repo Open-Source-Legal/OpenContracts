@@ -1570,8 +1570,10 @@ def _resolve_Query_notes(root, info, **kwargs):
     annotation_id = kwargs.get("annotation_id")
     if annotation_id:
         logger.info(f"Filtering by annotation_id: {annotation_id}")
-        django_pk = from_global_id(annotation_id)[1]
-        queryset = queryset.filter(annotation_id=django_pk)
+        named = BaseService.filter_visible(Annotation, info.context.user).filter(
+            pk=from_global_id(annotation_id)[1]
+        )
+        queryset = queryset.filter(annotation__in=named)
 
     return ordered(
         queryset,

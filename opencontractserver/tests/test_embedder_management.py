@@ -164,13 +164,13 @@ class TestUpdateCorpusEmbedderImmutability(TestCase):
         """
         result = self._execute_mutation(
             mutation,
-            variables={"id": global_id, "preferredEmbedder": "new.Embedder"},
+            variables={"id": global_id, "preferredEmbedder": PATH},
         )
         data = result.get("data", {}).get("updateCorpus", {})
         self.assertTrue(data.get("ok"), f"Mutation failed: {data}")
 
         self.corpus.refresh_from_db()
-        self.assertEqual(self.corpus.preferred_embedder, "new.Embedder")
+        self.assertEqual(self.corpus.preferred_embedder, PATH)
 
     def test_embedder_change_rejected_with_documents(self):
         """Changing preferred_embedder is rejected when corpus has documents."""
@@ -836,7 +836,7 @@ class TestForkWithEmbedderOverride(TestCase):
             mutation,
             variables={
                 "corpusId": global_id,
-                "preferredEmbedder": "new.fork.Embedder",
+                "preferredEmbedder": PATH,
             },
         )
         data = result.get("data", {}).get("forkCorpus", {})
@@ -844,7 +844,7 @@ class TestForkWithEmbedderOverride(TestCase):
 
         # Check the forked corpus has the new embedder
         new_corpus_data = data.get("newCorpus", {})
-        self.assertEqual(new_corpus_data.get("preferredEmbedder"), "new.fork.Embedder")
+        self.assertEqual(new_corpus_data.get("preferredEmbedder"), PATH)
 
     @patch("opencontractserver.tasks.fork_tasks.fork_corpus.si")
     def test_fork_without_embedder_inherits_source(self, mock_fork_si):

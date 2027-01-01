@@ -147,7 +147,7 @@ def create_structural_annotation_set(
         rel.save()
 
     document.structural_annotation_set = struct_set
-    document.save()
+    document.save(update_fields=["structural_annotation_set", "modified"])
 
     logger.info(
         f"Migrated {structural_annotations.count()} annotations and "

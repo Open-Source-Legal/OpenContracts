@@ -45,6 +45,7 @@ from opencontractserver.corpuses.models import Corpus
 from opencontractserver.shared.services.authorization.roles import administers
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
+from opencontractserver.users.services import UserService
 from opencontractserver.utils.ids import from_global_id
 
 logger = logging.getLogger(__name__)
@@ -593,21 +594,19 @@ def _mutate_AwardBadgeMutation(
                     user_badge=None,
                 )
 
-            # Awarding is authorized above (corpus CRUD for corpus badges, or
-            # superuser for global badges). Resolve the recipient with a direct,
-            # unfiltered lookup: awarding to a private-profile recipient is
-            # legitimate once the awarder is authorized, so this no longer
-            # depends on the awarder being able to *see* the recipient's profile
-            # (scoped admin access, 2026-05). Running it after the authorization
-            # gate also keeps the IDOR contract — an unauthorized caller gets
-            # "Badge not found" before any recipient existence is revealed.
+            # After the check above, so that whoever may not award the badge hears
+            # nothing about the recipient.
             try:
                 recipient_pk = from_global_id(user_id)[1]
             except Exception:
                 return AwardBadgeMutation(
                     ok=False, message="User not found", user_badge=None
                 )
-            recipient = User.objects.filter(pk=recipient_pk, is_active=True).first()
+            recipient = UserService.find(
+                UserService.get_award_recipients(awarder, badge.corpus),
+                recipient_pk,
+                awarder,
+            )
             if recipient is None:
                 return AwardBadgeMutation(
                     ok=False, message="User not found", user_badge=None

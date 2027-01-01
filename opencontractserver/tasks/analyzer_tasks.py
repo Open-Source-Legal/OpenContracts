@@ -100,7 +100,7 @@ def request_gremlin_manifest(gremlin_id: int) -> list[AnalyzerManifest]:
     gremlin = GremlinEngine.objects.get(id=gremlin_id)
 
     gremlin.install_started = timezone.now()
-    gremlin.save()
+    gremlin.save(update_fields=["install_started", "modified"])
 
     analyzer_manifests = get_gremlin_manifests(gremlin_id)
     # logger.info(
@@ -126,7 +126,7 @@ def install_analyzer_task(
     )
 
     gremlin.install_completed = timezone.now()
-    gremlin.save()
+    gremlin.save(update_fields=["install_completed", "modified"])
 
     return install_response
 
@@ -142,7 +142,7 @@ def mark_analysis_complete(analysis_id: str | int, doc_ids: Any = None) -> None:
     analysis.analysis_completed = timezone.now()
     if analysis.status != JobStatus.FAILED.value:
         analysis.status = JobStatus.COMPLETED.value
-    analysis.save()
+    analysis.save(update_fields=["analysis_completed", "status", "modified"])
     if doc_ids is not None:
         done = DocumentAnalysisRow.objects.filter(analysis=analysis)
         analysis.analyzed_documents.add(*done.values_list("document_id", flat=True))

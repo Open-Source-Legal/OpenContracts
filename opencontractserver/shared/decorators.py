@@ -434,9 +434,17 @@ def corpus_analyzer_task(
                 raise ValueError(AnalysisLifecycleService.refuse_run(analysis))
             kwargs["corpus_id"] = corpus_id
 
+            # What else is in the row can change while this runs, so it is not saved.
+            outcome = [
+                "status",
+                "analysis_completed",
+                "error_message",
+                "result_message",
+                "modified",
+            ]
             analysis.status = JobStatus.RUNNING.value
             analysis.analysis_started = timezone.now()
-            analysis.save()
+            analysis.save(update_fields=["status", "analysis_started", "modified"])
 
             try:
                 result = func(*args, **kwargs)
@@ -451,7 +459,7 @@ def corpus_analyzer_task(
                 analysis.analysis_completed = timezone.now()
                 analysis.error_message = None
                 analysis.result_message = json.dumps(result, default=str)
-                analysis.save()
+                analysis.save(update_fields=outcome)
                 AnalysisLifecycleService.end_executions(analysis)
                 return result
 
@@ -474,7 +482,7 @@ def corpus_analyzer_task(
                 analysis.analysis_completed = timezone.now()
                 analysis.error_message = str(e)
                 analysis.result_message = None
-                analysis.save()
+                analysis.save(update_fields=outcome)
                 AnalysisLifecycleService.end_executions(analysis, str(e) or repr(e))
                 raise
 

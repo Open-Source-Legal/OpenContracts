@@ -87,12 +87,19 @@ class CorpusSerializer(serializers.ModelSerializer):
         return value
 
     def update(self, instance: Corpus, validated_data: dict[str, Any]) -> Corpus:
-        """Change the row as it is now, not as it was when the request read it."""
+        """Change the row as it is now, not as it was when the request checked it."""
         with transaction.atomic():
             current = CorpusService.lock_current(instance)
             if not current.ok:
                 raise serializers.ValidationError(current.error)
             return super().update(current.value, validated_data)
+
+    def validate_preferred_embedder(self, value: str | None) -> str | None:
+        """Another embedder has to be enabled. The one that the corpus has can stay."""
+        if value != getattr(self.instance, "preferred_embedder", None):
+            if error := CorpusService.embedder_error(value):
+                raise serializers.ValidationError(error)
+        return value
 
     def validate_preferred_llm(self, value: str | None) -> str | None:
         """Normalise ``""`` / whitespace to ``None`` and validate the spec.

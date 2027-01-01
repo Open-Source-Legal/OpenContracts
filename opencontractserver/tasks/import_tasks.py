@@ -271,12 +271,12 @@ def process_documents_zip(
             target_corpus = personal_destination(user_obj)
         else:
             target_corpus = import_destination(user_obj, corpus_id)
-            if make_public:
-                error, make_public = _publication(user_obj, target_corpus)
-                if error:
-                    results["completed"] = True
-                    results["errors"].append(error)
-                    return results
+        if make_public:
+            error, make_public = _publication(user_obj, target_corpus)
+            if error:
+                results["completed"] = True
+                results["errors"].append(error)
+                return results
 
         # Calculate user doc limit if capped
         if user_obj.is_usage_capped:

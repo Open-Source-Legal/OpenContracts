@@ -70,7 +70,7 @@ def mark_extract_complete(extract_id):
 
     extract = Extract.objects.get(pk=extract_id)
     extract.finished = timezone.now()
-    extract.save()
+    extract.save(update_fields=["finished", "modified"])
 
     # Mark any related CorpusActionExecutions as completed
     # These were set to RUNNING when the extract tasks were queued
@@ -178,7 +178,7 @@ def run_extract(extract_id: Optional[str | int], user_id: str | int):
     logger.info(f"Setting started timestamp for extract {extract.id}")
     with transaction.atomic():
         extract.started = timezone.now()
-        extract.save()
+        extract.save(update_fields=["started", "modified"])
         logger.info(f"Extract {extract.id} marked as started at {extract.started}")
 
     fieldset = extract.fieldset

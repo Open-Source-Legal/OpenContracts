@@ -35,6 +35,7 @@ import strawberry
 from config.graphql import enums
 from config.graphql._util import coerce_enum, coerce_str, strip_unset
 from config.graphql.core import permissions as core_permissions
+from config.graphql.core.pages import answer_for_page
 from config.graphql.core.relay import (
     Node,
     make_connection_types,
@@ -45,23 +46,48 @@ from config.graphql.core.relay import (
 from config.graphql.core.scalars import JSONString
 from opencontractserver.badges.models import Badge, UserBadge
 from opencontractserver.notifications.models import Notification
+from opencontractserver.shared.services.authorization.discussions import reached
+
+# What ``data`` repeats, by the field that leads to where it is from.
+_QUOTED_IN_NOTIFICATIONS = (
+    ("conversation_id", "ConversationType", {"thread_title"}),
+    ("message_id", "MessageType", {"reply_content_preview", "mention_context"}),
+)
 
 
 def _resolve_NotificationType_data(root, info, **kwargs):
-    """PORT: /home/user/oc-graphene-ref/config/graphql/social_types.py:191
+    """The stored JSON, which quotes a message or thread as long as that can be opened.
 
-    Port of NotificationType.resolve_data
-
-    Resolve data field. The data is stored as JSON and returned as-is.
-    Frontend must handle HTML escaping to prevent XSS.
-
-    Note: Content previews in data field come from message.content which is
-    user-generated. Frontend MUST escape this content before rendering.
+    The quotes are user-generated, so the frontend must escape them.
     """
-    # Data field is already JSON - no server-side sanitization needed
-    # as GraphQL's GenericScalar handles JSON serialization safely.
-    # XSS protection must be handled on frontend via proper escaping.
-    return root.data
+    data = root.data
+    if not isinstance(data, dict):
+        return data
+    for field, type_name, quotes in _QUOTED_IN_NOTIFICATIONS:
+        if (
+            quotes & data.keys()
+            and resolve_visible_fk(root, info, field, type_name) is None
+        ):
+            data = {key: value for key, value in data.items() if key not in quotes}
+    if "reason" in data and not _knows_the_thread(root, info):
+        data = {key: value for key, value in data.items() if key != "reason"}
+    return data
+
+
+def _knows_the_thread(root, info) -> bool:
+    """Whether the viewer can still read the thread that was moderated. Somebody whose
+    message or thread was deleted learns why, for as long as they could read it."""
+
+    def load(notifications):
+        threads = {
+            row.pk: row.conversation_id or getattr(row.message, "conversation_id", None)
+            for row in notifications
+            if isinstance(row.data, dict) and "reason" in row.data
+        }
+        known = reached(info.context.user, set(threads.values()) - {None})
+        return {pk: thread is None or thread in known for pk, thread in threads.items()}
+
+    return answer_for_page(root, info, "threads of moderation", load)
 
 
 @strawberry.type(name="NotificationType", description="GraphQL type for notifications.")

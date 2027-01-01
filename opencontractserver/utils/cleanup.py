@@ -26,7 +26,7 @@ def delete_analysis_and_annotations(analysis_pk: str | int = -1) -> bool:
         # Lock the analysis (no need to unlock later as we're deleting it)
         with transaction.atomic():
             analysis.backend_lock = True
-            analysis.save()
+            analysis.save(update_fields=["backend_lock", "modified"])
 
         with transaction.atomic():
 

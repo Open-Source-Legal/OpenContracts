@@ -96,10 +96,10 @@ def finalize_export(
     """
     export = UserExportService.get_for_processing(export_id)
     output_bytes.seek(io.SEEK_SET)
-    export.file.save(filename, DjangoFile(output_bytes, name=filename))
+    export.file.save(filename, DjangoFile(output_bytes, name=filename), save=False)
     export.finished = timezone.now()
     export.backend_lock = False
-    export.save()
+    export.save(update_fields=["file", "finished", "backend_lock", "modified"])
     _create_export_notification(export, corpus_title)
 
 

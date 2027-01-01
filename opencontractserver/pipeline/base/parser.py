@@ -203,7 +203,7 @@ class BaseParser(PipelineComponentBase, ABC):
         # Save content to txt_extract_file
         txt_content = open_contracts_data.get("content", "")
         txt_file = ContentFile(txt_content.encode("utf-8"))
-        document.txt_extract_file.save(f"doc_{doc_id}.txt", txt_file)
+        document.txt_extract_file.save(f"doc_{doc_id}.txt", txt_file, save=False)
 
         # Handle PAWLS content if any
         pawls_file_content = open_contracts_data.get("pawls_file_content")
@@ -212,17 +212,29 @@ class BaseParser(PipelineComponentBase, ABC):
             compact_data = compact_pawls_pages(pawls_file_content)
             pawls_string = json.dumps(compact_data)
             pawls_file = ContentFile(pawls_string.encode("utf-8"))
-            document.pawls_parse_file.save(f"doc_{doc_id}.pawls", pawls_file)
+            document.pawls_parse_file.save(
+                f"doc_{doc_id}.pawls", pawls_file, save=False
+            )
 
             # DOCX can also include display PAWLS, but character spans anchor
             # to parser content. Reconstruct only the PDF text layer.
             if document.file_type in (FileTypeEnum.PDF, FileTypeEnum.PDF.mimetype):
                 span_translation_layer = build_translation_layer(pawls_file_content)
                 txt_file = ContentFile(span_translation_layer.doc_text.encode("utf-8"))
-                document.txt_extract_file.save(f"doc_{doc_id}.txt", txt_file)
+                document.txt_extract_file.save(
+                    f"doc_{doc_id}.txt", txt_file, save=False
+                )
                 document.page_count = len(pawls_file_content)
 
-        document.save()
+        # Storing the files takes a while, and the rest of the row can change meanwhile.
+        document.save(
+            update_fields=[
+                "txt_extract_file",
+                "pawls_parse_file",
+                "page_count",
+                "modified",
+            ]
+        )
 
         # Determine fallback label type (for annotations) if annotation types aren't specified in data
         logger.info(

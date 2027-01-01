@@ -159,7 +159,15 @@ class AnalysisCallbackView(APIView):
             analysis.analysis_completed = timezone.now()
             analysis.status = JobStatus.COMPLETED
             analysis.error_message = None  # Of an earlier try that was refused.
-            analysis.save()
+            analysis.save(
+                update_fields=[
+                    "received_callback_file",
+                    "analysis_completed",
+                    "status",
+                    "error_message",
+                    "modified",
+                ]
+            )
             transaction.on_commit(queue_import)
 
         # Issue #624

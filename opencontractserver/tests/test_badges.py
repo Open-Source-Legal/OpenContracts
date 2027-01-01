@@ -618,16 +618,11 @@ class TestBadgeGraphQLMutations(TestCase):
         self.assertFalse(result["data"]["awardBadge"]["ok"])
         self.assertEqual(result["data"]["awardBadge"]["message"], "Corpus not found")
 
-    def test_award_to_private_recipient_gated_by_authorization_not_visibility(self):
-        """Scoped-admin semantic (2026-05): ``AwardBadgeMutation`` authorizes the
-        AWARDER first (corpus CRUD for corpus badges, superuser for global) and
-        then resolves the recipient with a direct, unfiltered lookup. Awarding
-        to a private-profile recipient is therefore legitimate once the awarder
-        is authorized — it no longer depends on the awarder being able to *see*
-        the recipient's profile (the old ``UserProfileManager`` superuser bypass
-        is gone). An UNAUTHORIZED caller is rejected at the authorization gate
-        with the unified ``Badge not found`` envelope, before any recipient
-        existence is revealed (IDOR contract preserved).
+    def test_award_to_a_colleague_with_a_private_profile(self):
+        """``AwardBadgeMutation`` authorizes the awarder first (corpus CRUD for corpus
+        badges, superuser for global ones), with the unified ``Badge not found``. The
+        recipient is then looked up among the profiles that the awarder can open, which
+        are also the private ones of those who work on the same corpus.
         """
         # Recipient with a private profile.
         private_recipient = User.objects.create_user(
@@ -682,9 +677,10 @@ class TestBadgeGraphQLMutations(TestCase):
             ).exists()
         )
 
-        # AUTHORIZED awarder (corpus owner with CRUD) CAN award to the
-        # private-profile recipient — authorization, not profile visibility,
-        # is the gate.
+        # The corpus owner can award it to somebody who works on the corpus.
+        set_permissions_for_obj_to_user(
+            private_recipient, self.corpus, [PermissionTypes.CRUD]
+        )
         authorized_result = self.client.execute(
             mutation,
             context_value=type("Request", (), {"user": self.corpus_owner})(),

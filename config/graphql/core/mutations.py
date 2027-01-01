@@ -13,6 +13,7 @@ import traceback
 from collections.abc import Callable, Sequence
 from typing import Any, cast
 
+from django.db import transaction
 from django.db.models import Model
 from rest_framework import serializers
 from strawberry.extensions import FieldExtension
@@ -23,6 +24,7 @@ from config.ratelimit.rates import RateLimits
 from opencontractserver.constants.permissioning import REFERENCE_NOT_FOUND
 from opencontractserver.shared import refusals
 from opencontractserver.shared.audit_actor import coming_by
+from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.shared.request_memo import forget_memos
 from opencontractserver.shared.services.authorization.standard import (
     is_locked_by_other,
@@ -179,32 +181,8 @@ def _drf_mutation_body(
                     f"{model.__name__} matching query does not exist."
                 )
 
-            if is_locked_by_other(info.context.user, obj):
-                raise PermissionError(
-                    "Specified object is locked by another user. Cannot be "
-                    "updated / edited."
-                )
-
-            if hasattr(obj, "backend_lock") and obj.backend_lock:
-                raise serializers.ValidationError(
-                    "This object has been locked by the backend for processing. "
-                    "You cannot edit it at the moment."
-                )
-
-            permission_error = BaseService.require_permission(
-                obj,
-                info.context.user,
-                PermissionTypes.UPDATE,
-                error_message="You do not have permission to modify this object",
-            )
-            if permission_error:
-                raise PermissionError(permission_error)
-
-            obj_serializer = serializer(
-                obj, data=kwargs, partial=True, context={"request": info.context}
-            )
-            obj_serializer.is_valid(raise_exception=True)
-            obj_serializer.save()
+            with transaction.atomic():
+                _update_current(_current(obj), serializer, kwargs, request=info.context)
             ok = True
             message = "Success"
             obj_id = to_global_id(type_name, obj.id)
@@ -234,6 +212,45 @@ def _drf_mutation_body(
         message = "Mutation failed due to an internal error."
 
     return payload_cls(ok=ok, message=message, obj_id=obj_id)
+
+
+def _current(obj: Any) -> Any:
+    """``obj`` as it is now, locked until the change is saved.
+
+    Saving writes the whole row. What somebody else has changed since it was read must
+    not change back with it.
+    """
+    rows = without_tree_walk(type(obj)._base_manager.select_for_update())
+    return rows.get(pk=obj.pk)
+
+
+def _update_current(obj: Any, serializer: type, data: dict, *, request: Any) -> None:
+    """Change a row that ``_current`` has locked, if the user may."""
+    if is_locked_by_other(request.user, obj):
+        raise PermissionError(
+            "Specified object is locked by another user. Cannot be updated / edited."
+        )
+
+    if hasattr(obj, "backend_lock") and obj.backend_lock:
+        raise serializers.ValidationError(
+            "This object has been locked by the backend for processing. "
+            "You cannot edit it at the moment."
+        )
+
+    permission_error = BaseService.require_permission(
+        obj,
+        request.user,
+        PermissionTypes.UPDATE,
+        error_message="You do not have permission to modify this object",
+    )
+    if permission_error:
+        raise PermissionError(permission_error)
+
+    obj_serializer = serializer(
+        obj, data=data, partial=True, context={"request": request}
+    )
+    obj_serializer.is_valid(raise_exception=True)
+    obj_serializer.save()
 
 
 def drf_deletion(
