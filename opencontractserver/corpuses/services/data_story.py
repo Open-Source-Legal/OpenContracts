@@ -283,7 +283,8 @@ class CorpusDataStoryService(BaseService):
             pk__in=active_paths(corpus_pk).values("document_id")
         )
         cells = (
-            Datacell.objects.filter(
+            cls.filter_visible(Datacell, user)
+            .filter(
                 extract=profile_extract,
                 column__fieldset_id=profile_extract.fieldset_id,
                 document__in=documents,

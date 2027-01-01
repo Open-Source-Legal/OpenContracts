@@ -263,8 +263,8 @@ POLICIES: dict[str, Policy] = {
         parents=("document", "corpus", "created_by_analysis", "created_by_extract"),
     ),
     "annotations.corpusreference": Policy(
-        "Needs READ on the corpus and on both documents themselves. Written by "
-        "the enrichment, never by hand.",
+        "Needs READ on the corpus, on the annotation that cites, and on both documents "
+        "themselves. Written by the enrichment, never by hand.",
         links.citations,
         parents=("corpus", "source_annotation", "target_document", "target_corpus"),
     ),

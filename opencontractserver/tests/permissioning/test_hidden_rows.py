@@ -382,7 +382,7 @@ class NamedRowTests(EthicalWallCase):
 
 @enforced
 class ProcessingNoticeTests(EthicalWallCase):
-    """Uploaders and corpus owners hear about a document unless a wall stops them."""
+    """Uploaders and corpus owners hear about a document that they can open."""
 
     def notified(self) -> int:
         Notification.objects.all().delete()
@@ -405,6 +405,24 @@ class ProcessingNoticeTests(EthicalWallCase):
             "Conflict", parties=[self.owner], objects=[self.matter], reference="CONF-4"
         )
         self.assertEqual(self.notified(), 0)
+
+    def test_whoever_can_open_the_document_hears_about_it(self):
+        """Also through the corpus. Somebody who added a version may have left since."""
+        DocumentPath.objects.filter(document=self.document).update(
+            creator=self.stranger
+        )
+
+        def heard() -> bool:
+            self.notified()
+            return Notification.objects.filter(recipient=self.stranger).exists()
+
+        self.assertFalse(heard())
+        for row in (self.matter, self.document):
+            with self.subTest(row=type(row).__name__):
+                set_permissions_for_obj_to_user(self.stranger, row, [P.READ])
+                self.assertTrue(heard())
+                set_permissions_for_obj_to_user(self.stranger, row, [])
+        self.assertFalse(heard())
 
 
 class PageAnnotationTests(EthicalWallCase):

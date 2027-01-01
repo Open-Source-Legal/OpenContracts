@@ -3415,7 +3415,7 @@ type CorpusFolderType implements Node {
   isPublished: Boolean
   objectSharedWith: GenericScalar
 
-  """Full path from root to this folder"""
+  """Path of this folder, from the topmost folder above it that the viewer can read"""
   path: String
 
   """Number of documents directly in this folder"""

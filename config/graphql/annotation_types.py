@@ -2258,8 +2258,8 @@ CorpusReferenceTypeConnection = make_connection_types(
 
 
 def _resolve_NoteType_revisions(root, info):
-    """Returns all revisions for this note, ordered by version."""
-    return root.revisions.all()
+    """Returns the revisions of this note that the viewer can read, ordered by version."""
+    return visible_model_queryset(root.revisions.all(), info)
 
 
 def _resolve_NoteType_descendants_tree(root, info):
@@ -2290,8 +2290,8 @@ def _resolve_NoteType_subtree(root, info):
 
 
 def _resolve_NoteType_current_version(root, info):
-    """Returns the current version number."""
-    latest_revision = root.revisions.order_by("-version").first()
+    """Returns the number of the newest revision that the viewer can read."""
+    latest_revision = _resolve_NoteType_revisions(root, info).last()
     return latest_revision.version if latest_revision else 0
 
 

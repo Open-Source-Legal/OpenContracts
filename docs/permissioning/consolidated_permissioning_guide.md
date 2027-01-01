@@ -98,7 +98,8 @@ document itself, for operations that need it. Do not swap one for the other.
 This means being its creator, having a grant, or the document being public. Reading it
 through a corpus does not count. It is needed for
 
-- citations (`CorpusReference`), because they give away that their target exists,
+- citations (`CorpusReference`), because they give away that their target exists. They
+  also take READ on the annotation that cites,
 - threads about the document,
 - cells of an extract, and results looked up through an analysis,
 - creating annotations, commenting, and changing metadata or the summary,
@@ -147,7 +148,8 @@ changes it, while they can read the corpus.
 **Folders** have no rights of their own. READ on the corpus shows them, UPDATE creates,
 renames and moves them, and DELETE deletes them, because that can trash what is inside.
 Moving documents between folders takes UPDATE on the corpus, and covers the documents that
-the person can read there.
+the person can read there. A path starts below the nearest folder further up that a wall
+hides from the person, also in an export (`corpuses.py::folder_paths`).
 
 **Relationships between documents** need READ on the corpus and on both documents.
 Changing one takes the same right on all three
@@ -197,6 +199,12 @@ corpus that has the document.
 Annotations and relationships have no grants of their own, and no rule reads their
 `is_public` flag. Lists and checks leave out rows of trashed and replaced
 documents.
+
+Dropping an annotation that was carried to a new version of its document also deletes the
+relationships that it leaves without one of their ends. All of it stays if a wall or a legal
+hold keeps one of these, or if the person can read one and may not delete it. One that is
+private to somebody else's analysis or extract goes along
+(`version_review.py::_edges_have_to_stay`).
 
 ### Private results
 
@@ -417,12 +425,14 @@ object. See [`mention_permissioning_spec.md`](mention_permissioning_spec.md).
   for a corpus also takes READ on that corpus, and so does the badge itself, even a
   public one. Badges are awarded to people whose profile the awarder can open,
   and to those with whom the corpus of the badge is shared. Superusers award them to
-  anybody.
+  anybody. While a legal hold keeps the badge or the award as it is, nobody takes it back.
 - Notifications are for their recipient, assignments for the people involved. A
   notification names a corpus only if its recipient can read that corpus. So does what
   an agent reads about a thread. It quotes a message or the title of a thread for as long
   as the recipient can read that, and gives the reason of a moderator for as long as they
-  can read the thread, or could until it was deleted.
+  can read the thread, or could until it was deleted. That a document was processed is told
+  to those of its creator, whoever added the version and the owner of the corpus who can
+  open it (`corpuses.py::can_open`).
 - Exports belong to their creator and can be shared. Imports cannot be shared.
 
 ## Research reports

@@ -19,6 +19,7 @@ from opencontractserver.enrichment.services import (
     CorpusReferenceService,
     EnrichmentService,
 )
+from opencontractserver.extracts.models import Extract, Fieldset
 
 User = get_user_model()
 
@@ -84,6 +85,35 @@ class EnrichmentWriterTests(TestCase):
         ).first()
         assert ext is not None
         assert ext.resolution_status == C.STATUS_EXTERNAL
+
+    def test_a_mention_is_not_a_row_that_is_private_to_an_extract(self):
+        """Every reader of the corpus reads a mention, and not every one those."""
+
+        def mentions():
+            return Annotation.objects.filter(
+                corpus=self.corpus,
+                annotation_label__text=C.LABEL_REF_LAW,
+                data__canonical_key="dgcl:145",
+            )
+
+        run = {"corpus_id": self.corpus.id, "creator_id": self.user.id}
+        EnrichmentService().apply(**run)
+        quoted = mentions().get()
+        EnrichmentService().apply(**run)
+        assert mentions().get() == quoted
+
+        extract = Extract.objects.create(
+            name="Terms",
+            corpus=self.corpus,
+            fieldset=Fieldset.objects.create(name="Terms", creator=self.user),
+            creator=self.user,
+        )
+        mentions().update(created_by_extract=extract)
+        EnrichmentService().apply(**run)
+        mention = mentions().exclude(pk=quoted.pk).get()
+        assert mention.created_by_extract is None
+        EnrichmentService().apply(**run)
+        assert mentions().count() == 2
 
     def test_registry_reference_persists_classification(self):
         # Registry-tier candidates carry no jurisdiction/authority_type; the

@@ -41,14 +41,15 @@ from opencontractserver.constants.tools import (
     CORPUS_FILE_SEARCH_DEFAULT_LIMIT,
     CORPUS_FILE_SEARCH_MAX_LIMIT,
 )
-from opencontractserver.corpuses.models import Corpus
+from opencontractserver.corpuses.models import Corpus, CorpusFolder
 from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.shared.services import BaseService
 
 from ._helpers import (
     _db_sync_to_async,
     clamp_limit,
-    get_user_or_none,
+    reader,
     require_user,
 )
 
@@ -92,9 +93,10 @@ def search_corpus_documents(
 
     Returns:
         A list of dicts with keys ``document_id``, ``title``, ``path``,
-        ``folder_id``, ``folder_name``, ``file_type`` and ``is_deleted``.
+        ``folder_id``, ``folder_name``, ``file_type`` and ``is_deleted``. A file in
+        no folder, or in one that the user cannot read, has no folder.
     """
-    user = get_user_or_none(user_id)
+    user = reader(user_id)
 
     # IDOR: identical error whether the corpus is missing or merely hidden.
     corpus = BaseService.get_or_none(Corpus, corpus_id, user)
@@ -128,8 +130,10 @@ def search_corpus_documents(
     # (an empty visible set simply yields an empty result set).
     path_qs = DocumentPath.objects.filter(
         visible_paths, corpus=corpus, is_current=True
-    ).select_related("document", "folder")
+    ).select_related("document")
     if folder_id is not None:
+        if not BaseService.is_readable(CorpusFolder, folder_id, user):
+            return []  # As for a folder that is empty or does not exist.
         path_qs = path_qs.filter(folder_id=folder_id)
     if query and query.strip():
         term = query.strip()
@@ -137,15 +141,22 @@ def search_corpus_documents(
             Q(path__icontains=term) | Q(document__title__icontains=term)
         )
 
+    paths = list(path_qs.order_by("path")[:capped_limit])
+    folders = BaseService.filter_visible(CorpusFolder, user).filter(
+        pk__in={path.folder_id for path in paths}
+    )
+    folder_names = dict(without_tree_walk(folders).values_list("pk", "name"))
+
     results: list[dict[str, Any]] = []
-    for path in path_qs.order_by("path")[:capped_limit]:
+    for path in paths:
+        readable = path.folder_id in folder_names
         results.append(
             {
                 "document_id": path.document_id,
                 "title": path.document.title,
                 "path": path.path,
-                "folder_id": path.folder_id,
-                "folder_name": path.folder.name if path.folder else None,
+                "folder_id": path.folder_id if readable else None,
+                "folder_name": folder_names.get(path.folder_id),
                 "file_type": path.document.file_type,
                 "is_deleted": path.is_deleted,
             }

@@ -141,6 +141,10 @@ readable corpus and document and wrote them into each query, up to eight times.
   little. For someone who can read 5,200 documents, counting the 20,000 citations of
   one corpus went from 164 to 462 ms, and the newest citations of a body of law that is
   cited 270,000 times went from 0.3 to 1.2 s.
+- The citing annotation is joined already, so its own conditions (a private analysis or
+  extract, a wall) are not an `EXISTS` of their own. As one, "One document" went from about
+  65 to 150 ms with 5,000 citations and 50,000 documents, and as conditions on the joined
+  row it stayed at about 70 ms.
 - Such a query should pick its rows before it joins anything. With the joins inside,
   the last example took 12 s instead of 2.2 s for someone who can read half of the
   library (`AuthorityNamespaceService.detail`).

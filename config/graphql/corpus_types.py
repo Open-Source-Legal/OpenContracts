@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import datetime
 import logging
-from typing import Annotated, cast
+from typing import Annotated, Any, cast
 
 import strawberry
 from django.contrib.auth import get_user_model
@@ -39,6 +39,7 @@ from config.graphql import enums
 from config.graphql._util import coerce_enum, coerce_str, strip_unset
 from config.graphql.core import permissions as core_permissions
 from config.graphql.core.filtering import filterset_factory, setup_filterset
+from config.graphql.core.pages import answer_for_page, as_page
 from config.graphql.core.relay import (
     Node,
     get_node_from_global_id,
@@ -68,6 +69,7 @@ from opencontractserver.corpuses.models import (
 )
 from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.shared.request_memo import request_memo
+from opencontractserver.shared.services.authorization.corpuses import folder_paths_in
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.utils.auth import is_authenticated_user
 from opencontractserver.utils.ids import from_global_id
@@ -159,7 +161,7 @@ def _resolve_CorpusType_engagement_metrics(root, info):
 
 def _resolve_CorpusType_folders(root, info):
     """Get all folders in this corpus with service-layer visibility filtering."""
-    return BaseService.filter_visible_qs(root.folders, info.context.user)
+    return as_page(BaseService.filter_visible_qs(root.folders, info.context.user))
 
 
 def _resolve_CorpusType_annotations(root, info, **kwargs):
@@ -1913,34 +1915,24 @@ CorpusCategoryTypeConnection = make_connection_types(
 
 
 def _resolve_CorpusFolderType_parent(root, info):
-    """Return the in-memory ``parent`` cached by ``select_related``.
+    """The folder around this one, as long as the viewer can read it.
 
-    graphene-django's auto-generated FK resolver re-queried through
-    ``CorpusFolderType.get_queryset`` (which chains
-    ``visible_to_user().with_tree_fields()``), firing a recursive
-    CTE plus two object-permission subqueries per row on the
-    folder-list view — the exact ``N`` fan-out the
-    :meth:`FolderCRUDService.get_visible_folders_with_aggregates`
-    rewrite was supposed to kill. The parent is already
-    ``select_related``-cached on the in-memory folder instance and
-    the surrounding visibility filter authorised ``root``, so reading
-    from the cache is equivalent and skips the per-row query. (The
-    graphene ``_bypass_get_queryset`` shim flag is unnecessary here —
-    the strawberry wrapper calls this resolver directly.)
+    A page looks the parents of all its folders up at once.
     """
-    if root.parent_id is None:
-        return None
-    cached = root._state.fields_cache.get("parent")
-    if cached is not None:
-        return cached
-    # Single-folder reads (no select_related) fall back to the
-    # auto-generated resolver semantics via the standard descriptor.
-    return root.parent
+    return resolve_visible_fk(root, info, "parent_id", "CorpusFolderType")
 
 
 def _resolve_CorpusFolderType_children(root, info):
-    """Get immediate child folders (service-layer visibility)."""
-    return BaseService.filter_visible_qs(root.children, info.context.user)
+    """Get immediate child folders (service-layer visibility), for a page at once."""
+
+    def load(folders: list[Any]) -> dict[Any, list[Any]]:
+        below = CorpusFolder.objects.filter(parent__in=[row.pk for row in folders])
+        children: dict[Any, list[Any]] = {}
+        for child in as_page(BaseService.filter_visible_qs(below, info.context.user)):
+            children.setdefault(child.parent_id, []).append(child)
+        return children
+
+    return answer_for_page(root, info, "children", load) or []
 
 
 def _resolve_CorpusFolderType_my_permissions(root, info):
@@ -1998,17 +1990,20 @@ def _resolve_CorpusFolderType_is_published(root, info):
 
 
 def _resolve_CorpusFolderType_path(root, info):
-    """Get full path from root to this folder.
+    """The path from the top of the corpus, or from below the nearest folder further up
+    that the viewer cannot read.
 
-    Prefers the ``_path`` attribute attached by
-    :meth:`FolderCRUDService.get_visible_folders_with_aggregates` so the
-    list-view resolver doesn't fire a recursive ancestor CTE per folder.
-    Falls back to the per-folder ``get_path()`` for single-folder reads
-    (e.g. the ``corpusFolder(id:)`` resolver).
+    :meth:`FolderCRUDService.get_visible_folders_with_aggregates` attaches it as
+    ``_path``. Otherwise a page looks up the paths of all its folders at once.
     """
     if hasattr(root, "_path"):
         return root._path
-    return root.get_path()
+
+    def load(folders: list[Any]) -> dict[Any, str]:
+        corpus_ids = {folder.corpus_id for folder in folders}
+        return folder_paths_in(info.context.user, corpus_ids)
+
+    return answer_for_page(root, info, "path", load)
 
 
 def _resolve_CorpusFolderType_document_count(root, info):
@@ -2136,7 +2131,10 @@ class CorpusFolderType(Node):
 
     object_shared_with = core_permissions.object_shared_with_field()
 
-    @strawberry.field(name="path", description="Full path from root to this folder")
+    @strawberry.field(
+        name="path",
+        description="Path of this folder, from the topmost folder above it that the viewer can read",
+    )
     def path(self, info: strawberry.Info) -> str | None:
         kwargs = strip_unset({})
         return _resolve_CorpusFolderType_path(self, info, **kwargs)

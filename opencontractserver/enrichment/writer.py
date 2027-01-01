@@ -275,6 +275,8 @@ class EnrichmentWriter:
         # mention. Token mentions carry the span in data.char_span; legacy
         # span mentions carry it in json — match either representation, by
         # label TEXT (the span- and token-typed label rows share it).
+        # A mention is for every reader of the corpus, so a row that is private
+        # to an analysis or extract is not taken for one.
         # select_related keeps CorpusReference's save-time type<->label
         # agreement check query-free for deduped mentions.
         existing = (
@@ -282,6 +284,8 @@ class EnrichmentWriter:
                 document_id=res.source_document_id,
                 corpus=self.corpus,
                 annotation_label__text=label_text,
+                created_by_analysis__isnull=True,
+                created_by_extract__isnull=True,
             )
             .filter(Q(json__start=cand.start) | Q(data__char_span__start=cand.start))
             .select_related("annotation_label")

@@ -296,7 +296,7 @@ can reference. On import, existing sets with the same hash are reused (deduplica
 | `tags` | string[] | yes | Tag list |
 | `is_public` | bool | yes | Public visibility flag |
 | `parent_id` | string\|null | yes | Export-local ID of parent folder, or null for root |
-| `path` | string | yes | Full path from root (e.g. `"Contracts/Executed"`) |
+| `path` | string | yes | Path from the topmost folder in the archive (e.g. `"Contracts/Executed"`). Unique in the archive |
 
 **Constraints:**
 - `parent_id`, if non-null, must reference another folder's `id` in the same array.

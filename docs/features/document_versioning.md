@@ -137,8 +137,11 @@ pill shows how many still need review. Open **Carried-over annotations** to:
 
 Approved and corrected annotations show who reviewed them and when. You need
 edit permission on both the document and its corpus; read-only viewers can
-inspect the review. Dropping an auto-carried annotation deletes it, so that also
-takes delete permission on both. Relationships between your annotations are
+inspect the review. Dropping an auto-carried annotation deletes it, so that also takes
+delete permission on both. The relationships that it leaves without one of their ends go
+along, and so do those that are private to somebody else's analysis. If one of them has to
+stay, because of a legal hold or because you can see it and may not delete it, nothing is
+dropped. Relationships between your annotations are
 carried once both ends are on the new version. Unreviewed annotations keep following later
 uploads, still flagged, and unmatched ones are retried against each new text.
 Older versions keep their original annotations unchanged.

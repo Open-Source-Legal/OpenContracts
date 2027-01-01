@@ -26,6 +26,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import QuerySet
 
 from opencontractserver.corpuses.services.paths import CorpusPathService
+from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.shared.services.authorization import corpuses as access
 from opencontractserver.shared.services.authorization.ethical_walls import walled_rows
 from opencontractserver.shared.services.base import BaseService
@@ -65,6 +66,24 @@ class FolderCRUDService(BaseService):
     except ``delete_folder`` which requires corpus DELETE.
     """
 
+    @staticmethod
+    def _hold_tree(folder: CorpusFolder) -> None:
+        """Keep the folders of this corpus where they are until the transaction ends.
+
+        For whoever moves, renames or deletes one of them, so that two people at once
+        cannot put each of two folders into the other. ``folder`` is loaded again,
+        because it may have moved since. ``CorpusFolder.DoesNotExist`` if it is gone.
+        """
+        from opencontractserver.corpuses.models import Corpus
+
+        corpus = without_tree_walk(Corpus.objects.filter(pk=folder.corpus_id))
+        # Without the key, so that documents can still be filed in the corpus.
+        corpus.select_for_update(no_key=True).values_list("pk").first()
+        folder.refresh_from_db()
+        # Where the folder was when it was loaded. ``get_path`` would go by that.
+        for field in ("tree_depth", "tree_path", "tree_ordering"):
+            folder.__dict__.pop(field, None)
+
     @classmethod
     def get_visible_folders(
         cls,
@@ -98,9 +117,7 @@ class FolderCRUDService(BaseService):
         # Build optimized query
         # Note: Don't use order_by("tree_path") as tree_path is a CTE annotation
         # that requires special handling. Frontend reconstructs tree from parentId.
-        qs = access.folders_in(user, corpus_id).select_related(
-            "corpus", "creator", "parent"
-        )
+        qs = access.folders_in(user, corpus_id).select_related("corpus", "creator")
 
         # Filter to specific parent if requested
         if parent_id is not None:
@@ -187,37 +204,10 @@ class FolderCRUDService(BaseService):
             if folder.parent_id is not None and folder.parent_id not in folder_by_id:
                 folder.parent = None  # Behind a wall, so this one shows at the top.
 
-        # Path resolution by walking parent_id chains iteratively; if a
-        # parent isn't in the visible set we stop walking (fallback to the
-        # folder's own name as the path) so we never reach for an ancestor
-        # CTE. Iterative avoids ``RecursionError`` on pathological trees
-        # whose depth exceeds Python's default 1000-frame recursion limit.
-        path_cache: dict[int, str] = {}
+        paths = access.folder_paths((f.id, f.parent_id, f.name) for f in folders)
 
-        def _resolve_path(folder_id: int) -> str:
-            chain: list[int] = []
-            cursor: int | None = folder_id
-            while cursor is not None and cursor not in path_cache:
-                chain.append(cursor)
-                folder = folder_by_id[cursor]
-                parent_id = folder.parent_id
-                # Stop when the parent isn't in our visible set — the
-                # walk falls back to the highest-visible folder's name.
-                if parent_id and parent_id in folder_by_id:
-                    cursor = parent_id
-                else:
-                    cursor = None
-            # ``chain`` is leaf -> root order; build paths root -> leaf.
-            base_path = path_cache.get(cursor or 0, "")
-            current = base_path
-            for fid in reversed(chain):
-                name = folder_by_id[fid].name
-                current = f"{current}/{name}" if current else name
-                path_cache[fid] = current
-            return path_cache[folder_id]
-
-        # Descendant counts via iterative post-order DFS (explicit stack
-        # for the same recursion-depth safety as ``_resolve_path``):
+        # Descendant counts via iterative post-order DFS (explicit stack, so a
+        # deep tree cannot raise ``RecursionError``):
         #   descendants(f) = direct(f) + sum(descendants(c) for c in children(f))
         descendant_count_cache: dict[int, int] = {}
 
@@ -247,7 +237,7 @@ class FolderCRUDService(BaseService):
         for folder in folders:
             folder._doc_count = direct_counts_by_folder_id.get(folder.id, 0)
             folder._descendant_doc_count = _resolve_descendant_count(folder.id)
-            folder._path = _resolve_path(folder.id)
+            folder._path = paths[folder.id]
 
         return folders
 
@@ -420,28 +410,32 @@ class FolderCRUDService(BaseService):
         if not access.can_access_folder(user, folder, PermissionTypes.UPDATE):
             return False, WRITE_DENIED
 
-        # Validate name uniqueness if changing
-        if name is not None and name != folder.name:
-            exists = (
-                CorpusFolder.objects.filter(
-                    corpus=folder.corpus,
-                    parent=folder.parent,
-                    name=name,
-                )
-                .exclude(id=folder.id)
-                .exists()
-            )
-            if exists:
-                return False, f"A folder named '{name}' already exists in this location"
-
-        # A rename changes folder.get_path(), so capture the pre-change path
-        # up front to reconcile the stored document path strings afterwards.
-        name_is_changing = name is not None and name != folder.name
-        old_folder_path = folder.get_path() if name_is_changing else None
-
         # Update folder
         try:
             with transaction.atomic():
+                cls._hold_tree(folder)
+                # Validate name uniqueness if changing
+                if name is not None and name != folder.name:
+                    exists = (
+                        CorpusFolder.objects.filter(
+                            corpus=folder.corpus,
+                            parent=folder.parent,
+                            name=name,
+                        )
+                        .exclude(id=folder.id)
+                        .exists()
+                    )
+                    if exists:
+                        return (
+                            False,
+                            f"A folder named '{name}' already exists in this location",
+                        )
+
+                # A rename changes folder.get_path(), so capture the pre-change path
+                # up front to reconcile the stored document path strings afterwards.
+                name_is_changing = name is not None and name != folder.name
+                old_folder_path = folder.get_path() if name_is_changing else None
+
                 if name is not None:
                     folder.name = name
                 if description is not None:
@@ -532,43 +526,45 @@ class FolderCRUDService(BaseService):
         if new_parent is not None and new_parent.id == folder.id:
             return False, "Cannot move a folder into itself"
 
-        # Cannot move into descendants
-        if new_parent is not None:
-            descendants = folder.descendants()
-            if descendants.filter(id=new_parent.id).exists():
-                return False, "Cannot move a folder into one of its descendants"
-
-            # Validate same corpus
-            if new_parent.corpus_id != folder.corpus_id:
-                return False, "Cannot move folder to a different corpus"
-
-        # Reject a move that would collide with an existing sibling name at the
-        # destination before attempting the write, so the caller gets a clear
-        # message rather than an IntegrityError. The try/except below is the
-        # authoritative guard against the TOCTOU race between this check and
-        # the save (``unique_folder_name_per_parent``).
-        sibling_exists = (
-            CorpusFolder.objects.filter(
-                corpus_id=folder.corpus_id,
-                parent=new_parent,
-                name=folder.name,
-            )
-            .exclude(id=folder.id)
-            .exists()
-        )
-        if sibling_exists:
-            return (
-                False,
-                f"A folder named '{folder.name}' already exists in this location",
-            )
-
-        # A reparent changes folder.get_path() (and every descendant's), so
-        # capture the pre-move path to reconcile stored document paths after.
-        old_folder_path = folder.get_path()
-
         # Move folder
         try:
             with transaction.atomic():
+                cls._hold_tree(folder)
+                # Cannot move into descendants
+                if new_parent is not None:
+                    descendants = folder.descendants()
+                    if descendants.filter(id=new_parent.id).exists():
+                        return False, "Cannot move a folder into one of its descendants"
+
+                    # Validate same corpus
+                    if new_parent.corpus_id != folder.corpus_id:
+                        return False, "Cannot move folder to a different corpus"
+
+                # Reject a move that would collide with an existing sibling name at
+                # the destination before attempting the write, so the caller gets a
+                # clear message rather than an IntegrityError. A folder that is
+                # created meanwhile does not wait for the tree, so the except below
+                # has the last word (``unique_folder_name_per_parent``).
+                sibling_exists = (
+                    CorpusFolder.objects.filter(
+                        corpus_id=folder.corpus_id,
+                        parent=new_parent,
+                        name=folder.name,
+                    )
+                    .exclude(id=folder.id)
+                    .exists()
+                )
+                if sibling_exists:
+                    return (
+                        False,
+                        f"A folder named '{folder.name}' already exists in this "
+                        "location",
+                    )
+
+                # A reparent changes folder.get_path() (and every descendant's), so
+                # capture the pre-move path to reconcile stored document paths after.
+                old_folder_path = folder.get_path()
+
                 folder.parent = new_parent
                 folder.save()
 
@@ -658,16 +654,18 @@ class FolderCRUDService(BaseService):
                 False,
                 "Permission denied: You do not have delete access to this corpus",
             )
-        below, wanted = (
-            (folder.children.all(), PermissionTypes.UPDATE)
-            if move_children_to_parent
-            else (folder.descendants(), PermissionTypes.DELETE)
-        )
-        if access.folder_that_has_to_stay(user, below, wanted):
-            return False, "Cannot delete folder: a folder in it has to be kept."
 
         try:
             with transaction.atomic():
+                cls._hold_tree(folder)
+                below, wanted = (
+                    (folder.children.all(), PermissionTypes.UPDATE)
+                    if move_children_to_parent
+                    else (folder.descendants(), PermissionTypes.DELETE)
+                )
+                if access.folder_that_has_to_stay(user, below, wanted):
+                    return False, "Cannot delete folder: a folder in it has to be kept."
+
                 if move_children_to_parent:
                     # Reparent direct children, then relocate this folder's
                     # direct documents to the corpus root. Sub-folders survive.

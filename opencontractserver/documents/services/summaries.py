@@ -3,6 +3,7 @@
 from typing import Any, NamedTuple, Optional
 
 from django.db import transaction
+from django.db.models import QuerySet
 
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentSummaryRevision
@@ -26,7 +27,18 @@ class SummaryChange(NamedTuple):
 
 
 class DocumentSummaryService(BaseService):
-    """The one way to write a summary for a user, from GraphQL and from an agent."""
+    """How a user reads and writes a summary, from GraphQL and from an agent."""
+
+    @classmethod
+    def revisions(
+        cls, user, document_id: Any, corpus_id: Any
+    ) -> QuerySet[DocumentSummaryRevision]:
+        """The versions of the summary that ``user`` can read, the first one first."""
+        return (
+            cls.filter_visible(DocumentSummaryRevision, user)
+            .filter(document_id=document_id, corpus_id=corpus_id)
+            .order_by("version")
+        )
 
     @classmethod
     def revise(

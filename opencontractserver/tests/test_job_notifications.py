@@ -23,6 +23,8 @@ from opencontractserver.notifications.models import (
 User = get_user_model()
 
 
+# The documents are mocks. ``test_hidden_rows.py`` has who can open one.
+@patch("opencontractserver.tasks.doc_tasks.can_open", new=lambda *_: True)
 @override_settings(USE_AUTH0=False)
 class DocumentProcessedNotificationTests(TestCase):
     """Tests for _create_document_processed_notifications in doc_tasks.py."""

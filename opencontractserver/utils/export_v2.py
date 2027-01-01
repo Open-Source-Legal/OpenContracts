@@ -29,14 +29,18 @@ from django.db.models import Q
 
 from opencontractserver.annotations.compact_json import compact_annotation_json
 from opencontractserver.annotations.models import Relationship
-from opencontractserver.corpuses.models import Corpus
+from opencontractserver.corpuses.models import Corpus, CorpusFolder
 from opencontractserver.documents.models import Document, IngestionSource
 from opencontractserver.extracts.models import Column, Datacell
 from opencontractserver.shared.services.authorization.annotations import export_rows
 from opencontractserver.shared.services.authorization.corpus_actions import (
     setups_shown,
 )
-from opencontractserver.shared.services.authorization.corpuses import readable_paths
+from opencontractserver.shared.services.authorization.corpuses import (
+    folder_paths,
+    folders_in,
+    readable_paths,
+)
 from opencontractserver.shared.services.authorization.ethical_walls import fence
 from opencontractserver.shared.services.authorization.sources import unwalled_cells
 from opencontractserver.shared.services.base import BaseService
@@ -182,11 +186,36 @@ def package_structural_annotation_set(
         return None
 
 
-def package_corpus_folders(corpus: Corpus) -> list[CorpusFolderExport]:
-    """
-    Package corpus folder hierarchy for export.
+def _exported_folders(corpus, user) -> tuple[list[CorpusFolder], dict[int, str]]:
+    """The folders that ``user`` can read, each after its parent, and their paths by ID.
 
-    Exports folders in depth-first order with full paths for easy reconstruction.
+    One in a folder that they cannot read comes at the top, as in the folder list. An
+    import tells folders in one place apart by name, so a second one of a name at the top
+    gets another name there. Those that are at the top of the corpus keep theirs.
+    """
+    # Depth-first. ID order would put a folder that was moved under a newer one before it.
+    folders = list(folders_in(user, corpus.pk).order_by("tree_ordering"))
+    readable = {folder.pk for folder in folders}
+    top = [folder for folder in folders if folder.parent_id not in readable]
+    top.sort(key=lambda folder: folder.parent_id is not None)
+    taken, seen = {folder.name for folder in top}, set()
+    longest = CorpusFolder._meta.get_field("name").max_length
+    for folder in top:
+        name, number = folder.name, 1
+        while folder.name in seen or (number > 1 and folder.name in taken):
+            number += 1
+            suffix = f" ({number})"
+            folder.name = name[: longest - len(suffix)] + suffix
+        seen.add(folder.name)
+    return folders, folder_paths((row.pk, row.parent_id, row.name) for row in folders)
+
+
+def package_corpus_folders(corpus: Corpus, *, user) -> list[CorpusFolderExport]:
+    """
+    Package the folders that ``user`` can read, each after its parent.
+
+    An import finds the folder of a document by its path, so ``package_document_paths``
+    writes the same ones (``_exported_folders``).
 
     Args:
         corpus: Corpus instance
@@ -194,50 +223,27 @@ def package_corpus_folders(corpus: Corpus) -> list[CorpusFolderExport]:
     Returns:
         List of CorpusFolderExport dicts
     """
-    folders_export: list[CorpusFolderExport] = []
-
     try:
-        # Depth-first tree order puts every parent before its children, which
-        # the parent_export_id lookup below depends on. ID order does not: a
-        # folder moved under a newer folder would lose its parent. (Before
-        # django-tree-queries 0.26 an explicit order_by() was silently
-        # replaced by the tree ordering, which hid that.)
-        folders = corpus.folders.order_by("tree_ordering")
-
-        # Build export ID mapping (db_id -> export_id)
-        folder_id_map: dict[int, str] = {}
-
-        for folder in folders:
-            # Use DB ID as export ID (simpler than generating new IDs)
-            export_id = str(folder.id)
-            folder_id_map[folder.id] = export_id
-
-            # Get full path
-            path = folder.get_path()
-
-            # Get parent export ID
-            parent_export_id: str | None = None
-            if folder.parent_id:
-                parent_export_id = folder_id_map.get(folder.parent_id)
-
-            folders_export.append(
-                {
-                    "id": export_id,
-                    "name": folder.name,
-                    "description": folder.description,
-                    "color": folder.color,
-                    "icon": folder.icon,
-                    "tags": folder.tags,
-                    "is_public": folder.is_public,
-                    "parent_id": parent_export_id,
-                    "path": path,
-                }
-            )
-
+        folders, paths = _exported_folders(corpus, user)
+        return [
+            {
+                "id": str(folder.pk),
+                "name": folder.name,
+                "description": folder.description,
+                "color": folder.color,
+                "icon": folder.icon,
+                "tags": folder.tags,
+                "is_public": folder.is_public,
+                "parent_id": (
+                    str(folder.parent_id) if folder.parent_id in paths else None
+                ),
+                "path": paths[folder.pk],
+            }
+            for folder in folders
+        ]
     except Exception as e:
         logger.error("Error packaging corpus folders for corpus %s: %s", corpus.id, e)
-
-    return folders_export
+        return []
 
 
 def _export_paths(corpus, user):
@@ -316,7 +322,7 @@ def package_document_paths(
         sources = BaseService.filter_visible(IngestionSource, user)
         all_paths = (
             _export_paths(corpus, user)
-            .select_related("document", "folder")
+            .select_related("document")
             .order_by("path", "version_number")
         )
 
@@ -326,21 +332,17 @@ def package_document_paths(
                 pk__in={row.ingestion_source_id for row in all_paths}
             ).values_list("pk", "name")
         )
+        _, shown_folders = _exported_folders(corpus, user)
         for doc_path in all_paths:
             live = doc_path.is_current and not doc_path.is_deleted
             if refs is not None and live and doc_path.document_id not in refs:
                 continue
-            # Get folder path if assigned
-            folder_path = None
-            if doc_path.folder:
-                folder_path = doc_path.folder.get_path()
-
             # Get parent version number
             parent_version_number = versions.get(doc_path.parent_id)
 
             entry: DocumentPathExport = {
                 "document_ref": document_ref(doc_path.document, refs),
-                "folder_path": folder_path,
+                "folder_path": shown_folders.get(doc_path.folder_id),
                 "path": doc_path.path,
                 "version_number": doc_path.version_number,
                 "parent_version_number": parent_version_number,

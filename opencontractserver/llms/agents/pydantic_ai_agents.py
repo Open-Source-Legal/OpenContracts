@@ -2804,6 +2804,7 @@ class PydanticAIDocumentAgent(PydanticAICoreAgent):
                 corpus_id=context.corpus.id,
                 truncate_length=truncate_length,
                 from_start=from_start,
+                user_id=config.user_id,
             )
 
         get_summary_content_wrapped = PydanticAIToolFactory.from_function(

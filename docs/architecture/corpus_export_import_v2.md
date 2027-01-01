@@ -170,7 +170,7 @@ The entry point is `import_corpus_v2` in `tasks/import_tasks_v2.py`. The legacy 
 
 ### Folder Hierarchy Reconstruction
 
-Each folder is exported with its full path string. On import folders are sorted by path depth so parents are created before children, and a parent-ID map links children to their newly-created parents.
+An archive has the folders that its maker can read, each with a path string. The path starts below the nearest folder further up that they cannot read, so what is in such a folder comes at the top. If that puts two folders of one name there, the second gets a number (`export_v2.py::_exported_folders`), and the documents in it name it that way too. A fork is made the same way. On import folders are sorted by path depth so parents are created before children, and a parent-ID map links children to their newly-created parents.
 
 ### DocumentPath Version Trees
 

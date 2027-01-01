@@ -189,6 +189,29 @@ class DeferredImportTests(NamesTestCase):
         whole = PendingCorpusImport.objects.get(import_run_id=self.run_id)
         self.assertEqual(whole.status, PendingCorpusImport.Status.DONE)
 
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_with_the_labels_that_the_importer_may_use(self):
+        kinds = {"Lease": "DOC_TYPE_LABEL", "duty": "RELATIONSHIP_LABEL"}
+        labels = [
+            self.corpus.ensure_label_and_labelset(
+                label_text=text, creator_id=self.owner.pk, label_type=kind
+            )
+            for text, kind in kinds.items()
+        ]
+        wall = barriers.screen("Labels", [self.colleague], labels)
+        pending = self.remap()
+        self.assertEqual(pending.status, "failed")
+        self.assertIn("'Lease' not found", pending.report[0]["reason"])
+        self.assertFalse(Annotation.objects.exists())
+        self.assertEqual(self.finalize().status, PendingCorpusImport.Status.DONE)
+        self.assertFalse(Relationship.objects.exists())
+
+        wall.delete()
+        PendingCorpusImport.objects.all().delete()
+        self.assertEqual(self.remap().status, "done")
+        self.assertEqual(self.finalize().status, PendingCorpusImport.Status.DONE)
+        self.assertEqual(Relationship.objects.count(), 1)
+
     def test_whoever_still_may_gets_them(self):
         self.corpus.ensure_label_and_labelset(
             label_text="Lease", creator_id=self.owner.pk, label_type="DOC_TYPE_LABEL"

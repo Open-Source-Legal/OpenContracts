@@ -12,8 +12,9 @@ from __future__ import annotations
 from typing import Any
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
+from walls import barriers
 
 from opencontractserver.corpuses.models import (
     Corpus,
@@ -117,6 +118,31 @@ class CorpusDataStoryServiceTests(TestCase):
         extract.documents.add(doc)
         DocumentPath.objects.filter(document=doc).update(is_deleted=True)
         self.assertEqual(profile_ids(), [])
+
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_a_value_shows_to_whoever_can_read_its_cell(self):
+        fieldset, extract = self._profile_extract(self.corpus)
+        doc = Document.objects.create(title="Contract", creator=self.user)
+        party, kind = (
+            self._cell(extract, fieldset, doc, column, value)
+            for column, value in (
+                (PROFILE_COLUMN_PARTY, "Client"),
+                (PROFILE_COLUMN_TYPE, "Lease"),
+            )
+        )
+        for row in (self.corpus, extract, fieldset, doc):
+            grant(self.stranger, row, [P.READ])
+
+        def profile():
+            story = CorpusDataStoryService.build(self.stranger, self.corpus.pk)
+            assert story is not None
+            return [(row.party, row.type) for row in story.profiles]
+
+        self.assertEqual(profile(), [("Client", "Lease")])
+        wall = barriers.screen("Cell", [self.stranger], [party])
+        self.assertEqual(profile(), [(None, "Lease")])
+        wall.protect(kind.column)  # A wall around a column covers its values.
+        self.assertEqual(profile(), [])
 
     def test_private_profile_hidden_even_for_document_reader(self):
         fieldset, extract = self._profile_extract(self.corpus)

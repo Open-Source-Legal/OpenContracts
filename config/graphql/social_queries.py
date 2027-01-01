@@ -70,6 +70,7 @@ from opencontractserver.conversations.models import (
 )
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.notifications.models import Notification
+from opencontractserver.shared.services.authorization.ethical_walls import walls_for
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.utils.ids import from_global_id
 
@@ -780,6 +781,18 @@ def _visible_annotations(user, corpus_pk: int | None):
     return AnnotationService.get_corpus_annotations(corpus_pk, user)
 
 
+def _messages_in_open_threads(user):
+    """The messages of people that count for ``user``.
+
+    Authors read what they wrote in a thread that is deleted or closed to them, but the
+    numbers are about the conversations that ``user`` can read.
+    """
+    return BaseService.filter_visible(ChatMessage, user).filter(
+        msg_type=MessageTypeChoices.HUMAN,
+        conversation__in=BaseService.filter_visible(Conversation, user),
+    )
+
+
 def _resolve_Query_leaderboard(
     root, info, metric, scope="all_time", corpus_id=None, limit=25
 ):
@@ -878,15 +891,8 @@ def _resolve_Query_leaderboard(
 
     elif metric == "messages":
         # Count messages per user
-        # Filter by visible conversations since ChatMessage doesn't inherit conversation visibility
-        visible_conversations = BaseService.filter_visible(
-            Conversation, info.context.user
-        )
-
-        message_query = ChatMessage.objects.filter(
-            creator__in=users,
-            msg_type=MessageTypeChoices.HUMAN,
-            conversation__in=visible_conversations,
+        message_query = _messages_in_open_threads(info.context.user).filter(
+            creator__in=users
         )
 
         if cutoff_date:
@@ -1083,12 +1089,13 @@ def _resolve_Query_community_stats(root, info, corpus_id=None):
     corpus_key = f":corpus:{corpus_django_pk}" if corpus_django_pk else ""
     cache_key = f"community_stats:{user_key}{corpus_key}"
 
+    barred_by = walls_for(user)
     cached = cache.get(cache_key)
-    if cached is not None:
+    if cached is not None and cached.get("walls") == barred_by:
         # Reconstruct GraphQL types from cached primitives
         badge_distribution = []
         if cached.get("badge_distribution"):
-            # A grant can end, or a wall go up, while the numbers are cached.
+            # A grant can end while the numbers are cached.
             awards = BadgeService.get_visible_user_badges(user).filter(
                 badge_id__in=[b["badge_id"] for b in cached["badge_distribution"]]
             )
@@ -1127,13 +1134,7 @@ def _resolve_Query_community_stats(root, info, corpus_id=None):
     total_users = users.count()
 
     # Total messages
-    # Filter by visible conversations since ChatMessage doesn't
-    # inherit conversation visibility.
-    visible_conversations_stats = BaseService.filter_visible(Conversation, user)
-    message_query = ChatMessage.objects.filter(
-        msg_type=MessageTypeChoices.HUMAN,
-        conversation__in=visible_conversations_stats,
-    )
+    message_query = _messages_in_open_threads(user)
     if corpus_django_pk:
         message_query = message_query.filter(
             conversation__chat_with_corpus_id=corpus_django_pk
@@ -1203,6 +1204,7 @@ def _resolve_Query_community_stats(root, info, corpus_id=None):
     # Cache primitive data only — avoids pickling GraphQL ObjectTypes
     # and Django model instances, which is fragile with Redis/Memcached.
     cache_payload = {
+        "walls": barred_by,
         "total_users": total_users,
         "total_messages": total_messages,
         "total_threads": total_threads,
