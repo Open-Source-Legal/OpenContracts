@@ -34,6 +34,15 @@ class CorpusAdmin(GuardedModelAdmin):
     raw_id_fields = ("creator", "user_lock", "label_set")
     date_hierarchy = "created"
 
+    def get_form(self, request, obj=None, change=False, **kwargs):
+        if change:
+            kwargs["help_texts"] = {
+                "creator": "Changing this takes back what the current creator was "
+                "granted on the corpus. Corpus actions they set up may stop running, "
+                "and so may upload tokens they issued."
+            }
+        return super().get_form(request, obj, change=change, **kwargs)
+
     def display_icon(self, obj):
         if obj.icon:
             return mark_safe(f'<img src="{obj.icon.url}" width="50" height="50" />')
