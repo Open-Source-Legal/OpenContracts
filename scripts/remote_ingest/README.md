@@ -257,8 +257,10 @@ Use `verify --readiness --json` to additionally assess each completed receipt's
 current parsing, annotation remapping and embedding coverage. It rechecks earlier
 completed receipts on every invocation. Exit codes remain 0 (ready), 1 (outstanding),
 2 (failed), and 3 (unavailable); the summary boundary is `search_readiness`.
-Readiness observations never rewrite a completed receipt's ledger state. The
-coverage of a document counts the annotations that the caller can find with a search.
+Readiness observations never rewrite a completed receipt's ledger state. Coverage is
+about every annotation with text that the uploaded document has in the corpus of the
+upload. The document and corpus endpoints below count those of them that the caller can
+find with a search.
 
 The server exposes these authenticated endpoints:
 

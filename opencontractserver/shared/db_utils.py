@@ -20,6 +20,16 @@ def without_tree_walk(rows: QuerySet) -> QuerySet:
     return rows.all().without_tree_fields()  # It changes the queryset itself.
 
 
+def lock_current(row: Any) -> Any:
+    """``row`` as it is now, locked until the transaction ends.
+
+    What somebody else has changed since it was read must not change back with the rest
+    of it. Raises ``DoesNotExist`` if it is gone. Others can still refer to the row.
+    """
+    rows = type(row)._base_manager.select_for_update(no_key=True)
+    return without_tree_walk(rows).get(pk=row.pk)
+
+
 def in_event_loop() -> bool:
     """Whether this runs inside an event loop, where Django refuses any query."""
     try:

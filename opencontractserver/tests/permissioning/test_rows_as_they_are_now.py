@@ -5,11 +5,15 @@ matter in between, which changes the public flag of everything in it.
 """
 
 import io
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from typing import Any
+from unittest import skipUnless
 from unittest.mock import patch
 
 from django.contrib.auth.models import AnonymousUser
+from django.db import connection, transaction
+from django.test import TransactionTestCase
 from rest_framework.test import APIRequestFactory
 
 from config.graphql import extract_mutations
@@ -23,8 +27,10 @@ from opencontractserver.corpuses.models import (
     CorpusActionTrigger,
 )
 from opencontractserver.corpuses.services import CorpusService
+from opencontractserver.corpuses.services.visibility import CorpusVisibilityService
 from opencontractserver.documents.models import Document
-from opencontractserver.extracts.models import Extract, Fieldset
+from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
+from opencontractserver.extracts.services import extract_service
 from opencontractserver.pipeline.base.parser import BaseParser
 from opencontractserver.pipeline.base.thumbnailer import BaseThumbnailGenerator
 from opencontractserver.shared.decorators import corpus_analyzer_task
@@ -35,13 +41,14 @@ from opencontractserver.tasks.extract_orchestrator_tasks import (
     mark_extract_complete,
     run_extract,
 )
-from opencontractserver.tests.helpers import execute_as
+from opencontractserver.tests.helpers import execute_as, run_while_uncommitted
 from opencontractserver.tests.permissioning.test_private_names import NamesTestCase
 from opencontractserver.types.enums import JobStatus
 from opencontractserver.types.enums import PermissionTypes as P
-from opencontractserver.users.models import UserExport
+from opencontractserver.users.models import User, UserExport
 from opencontractserver.users.services.exports import UserExportService
 from opencontractserver.utils.cleanup import delete_analysis_and_annotations
+from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import (
     set_permissions_for_obj_to_user as grant,
 )
@@ -127,9 +134,9 @@ class OtherChangesTests(NamesTestCase):
         for name, call in calls.items():
             Extract.objects.filter(pk=self.extract.pk).update(is_public=True)
             finder = (
-                (extract_mutations, "one_of")
+                (extract_service, "one_of")
                 if name == "updateExtract"
-                else (extract_mutations.ExtractService, "startable")
+                else (extract_service.ExtractService, "startable")
             )
             with (
                 self.subTest(name),
@@ -353,3 +360,118 @@ class OtherChangesTests(NamesTestCase):
         self.assertTrue(result.ok, result.error)
         self.assertTrue(self.assert_closed(self.corpus).icon.name)
         self.assert_closed(self.document)
+
+
+@skipUnless(connection.vendor == "postgresql", "SQLite has no row locks")
+class TwoChangesOfAnExtractTests(TransactionTestCase):
+    """The second one starts before the first is committed, and goes by its outcome."""
+
+    def setUp(self):
+        self.enterContext(patch("opencontractserver.documents.signals.chain"))
+        self.owner, self.colleague = (
+            User.objects.create_user(username=name) for name in ("owner", "colleague")
+        )
+        self.here, self.there = (
+            Corpus.objects.create(title=title, creator=self.owner)
+            for title in ("Here", "There")
+        )
+        self.fits_here, self.fits_there, self.fits_both = (
+            Fieldset.objects.create(name="Schema", creator=self.owner, corpus=corpus)
+            for corpus in (self.here, self.there, None)
+        )
+        self.extract = Extract.objects.create(
+            name="Run",
+            corpus=self.here,
+            fieldset=self.fits_both,
+            creator=self.owner,
+        )
+        self.rows = Extract.objects.filter(pk=self.extract.pk)
+        self.document = self.here.add_document(
+            document=Document.objects.create(title="Lease", creator=self.owner),
+            user=self.owner,
+        )[0]
+
+    def execute(self, query, **variables) -> dict:
+        ids = {
+            name: to_global_id(f"{type(row).__name__}Type", row.pk)
+            for name, row in variables.items()
+        }
+        extract = to_global_id("ExtractType", self.extract.pk)
+        return execute_as(self.owner, query, id=extract, **ids)
+
+    def update(self, fieldset=None) -> dict:
+        names = {"fieldset": fieldset} if fieldset else {}
+        return self.execute(
+            """mutation ($id: ID!, $fieldset: ID) {
+                updateExtract(id: $id, title: "New", fieldsetId: $fieldset) {
+                    ok message } }""",
+            **names,
+        )["updateExtract"]
+
+    def move(self):
+        self.rows.update(corpus=self.there)
+
+    def test_a_fieldset_goes_with_the_corpus_by_then(self):
+        refused = run_while_uncommitted(self.move, lambda: self.update(self.fits_here))
+        self.assertFalse(refused["ok"])
+        self.extract.refresh_from_db()
+        self.assertEqual(self.extract.corpus, self.there)
+        self.assertEqual(self.extract.fieldset, self.fits_both)
+
+        self.rows.update(corpus=self.here)
+        done = run_while_uncommitted(self.move, lambda: self.update(self.fits_there))
+        self.assertTrue(done["ok"], done)
+        self.extract.refresh_from_db()
+        self.assertEqual(self.extract.corpus, self.there)
+        self.assertEqual(self.extract.fieldset, self.fits_there)
+
+    def test_an_extract_that_is_out_of_reach_by_then(self):
+        def hand_over():
+            self.rows.update(creator=self.colleague)
+            grant(self.owner, self.extract, [P.READ])
+
+        handed_over = run_while_uncommitted(hand_over, self.update)
+        self.assertEqual(self.rows.get().name, "Run")
+        self.rows.update(creator=self.owner)
+        deleted = run_while_uncommitted(self.rows.delete, self.update)
+        missing = self.update()
+        self.assertFalse(missing["ok"])
+        self.assertEqual([handed_over, deleted], [missing, missing])
+
+    def test_its_corpus_is_published_during_a_change(self):
+        """Publishing holds the corpus and its documents while it waits."""
+        run_while_uncommitted(
+            lambda: self.assertTrue(self.update(self.fits_here)["ok"]),
+            lambda: CorpusVisibilityService.publish(self.here.pk, self.owner.pk),
+        )
+        for row in (self.here, self.document, self.extract):
+            row.refresh_from_db()
+            self.assertTrue(row.is_public)
+        self.assertEqual(self.extract.name, "New")
+        self.assertEqual(self.extract.fieldset, self.fits_here)
+
+    def test_a_run_goes_on_during_a_change(self):
+        """It writes cells, which refer to the extract."""
+        column = Column.objects.create(
+            name="Term", fieldset=self.fits_both, creator=self.owner, output_type="str"
+        )
+
+        def write_a_cell():
+            try:
+                with connection.cursor() as cursor:
+                    cursor.execute("SET lock_timeout = '2s'")
+                return Datacell.objects.create(
+                    extract=self.extract,
+                    column=column,
+                    document=self.document,
+                    data_definition="Term",
+                    creator=self.owner,
+                )
+            finally:
+                connection.close()
+
+        with ThreadPoolExecutor(1) as pool, transaction.atomic():
+            service = extract_service.ExtractService
+            self.assertIsNotNone(service.lock_editable(self.owner, self.extract.pk))
+            cell = pool.submit(write_a_cell).result(timeout=10)
+        self.assertEqual(cell.extract, self.extract)

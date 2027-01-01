@@ -24,7 +24,7 @@ from config.ratelimit.rates import RateLimits
 from opencontractserver.constants.permissioning import REFERENCE_NOT_FOUND
 from opencontractserver.shared import refusals
 from opencontractserver.shared.audit_actor import coming_by
-from opencontractserver.shared.db_utils import without_tree_walk
+from opencontractserver.shared.db_utils import lock_current
 from opencontractserver.shared.request_memo import forget_memos
 from opencontractserver.shared.services.authorization.standard import (
     is_locked_by_other,
@@ -182,7 +182,9 @@ def _drf_mutation_body(
                 )
 
             with transaction.atomic():
-                _update_current(_current(obj), serializer, kwargs, request=info.context)
+                _update_current(
+                    lock_current(obj), serializer, kwargs, request=info.context
+                )
             ok = True
             message = "Success"
             obj_id = to_global_id(type_name, obj.id)
@@ -214,18 +216,8 @@ def _drf_mutation_body(
     return payload_cls(ok=ok, message=message, obj_id=obj_id)
 
 
-def _current(obj: Any) -> Any:
-    """``obj`` as it is now, locked until the change is saved.
-
-    Saving writes the whole row. What somebody else has changed since it was read must
-    not change back with it.
-    """
-    rows = without_tree_walk(type(obj)._base_manager.select_for_update())
-    return rows.get(pk=obj.pk)
-
-
 def _update_current(obj: Any, serializer: type, data: dict, *, request: Any) -> None:
-    """Change a row that ``_current`` has locked, if the user may."""
+    """Change a row that ``lock_current`` has locked, if the user may."""
     if is_locked_by_other(request.user, obj):
         raise PermissionError(
             "Specified object is locked by another user. Cannot be updated / edited."
