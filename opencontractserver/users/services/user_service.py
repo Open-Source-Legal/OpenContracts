@@ -26,12 +26,13 @@ docs/refactor_plans/2026-05-19-service-layer-centralization-design.md.
 from typing import TYPE_CHECKING, Optional, Union
 
 from django.contrib.auth.models import AnonymousUser
-from django.db.models import QuerySet
+from django.db.models import Q, QuerySet
 
 from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services import BaseService
 
 if TYPE_CHECKING:
+    from opencontractserver.corpuses.models import Corpus
     from opencontractserver.users.models import User
 
 #: The set of user types accepted by the visibility helpers. Resolvers
@@ -81,6 +82,29 @@ class UserService(BaseService):
         )
 
         return qs
+
+    @classmethod
+    def get_award_recipients(
+        cls, awarder: "User", corpus: "Corpus | None"
+    ) -> "QuerySet[User]":
+        """Whom somebody who may award a badge gives it to.
+
+        That is everyone whose profile they can open, and everyone with whom the
+        ``corpus`` of the badge is shared. Administrators award badges to anybody.
+        """
+        from opencontractserver.shared.services.authorization.roles import site_admin
+        from opencontractserver.shared.services.authorization.standard import (
+            shared_with,
+        )
+        from opencontractserver.users.models import User
+
+        people = User.objects.filter(is_active=True)
+        if site_admin(awarder):
+            return people
+        visible = Q(pk__in=cls.get_visible_users(awarder).values("pk"))
+        if corpus is None:
+            return people.filter(visible)
+        return people.filter(visible | shared_with(corpus, people))
 
     @classmethod
     def check_user_visibility(

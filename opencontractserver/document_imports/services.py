@@ -643,13 +643,14 @@ def import_documents_zip_for_user(
 
     # Validate corpus before we stage anything: avoids creating an orphan
     # TemporaryFileHandle row for a request we're going to reject anyway.
-    corpus_id: int | None = None
-    if add_to_corpus_id is not None:
-        try:
-            corpus, _ = _import_target(user, add_to_corpus_id, make_public)
-        except ImportRefused as refusal:
-            return ZipImportResult(job_id=None, error=str(refusal))
-        corpus_id = corpus.id
+    try:
+        corpus, _ = _import_target(
+            user, add_to_corpus_id, make_public, or_personal=True
+        )
+    except ImportRefused as refusal:
+        return ZipImportResult(job_id=None, error=str(refusal))
+    # The task looks the personal corpus up again.
+    corpus_id = None if add_to_corpus_id is None else corpus.id
 
     job_id = _new_job(user)
     storage_filename = f"documents_zip_import_{job_id}.zip"

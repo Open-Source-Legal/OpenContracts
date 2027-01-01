@@ -19,7 +19,7 @@ docs/refactor_plans/2026-05-19-service-layer-centralization-design.md.
 """
 
 from collections import defaultdict
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 from django.db.models import (
     BooleanField,
@@ -32,6 +32,7 @@ from django.db.models import (
     When,
 )
 
+from opencontractserver.enrichment.constants import DOC_REL_RUN_KEY
 from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization import one_of
@@ -44,8 +45,33 @@ if TYPE_CHECKING:
     from opencontractserver.documents.models import DocumentRelationship
 
 
+def _without_run(data: Any) -> Any:
+    if not isinstance(data, dict):
+        return data
+    return {key: value for key, value in data.items() if key != DOC_REL_RUN_KEY}
+
+
 class DocumentRelationshipService(BaseService):
     """Permission-aware queries for ``DocumentRelationship`` objects."""
+
+    @staticmethod
+    def shown_data(relationship: "DocumentRelationship") -> Any:
+        """``data`` without what the enrichment keeps there for itself."""
+        return _without_run(relationship.data)
+
+    @staticmethod
+    def edited_data(data: Any, relationship: "DocumentRelationship | None" = None):
+        """What to store when somebody sends ``data``, for a new relationship or this one.
+
+        The enrichment finds the relationships that it made by its key, so that stays as
+        it is and nobody else writes it.
+        """
+        data = _without_run(data)
+        stored = relationship.data if relationship is not None else None
+        if isinstance(data, dict) and isinstance(stored, dict):
+            kept = {key: stored[key] for key in {DOC_REL_RUN_KEY} & stored.keys()}
+            return {**data, **kept}
+        return data
 
     @staticmethod
     def current_endpoints(queryset):

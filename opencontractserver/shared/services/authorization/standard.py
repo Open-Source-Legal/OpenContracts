@@ -217,6 +217,20 @@ def granted_to_groups(row, users) -> Q:
     return Q(pk__in=members.values("user_id"))
 
 
+def shared_with(row, users) -> Q:
+    """``Q`` on ``users`` matching who made ``row``, and those with READ on it by a grant,
+    their own or that of a group."""
+    direct = grant_table(type(row)).objects.filter(
+        content_object=row,
+        permission__codename=f"{VERBS[P.READ]}_{row._meta.model_name}",
+    )
+    return (
+        Q(pk=row.creator_id)
+        | Q(pk__in=direct.values("user_id"))
+        | granted_to_groups(row, users)
+    )
+
+
 def readers_among(users, row):
     """``readable`` the other way around: those of ``users`` who can read ``row``.
 
@@ -224,15 +238,7 @@ def readers_among(users, row):
     labels that a public corpus shows are left out.
     """
     if not row.is_public:
-        direct = grant_table(type(row)).objects.filter(
-            content_object=row,
-            permission__codename=f"{VERBS[P.READ]}_{row._meta.model_name}",
-        )
-        users = users.filter(
-            Q(pk=row.creator_id)
-            | Q(pk__in=direct.values("user_id"))
-            | granted_to_groups(row, users)
-        )
+        users = users.filter(shared_with(row, users))
     return users.exclude(ethical_walls.walled_people(row))
 
 

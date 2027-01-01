@@ -108,7 +108,8 @@ def generation(document, configuration):
     return hashlib.sha256(json.dumps(values).encode()).hexdigest()
 
 
-def document_annotations(document, corpus=None):
+def document_annotations(document, corpus=None, viewer=None):
+    """What has to be embedded. For a ``viewer``, only what a search finds for them."""
     scope = Q(document=document)
     if document.structural_annotation_set_id:
         scope |= Q(
@@ -119,6 +120,14 @@ def document_annotations(document, corpus=None):
         if corpus
         else Annotation.objects.all()
     )
+    if viewer is not None:
+        found = BaseService.filter_retrievable(
+            Annotation,
+            viewer,
+            corpus_id=corpus.pk if corpus else None,
+            document_id=document.pk,
+        )
+        annotations = annotations.filter(pk__in=found.values("pk"))
     return embeddable_annotations(annotations.filter(scope))
 
 
@@ -166,7 +175,7 @@ def unavailable(document, corpus, reason):
     }
 
 
-def assess_documents(documents, corpus):
+def assess_documents(documents, corpus, *, viewer=None):
     """Assess a page of documents without letting one of them fail the page.
 
     The corpus embedder is resolved once for the whole page; if that fails,
@@ -181,15 +190,20 @@ def assess_documents(documents, corpus):
     results = []
     for document in documents:
         try:
-            results.append(assess_document(document, corpus, embedder=embedder))
+            results.append(
+                assess_document(document, corpus, embedder=embedder, viewer=viewer)
+            )
         except Exception:
             logger.exception("Readiness assessment failed for document %s", document.pk)
             results.append(unavailable(document, corpus, "assessment_failed"))
     return results
 
 
-def assess_document(document, corpus=None, *, embedder=None):
-    """Observe one document; ``embedder`` is an ``effective_embedder`` result."""
+def assess_document(document, corpus=None, *, embedder=None, viewer=None):
+    """Observe one document; ``embedder`` is an ``effective_embedder`` result.
+
+    ``viewer`` is the person whom the answer is for. Jobs and workers have none.
+    """
     result = {
         "schema_version": 1,
         "document_id": document.pk,
@@ -220,7 +234,7 @@ def assess_document(document, corpus=None, *, embedder=None):
         }
         result["generation"] = generation(document, configuration)
         has_text = document_has_text(document)
-        annotations = document_annotations(document, corpus)
+        annotations = document_annotations(document, corpus, viewer)
         eligible = annotations.count()
         missing = CorpusService.count_annotations_missing_embeddings(
             corpus,

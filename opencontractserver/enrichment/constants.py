@@ -229,6 +229,9 @@ BASELINE_ORIGIN_MAX_LENGTH = 64
 # Document-level relationship type for graph rollups — must match
 # DocumentRelationship.RELATIONSHIP_TYPE_CHOICES.
 DOC_REL_RELATIONSHIP = "RELATIONSHIP"
+# The key in ``DocumentRelationship.data`` that marks a rollup of the enrichment, with the
+# run that made it. For the enrichment alone: no API shows it.
+DOC_REL_RUN_KEY = "analysis_id"
 
 # Provenance analyzer identity for enrichment runs. The task name is the
 # REAL registered Celery task (the @corpus_analyzer_task adapter in

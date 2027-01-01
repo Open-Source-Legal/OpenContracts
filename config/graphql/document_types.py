@@ -2844,7 +2844,9 @@ class DocumentRelationshipType(Node):
     ) -> None | Annotated[CorpusType, strawberry.lazy("config.graphql.corpus_types")]:
         return resolve_visible_fk(self, info, "corpus_id", "CorpusType")
 
-    data: GenericScalar | None = strawberry.field(name="data", default=None)
+    @strawberry.field(name="data")
+    def data(self, info: strawberry.Info) -> GenericScalar | None:
+        return DocumentRelationshipService.shown_data(self)
 
     my_permissions = core_permissions.my_permissions_field()
 

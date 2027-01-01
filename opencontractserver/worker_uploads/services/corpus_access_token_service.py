@@ -21,6 +21,9 @@ from opencontractserver.shared.services.authorization.roles import own_row, owne
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
+from opencontractserver.worker_uploads.services.worker_account_service import (
+    WorkerAccountService,
+)
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -100,10 +103,7 @@ class CorpusAccessTokenService(BaseService):
         is shown only once — the stored row only retains the SHA-256 hash.
         """
         from opencontractserver.corpuses.models import Corpus
-        from opencontractserver.worker_uploads.models import (
-            CorpusAccessToken,
-            WorkerAccount,
-        )
+        from opencontractserver.worker_uploads.models import CorpusAccessToken
 
         # Compose the owner-or-superuser gate into the queryset so a
         # nonexistent corpus_id and a corpus_id the caller doesn't own
@@ -119,9 +119,9 @@ class CorpusAccessTokenService(BaseService):
         if corpus is None:
             return ServiceResult.failure("Not found or permission denied.")
 
-        try:
-            account = WorkerAccount.objects.get(id=worker_account_id)
-        except WorkerAccount.DoesNotExist:
+        accounts = WorkerAccountService.list_visible_accounts(user)
+        account = accounts.filter(pk=worker_account_id).first()
+        if account is None:
             return ServiceResult.failure("Worker account not found.")
 
         with transaction.atomic():  # With the entry in the audit trail (``signals.py``).

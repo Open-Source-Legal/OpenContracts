@@ -39,6 +39,7 @@ from django.db.models import Q
 from opencontractserver.constants.document_processing import TEXT_MIMETYPES
 from opencontractserver.corpuses.models import Corpus, CorpusFolder
 from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.enrichment.constants import DOC_REL_RUN_KEY
 from opencontractserver.shared.access_events import record_publication
 from opencontractserver.shared.services.authorization import refused
 from opencontractserver.shared.services.authorization.corpuses import (
@@ -253,7 +254,7 @@ def _carry_document_relationships(old_doc, new_doc, corpus):
     )
     copies = []
     for relationship in relationships:
-        if isinstance(relationship.data, dict) and "analysis_id" in relationship.data:
+        if isinstance(relationship.data, dict) and DOC_REL_RUN_KEY in relationship.data:
             continue
         copies.append(
             DocumentRelationship(

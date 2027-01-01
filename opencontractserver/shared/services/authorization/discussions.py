@@ -285,10 +285,14 @@ def conversations(rows, user):
     return rows.filter(allowed, fence).order_by("-created")
 
 
+def reached(user, pks) -> set:
+    """Those of ``pks`` that ``user`` can read, or could until they were deleted."""
+    rows = Conversation.all_objects.filter(pk__in=pks)
+    return set(conversations(rows, user).values_list("pk", flat=True))
+
+
 def reaches(user, conversation) -> bool:
-    """Whether ``user`` can read it, or could until it was deleted."""
-    rows = Conversation.all_objects.filter(pk=conversation.pk)
-    return conversations(rows, user).exists()
+    return bool(reached(user, [conversation.pk]))
 
 
 def postable(rows, user):

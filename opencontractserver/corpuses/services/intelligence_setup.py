@@ -548,7 +548,7 @@ class CorpusIntelligenceSetupService(BaseService):
             extract.documents.add(*docs)
             extract.started = timezone.now()
             extract.finished = None
-            extract.save()
+            extract.save(update_fields=["started", "finished", "modified"])
 
             extract_id = extract.id
             user_id = user.id

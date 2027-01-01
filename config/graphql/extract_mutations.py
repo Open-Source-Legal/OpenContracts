@@ -1101,7 +1101,7 @@ def _mutate_StartExtract(payload_cls, root, info, extract_id):
             ok=False, message="Extract not found or access denied.", obj=None
         )
     extract.started = timezone.now()
-    extract.save()
+    extract.save(update_fields=["started", "modified"])
     transaction.on_commit(lambda: run_extract.s(pk, info.context.user.id).apply_async())
 
     record_event(
@@ -1175,12 +1175,15 @@ def _mutate_UpdateExtractMutation(
     if extract is None or BaseService.require_permission(extract, user, update):
         return payload_cls(ok=False, message=extract_not_found_msg, obj=None)
 
-    # Update fields
+    # Only these are saved. The rest of the row may have changed since it was read.
+    changed = ["modified"]
     if title is not None:
         extract.name = title
+        changed.append("name")
 
     if error is not None:
         extract.error = error
+        changed.append("error")
 
     if corpus_id is not None:
         try:
@@ -1209,6 +1212,7 @@ def _mutate_UpdateExtractMutation(
                 obj=None,
             )
         extract.corpus = corpus
+        changed.append("corpus")
 
     if fieldset_id is not None or corpus_id is not None:
         try:
@@ -1233,8 +1237,9 @@ def _mutate_UpdateExtractMutation(
                 obj=None,
             )
         extract.fieldset = fieldset
+        changed.append("fieldset")
 
-    extract.save()
+    extract.save(update_fields=changed)
     extract.refresh_from_db()
 
     return payload_cls(ok=True, message="Extract updated successfully.", obj=extract)

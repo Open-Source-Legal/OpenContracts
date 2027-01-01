@@ -66,7 +66,7 @@ def make_analysis_public(
             opened = not analysis.is_public
             analysis.is_public = True
             analysis.backend_lock = True
-            analysis.save()
+            analysis.save(update_fields=["is_public", "backend_lock", "modified"])
             if opened:
                 record_publication(analysis)
 
@@ -87,7 +87,7 @@ def make_analysis_public(
 
         with transaction.atomic():
             analysis.backend_lock = False
-            analysis.save()
+            analysis.save(update_fields=["backend_lock", "modified"])
 
         analysis.refresh_from_db()
 

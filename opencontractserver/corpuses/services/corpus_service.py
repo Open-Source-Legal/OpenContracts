@@ -298,9 +298,8 @@ class CorpusService(BaseService):
         with UPDATE upload another one.
 
         The bytes are written through the configured storage backend
-        (LOCAL / S3 / GCP) via ``ContentFile``; ``FieldFile.save`` persists the
-        corpus row so the new ``icon`` path is durable. Returns an empty
-        success result, or a permission failure.
+        (LOCAL / S3 / GCP) via ``ContentFile``. Drawing a logo takes a while, so only
+        ``icon`` is saved. Returns an empty success result, or a permission failure.
         """
         if not cls.creator_may_change(user, corpus):
             return ServiceResult.failure(cls.NOT_YOURS_TO_CHANGE)
@@ -313,7 +312,8 @@ class CorpusService(BaseService):
         # Short UUID segment so a Celery retry writes a distinct object rather
         # than overwriting (S3) or accumulating storage-suffixed orphans (local).
         filename = f"corpus_logo_{corpus.pk}_{uuid.uuid4().hex[:8]}.{ext}"
-        corpus.icon.save(filename, ContentFile(image_bytes), save=True)
+        corpus.icon.save(filename, ContentFile(image_bytes), save=False)
+        corpus.save(update_fields=["icon", "modified"])
         cls.log_action("Updated icon for", corpus, user)
         return ServiceResult.success(None)
 
@@ -543,6 +543,31 @@ class CorpusService(BaseService):
             copy_walls(Corpus, {source.pk: fork.pk})
             set_permissions_for_obj_to_user(user, fork, [PermissionTypes.CRUD])
         return fork
+
+    @staticmethod
+    def embedder_error(path: str | None) -> str:
+        """Why no corpus can choose this embedder, or ``""``.
+
+        It has to be one that this installation has, and administrators choose which
+        of them it uses.
+        """
+        from opencontractserver.documents.models import PipelineSettings
+        from opencontractserver.pipeline.base.embedder import BaseEmbedder
+        from opencontractserver.pipeline.utils import get_component_by_name
+
+        if not path:
+            return ""
+        try:
+            component = get_component_by_name(path)
+        except Exception:  # No such module or class.
+            component = None
+        if component is None:
+            return f"Embedder '{path}' not found in the registry."
+        if not issubclass(component, BaseEmbedder):
+            return f"'{path}' is not an embedder component."
+        if not PipelineSettings.get_instance().is_component_enabled(path):
+            return f"Embedder '{path}' is not enabled."
+        return ""
 
     @classmethod
     def assert_embedder_change_allowed(

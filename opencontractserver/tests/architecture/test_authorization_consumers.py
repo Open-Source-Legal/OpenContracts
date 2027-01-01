@@ -173,7 +173,6 @@ CHECKED_BY_THE_SERVICE = {
     "opencontractserver/extracts/services/metadata.py::get_metadata_completion_status": [
         "Corpus by id"
     ],
-    f"{_WORKERS}/corpus_access_token_service.py::create_token": ["WorkerAccount by id"],
     f"{_WORKERS}/worker_account_service.py::set_active": ["WorkerAccount by id"],
     # Checked by the lines after it, by a rule that needs the row.
     "opencontractserver/analyzer/services/analysis_lifecycle_service.py"
