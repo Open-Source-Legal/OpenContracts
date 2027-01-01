@@ -1,5 +1,6 @@
 """What is behind a wall is looked up once, and lists give the same answers for it."""
 
+from collections import Counter
 from typing import Any
 from unittest.mock import patch
 
@@ -108,9 +109,13 @@ class WallLookupTests(SurfaceCase):
         self.assertNotIn("walls_", sql)
         self.assertEqual(lookups(3), (once, sql))
         with patch.object(ethical_walls, "MAX_WALLED_IDS", 0):
-            many, sql = lookups(3)
-            self.assertIn("walls_", sql)
-            self.assertGreater(many, 3)
+            # The list asks again which documents are in the matter.
+            again, large = lookups(3)
+            self.assertEqual(again, once)
+            self.assertGreater(
+                large.count("documents_documentpath"),
+                sql.count("documents_documentpath"),
+            )
         self.assertFalse(rows.exists())
 
     def test_a_change_of_rights_forgets_them(self):
@@ -123,3 +128,33 @@ class WallLookupTests(SurfaceCase):
             self.assertTrue(self.sees(self.conflicted, self.other_matter))
             forget_memos()
             self.assertFalse(self.sees(self.conflicted, self.other_matter))
+
+    def test_each_model_starts_from_what_was_found_for_its_parents(self):
+        """Who is behind which wall is asked once, and no lookup repeats another."""
+        parties = [self.conflicted]
+        barriers.screen("Matter", parties, [self.matter])
+        barriers.screen("Document", parties, [self.other_document])
+        barriers.hold("Hold", [self.sibling], ["documents.update_document"])
+        with (
+            answering(RequestFactory().get("/")),
+            CaptureQueriesContext(connection) as queries,
+        ):
+            for model in MODELS:
+                for action in (P.READ, P.UPDATE, P.DELETE):
+                    rows = model.objects.all()
+                    str(BaseService.allowed(rows, self.conflicted, action).query)
+        asked = [query["sql"] for query in queries]
+        self.assertEqual(len([sql for sql in asked if '"walls_wall"' in sql]), 1)
+        repeated = [sql for sql, times in Counter(asked).items() if times > 1]
+        self.assertEqual(repeated, [])
+
+    def test_a_check_goes_by_what_a_list_has_found(self):
+        barriers.screen("Matter", [self.conflicted], [self.matter])
+        with answering(RequestFactory().get("/")):
+            self.assertFalse(self.sees(self.conflicted, self.matter))
+            str(Document.objects.visible_to_user(self.conflicted).query)
+            with CaptureQueriesContext(connection) as queries:
+                for document in (self.document, self.sibling, self.other_document):
+                    walled = ethical_walls.walled(self.conflicted, document, P.READ)
+                    self.assertEqual(walled, document != self.other_document)
+        self.assertEqual(len(queries), 0)
