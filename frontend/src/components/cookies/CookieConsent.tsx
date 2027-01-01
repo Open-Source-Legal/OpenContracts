@@ -482,15 +482,10 @@ export const isAcceptanceRemembered = () =>
  * Close the dialog and remember the answer in this browser. Every way of
  * accepting has to do this or the dialog returns (`CookieConsentPrompt`).
  */
-export const rememberAcceptance = () => {
+const rememberAcceptance = () => {
   localStorage.setItem(ACCEPTED_KEY, "true");
-  showCookieAcceptModal(false);
-};
-
-/** The dialog also asks for analytics, so its button consents to both. */
-const acceptInDialog = () => {
   setAnalyticsConsent(true);
-  rememberAcceptance();
+  showCookieAcceptModal(false);
 };
 
 /** What a visitor of the hosted demo agrees to. */
@@ -649,11 +644,11 @@ export const CookieConsentDialog = ({ onSignIn }: CookieConsentDialogProps) => {
       } else {
         toast.error("Failed to record consent");
       }
-      acceptInDialog();
+      rememberAcceptance();
     },
     onError: (error) => {
       toast.error(`Error recording consent: ${error.message}`);
-      acceptInDialog();
+      rememberAcceptance();
     },
   });
 
@@ -664,7 +659,7 @@ export const CookieConsentDialog = ({ onSignIn }: CookieConsentDialogProps) => {
     } else {
       // Anonymous users have no account to record it on, and a local install
       // asks for no consent
-      acceptInDialog();
+      rememberAcceptance();
     }
   };
 

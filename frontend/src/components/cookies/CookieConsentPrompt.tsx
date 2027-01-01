@@ -1,19 +1,16 @@
 import { useEffect } from "react";
 import { useReactiveVar } from "@apollo/client";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useMatch, useNavigate } from "react-router-dom";
 
 import {
   authStatusVar,
+  authToken,
   backendUserObj,
   showCookieAcceptModal,
 } from "../../graphql/cache";
 import { useAuthLogin } from "../../hooks/useAuthLogin";
 import { useEnv } from "../hooks/UseEnv";
-import {
-  CookieConsentDialog,
-  isAcceptanceRemembered,
-  rememberAcceptance,
-} from "./CookieConsent";
+import { CookieConsentDialog, isAcceptanceRemembered } from "./CookieConsent";
 
 const LOGIN_PATH = "/login";
 
@@ -21,35 +18,38 @@ const LOGIN_PATH = "/login";
  * Asks for consent unless this browser or the signed-in account has accepted.
  *
  * On a new device everyone starts signed out, so the dialog offers to sign in
- * and stays off the login page. The account does not say whether analytics was
- * part of what its owner accepted, so its answer does not turn analytics on.
+ * and stays off the login page. An account's answer is its owner's alone: it is
+ * not remembered for others who use this browser, and does not turn analytics on.
  */
 export const CookieConsentPrompt = () => {
   const { REACT_APP_LOCAL_INSTALL, REACT_APP_USE_AUTH0 } = useEnv();
   const visible = useReactiveVar(showCookieAcceptModal);
   const status = useReactiveVar(authStatusVar);
-  // Undefined after a password login, until the session check has answered.
-  const accepted = useReactiveVar(backendUserObj)?.cookieConsentAccepted;
-  const onLoginPage = useLocation().pathname === LOGIN_PATH;
+  const accountAccepted = useReactiveVar(backendUserObj)?.cookieConsentAccepted;
+  // A failed session check reports ANONYMOUS, but keeps the token for a retry.
+  const hasToken = Boolean(useReactiveVar(authToken));
+  const isSignedOut = status === "ANONYMOUS" && !hasToken;
+  const onLoginPage = useMatch(LOGIN_PATH) !== null;
   const navigate = useNavigate();
   const { doLogin } = useAuthLogin();
 
   useEffect(() => {
-    if (isAcceptanceRemembered()) return;
-    if (REACT_APP_LOCAL_INSTALL) {
+    const mustAsk =
       // A notice about this computer. No account can have read it elsewhere.
-      showCookieAcceptModal(true);
-    } else if (status === "ANONYMOUS") {
-      showCookieAcceptModal(!onLoginPage);
-    } else if (status === "AUTHENTICATED" && accepted) {
-      rememberAcceptance();
-    } else if (status === "AUTHENTICATED" && accepted === false) {
-      showCookieAcceptModal(true);
-    }
-  }, [REACT_APP_LOCAL_INSTALL, status, accepted, onLoginPage]);
+      REACT_APP_LOCAL_INSTALL ||
+      (isSignedOut && !onLoginPage) ||
+      (status === "AUTHENTICATED" && accountAccepted === false);
+    showCookieAcceptModal(mustAsk && !isAcceptanceRemembered());
+  }, [
+    REACT_APP_LOCAL_INSTALL,
+    isSignedOut,
+    onLoginPage,
+    status,
+    accountAccepted,
+  ]);
 
   if (!visible) return null;
-  const canSignIn = status === "ANONYMOUS" && !REACT_APP_LOCAL_INSTALL;
+  const canSignIn = isSignedOut && !REACT_APP_LOCAL_INSTALL;
   const signIn = REACT_APP_USE_AUTH0 ? doLogin : () => navigate(LOGIN_PATH);
   return <CookieConsentDialog onSignIn={canSignIn ? signIn : undefined} />;
 };

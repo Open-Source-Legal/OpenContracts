@@ -84,8 +84,8 @@ async function fetchCsrfToken(): Promise<string | null> {
 export const test = baseTest.extend({
   page: async ({ page }, use) => {
     // Dismiss the cookie-consent modal before any navigation so it
-    // doesn't block interactions. The CookieConsent component in App.tsx
-    // checks localStorage("oc_cookieAccepted") on mount.
+    // doesn't block interactions. CookieConsentPrompt does not ask in a
+    // browser that has localStorage("oc_cookieAccepted").
     await page.addInitScript(() => {
       localStorage.setItem("oc_cookieAccepted", "true");
     });
