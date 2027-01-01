@@ -114,6 +114,10 @@ export interface CompactionNotice {
  * sub-agent invocation (rich-mention agent delegation, Task 14). It is
  * ``undefined`` / ``null`` for top-level approvals, in which case the modal
  * falls back to rendering the plain ``Tool: <name>`` header.
+ *
+ * ``documentName`` says which document the call is about when the agent of a
+ * corpus passes on a call of one of its documents (``ask_document``): the title,
+ * or the ID if it has none.
  */
 export interface PendingApproval {
   messageId: string;
@@ -126,4 +130,5 @@ export interface PendingApproval {
     slug: string;
     name: string;
   } | null;
+  documentName?: string;
 }

@@ -108,6 +108,12 @@ TOOL_OUTPUT_TRUNCATION_NOTICE: str = (
     "use start/end parameters to load specific sections]"
 )
 
+# How much is repeated of a finished tool call that a person had approved: of its
+# arguments, and of its result. Both go into the prompt of the sub-agent that asked
+# for it, and into the message of the next approval. A call that still waits for
+# approval is always shown and carried out in full.
+FINISHED_CALL_MAX_CHARS: int = 4_000
+
 # Floor (in characters) for the budget-derived default chunk size used by
 # ``load_document_text`` when ``end`` is omitted. Keeps the implicit slice
 # big enough to be useful for whole-document tasks (summarisation, full-text

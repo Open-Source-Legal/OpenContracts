@@ -206,7 +206,8 @@ Two pairs of fields look alike and mean different things:
   read that analysis or extract. They are set on results of extracts, of external
   analyzers, and of a run on a document outside a corpus. A row has one or the other. What
   an extract quotes is in the name of whoever set the run off, for instance with an upload,
-  and follows the extract for that person too.
+  and follows the extract for that person too. A copy that an agent makes of a row under
+  another label keeps the field of the original.
 - **`analysis` only chooses a view.** What a built-in analyzer or the enrichment writes
   into a corpus belongs to the corpus. Every reader of the corpus can find it, even if
   the analysis itself is private.
@@ -219,8 +220,10 @@ its relationships stay and become ordinary.
 ### Notes and feedback
 
 A note is read like an annotation, and its author keeps every right to it. Visitors see
-public notes only. In the app only the author edits a note. Deleting it, and changing it
-through an agent, also works with the right on the document and the corpus.
+public notes only. Writing one in a corpus takes what an annotation takes there, and
+CREATE on the document without a corpus, in the app and through an agent
+(`NoteService.create_note`). In the app only the author edits a note. Deleting it, and
+changing it through an agent, also works with the right on the document and the corpus.
 
 Feedback can be read by whoever can read the annotation. Only its author, or a grant,
 changes it. All copies of a file share its parser output, and feedback on a
@@ -458,13 +461,16 @@ brings, and a person approves each call, but gets none that an agent configurati
 Having made one gives no right to it. A corpus agent is for whoever can read the corpus, and
 changing it takes CRUD there. While an agent is switched off, only those who may change it
 see it, so that they can switch it on again (`discovery.py::agents_shown`). Nobody can use
-it: code that starts, mentions or picks an agent asks for `is_active` as well.
+it: code that starts, mentions or picks an agent asks for `is_active` as well. In a chat, a
+corpus agent answers only in its own corpus, whether it was picked or mentioned. A chat
+ends when the agent that was picked for it can no longer be used. If that was a default
+agent, the next one in line answers from the next message on.
 
 **Memory.** The memory of a corpus is read with the corpus and changed with CRUD on it. A wall
 around the document that holds it counts as well (`corpuses.py::can_read_memory`).
 Personal memory is for one person. An agent gets it only in a chat nobody else can read,
-and an MCP client only when signed in as that person. History is for whoever may change
-the memory (`agents/services/corpus_memory_service.py`).
+which is asked before every message, and an MCP client only when signed in as that person.
+History is for whoever may change the memory (`agents/services/corpus_memory_service.py`).
 
 **Corpus groups** never open a corpus. Members are filtered by the viewer's corpus READ
 on every call, and an editor can add or remove only members they can see. See

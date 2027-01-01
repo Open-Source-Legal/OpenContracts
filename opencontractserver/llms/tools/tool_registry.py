@@ -1098,7 +1098,6 @@ AVAILABLE_TOOLS: tuple[ToolDefinition, ...] = (
         parameters=(
             ("thread_id", "ID of the thread", True),
             ("limit", "Maximum number of messages to return (default 20)", False),
-            ("include_deleted", "Include soft-deleted messages (default False)", False),
         ),
     ),
     ToolDefinition(

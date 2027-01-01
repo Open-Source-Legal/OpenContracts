@@ -12,7 +12,7 @@ import logging
 from typing import TYPE_CHECKING, Any, Callable, Literal
 
 from django.contrib.auth.models import AnonymousUser
-from django.db.models import Count, Q
+from django.db.models import Q
 
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization.labels import unscreened_labels
@@ -26,7 +26,7 @@ from .formatters import (
     format_corpus_summary,
     format_document_summary,
     format_message,
-    format_message_with_replies,
+    format_message_tree,
     format_thread_summary,
 )
 from .memory import get_corpus_memory, get_my_corpus_notes
@@ -564,10 +564,7 @@ def list_threads(
     Returns:
         Dict with total_count and list of thread summaries
     """
-    from opencontractserver.conversations.models import (
-        Conversation,
-        ConversationTypeChoices,
-    )
+    from opencontractserver.conversations.services import ConversationService
     from opencontractserver.corpuses.services import (
         CorpusDocumentService,
         CorpusService,
@@ -577,16 +574,8 @@ def list_threads(
     user = user or AnonymousUser()
     corpus = CorpusService.get_by_slug(user, corpus_slug, creator_slug)
 
-    qs = (
-        BaseService.filter_visible(Conversation, user)
-        .filter(
-            conversation_type=ConversationTypeChoices.THREAD, chat_with_corpus=corpus
-        )
-        .annotate(
-            message_count=Count(
-                "chat_messages", filter=Q(chat_messages__deleted_at__isnull=True)
-            )
-        )
+    qs = ConversationService.with_message_counts(
+        user, ConversationService.get_threads_for_corpus(user, corpus.pk)
     )
 
     if document_slug:
@@ -629,48 +618,25 @@ def get_thread_messages(
     """
     from django.core.exceptions import ObjectDoesNotExist
 
-    from opencontractserver.conversations.models import (
-        ChatMessage,
-        Conversation,
-        ConversationTypeChoices,
-    )
+    from opencontractserver.conversations.services import ConversationService
     from opencontractserver.corpuses.services import CorpusService
 
     user = user or AnonymousUser()
     corpus = CorpusService.get_by_slug(user, corpus_slug, creator_slug)
-
-    threads = BaseService.filter_visible(Conversation, user).filter(
-        conversation_type=ConversationTypeChoices.THREAD, chat_with_corpus=corpus
-    )
-    thread = BaseService.find(threads, thread_id, user)
+    thread = ConversationService.get_corpus_thread(user, corpus.pk, thread_id)
 
     if not thread:
         raise ObjectDoesNotExist(f"Thread {thread_id} not found")
 
-    if flatten:
-        messages = list(
-            BaseService.filter_visible(ChatMessage, user)
-            .filter(conversation=thread)
-            .order_by("created_at")
-        )
-        return {
-            "thread_id": str(thread.id),
-            "title": thread.title or "",
-            "messages": [format_message(m) for m in messages],
-        }
-
-    # Build hierarchical structure with prefetch
-    root_messages = list(
-        BaseService.filter_visible(ChatMessage, user)
-        .filter(conversation=thread, parent_message__isnull=True)
-        .prefetch_related("replies__replies")
-        .order_by("created_at")
-    )
-
+    messages = ConversationService.get_messages(user, thread)
     return {
         "thread_id": str(thread.id),
         "title": thread.title or "",
-        "messages": [format_message_with_replies(m, user) for m in root_messages],
+        "messages": (
+            [format_message(m) for m in messages]
+            if flatten
+            else format_message_tree(messages)
+        ),
     }
 
 
@@ -699,11 +665,7 @@ def create_thread_message(
     """
     from django.core.exceptions import PermissionDenied, ValidationError
 
-    from opencontractserver.conversations.models import (
-        ChatMessage,
-        Conversation,
-        ConversationTypeChoices,
-    )
+    from opencontractserver.conversations.models import ChatMessage, Conversation
     from opencontractserver.conversations.services import ConversationService
     from opencontractserver.corpuses.services import CorpusService
 
@@ -711,10 +673,7 @@ def create_thread_message(
         raise PermissionDenied("Authentication required for write tools")
 
     corpus = CorpusService.get_by_slug(user, corpus_slug, creator_slug)
-    threads = BaseService.filter_visible(Conversation, user).filter(
-        conversation_type=ConversationTypeChoices.THREAD, chat_with_corpus=corpus
-    )
-    thread = BaseService.find(threads, thread_id, user)
+    thread = ConversationService.get_corpus_thread(user, corpus.pk, thread_id)
     if thread is None:
         raise Conversation.DoesNotExist("Conversation matching query does not exist.")
     saved, error = ConversationService.post_message(

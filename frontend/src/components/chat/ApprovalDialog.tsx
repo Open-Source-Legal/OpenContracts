@@ -142,6 +142,11 @@ export const ApprovalDialog: React.FC<ApprovalDialogProps> = ({
                 Tool: {pendingApproval.toolCall.name}
               </div>
             )}
+            {pendingApproval.documentName && (
+              <div style={{ marginBottom: "0.5rem", overflowWrap: "anywhere" }}>
+                Document: {pendingApproval.documentName}
+              </div>
+            )}
             {pendingApproval.toolCall.arguments &&
               Object.keys(pendingApproval.toolCall.arguments).length > 0 && (
                 <div>

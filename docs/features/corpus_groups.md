@@ -14,7 +14,9 @@ so adding or removing a corpus takes effect on the very next question.
 
 A group may also bind a **default agent**
 (`agents.AgentConfiguration`). That is the orchestrator persona for the group;
-its `available_tools` should include `search_across_corpora`.
+its `available_tools` should include `search_across_corpora`. Choose a global agent
+for a group that is used from several corpora: an agent that belongs to a corpus
+answers only in chats about that corpus.
 
 ## Managing your groups
 

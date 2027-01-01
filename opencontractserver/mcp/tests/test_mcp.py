@@ -1736,12 +1736,9 @@ class MCPFormattersExtendedTest(TestCase):
 
     def test_format_message_with_replies(self):
         """Test message formatting with replies."""
-        from django.contrib.auth.models import AnonymousUser
+        from opencontractserver.mcp.formatters import format_message_tree
 
-        from opencontractserver.mcp.formatters import format_message_with_replies
-
-        anonymous = AnonymousUser()
-        result = format_message_with_replies(self.message, anonymous)
+        (result,) = format_message_tree([self.message, self.reply])
 
         self.assertEqual(result["id"], str(self.message.id))
         self.assertEqual(result["content"], "Formatter message content")
@@ -1751,20 +1748,16 @@ class MCPFormattersExtendedTest(TestCase):
 
     def test_format_message_with_replies_max_depth(self):
         """Test message formatting respects max depth."""
-        from django.contrib.auth.models import AnonymousUser
-
         from opencontractserver.mcp.formatters import format_message_with_replies
-
-        anonymous = AnonymousUser()
 
         # Test with max_depth=0 should not include any replies
         result = format_message_with_replies(
-            self.message, anonymous, max_depth=0, current_depth=0
+            self.message, {self.message.pk: [self.reply]}, max_depth=0, current_depth=0
         )
 
         self.assertEqual(result["replies"], [])
         # Should have indication if more replies exist
-        self.assertIn("has_more_replies", result)
+        self.assertTrue(result["has_more_replies"])
 
 
 class MCPServerAsyncTest(TestCase):

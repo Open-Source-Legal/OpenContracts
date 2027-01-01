@@ -551,7 +551,8 @@ Shared memory is queued for every agent's system prompt by
 `llms/agents/agent_factory.py::_inject_corpus_memory`. Personal memory is
 queued only when the caller opts in (`AgentConfig.personal_memory`, set by the
 interactive chat consumer) and the conversation is the user's alone
-(`ConversationService.is_private_chat_of`). Corpus actions, thread replies
+(`ConversationService.is_private_chat_of`). The consumer asks again before
+each turn, and builds the agent anew when the answer has changed. Corpus actions, thread replies
 and research runs act for a user but publish what they write, so they never
 receive it. The `get_corpus_memory` tool
 (`opencontractserver/llms/tools/core_tools/memory.py`) reads shared memory
@@ -986,23 +987,28 @@ The `resume_with_approval()` method performs strict state validation:
 2. Checks `data['state']` is exactly `AWAITING_APPROVAL`
 3. Handles duplicate requests gracefully (returns empty generator if already completed/cancelled)
 4. Raises `ValueError` for invalid states
+5. Records the decision, before anything is carried out (`CoreConversationManager.record_decision`). The row changes only while it still waits, so if the same conversation is open twice, one request acts on the decision and the other one gets an empty generator
+
+A decided message is finished: `data['state']` is `completed` or `cancelled`, `data['approval_decision']` is `approved` or `rejected`, and its text says so too. It looks the same while the call runs, after it, and if the worker stops in between, because the chat shows a decided message with its decision and never offers it again. What is missing in the last case is the answer: the user has to look whether the call was made, and can ask again.
+
+It waits for approval again only if the call did not start, because the tool refused it or the connection closed first (`take_back_decision`). `ApprovedCall.started` says so: the tool sets it after its checks. An agent that does not have the tool any more, for instance because another default agent took over, tells the user so, and the message stays decided.
 
 ###### Tool Execution Paths (Approved)
 
-When approved, the framework attempts to execute the tool using two fallback paths:
+When approved, `PydanticAICoreAgent.execute_approved_call()` carries out that one call, with the arguments the person saw. It finds the tool in one of two ways:
 
 1. **Agent Config Tools**: Searches `self.config.tools` for a matching tool name and executes it
 2. **PydanticAI Registry** (fallback): Looks up the tool via `_get_function_tools(self.pydantic_ai_agent)` and extracts the underlying callable
 
-Both paths use an empty context with `skip_approval_gate=True` to prevent re-triggering the gate, and preserve the original `tool_call_id`.
+Both paths use a context of their own with `skip_approval_gate=True`, and preserve the original `tool_call_id`. Everything else the tool checks, such as the rights of its user, it checks as usual.
 
 After execution, a continuation prompt containing the tool result is fed back into `_stream_core()` with a fresh `ChatMessage` for the resumed run, linked to the original user message.
 
 ###### Rejection Path
 
 When `approved=False`:
-1. Emits `ApprovalResultEvent` with `decision="rejected"`
-2. Marks the paused message as `CANCELLED` in the database
+1. Marks the paused message as `CANCELLED` in the database
+2. Emits `ApprovalResultEvent` with `decision="rejected"`
 3. Emits a `FinalEvent` with a rejection message and stops
 
 ###### Event Sequence
@@ -1057,47 +1063,44 @@ User ──▶ CorpusAgent ──ask_document──▶ DocumentSubAgent
            User approves/rejects via frontend modal
                         │
                         ▼
-           resume_with_approval() re-invokes ask_document
-           with config._approval_bypass_allowed = True
+           resume_with_approval() re-invokes ask_document,
+           which builds the sub-agent again
                         │
                         ▼
-           Sub-agent created with skip_approval_gate=True
-           (tool executes without re-prompting)
+           The approved call is carried out on the sub-agent,
+           with the arguments the user saw
+                        │
+                        ▼
+           The sub-agent gets the question again, with a note of
+           what was carried out and what it returned
+                        │
+            ┌───────────┴───────────┐
+            ▼                       ▼
+     It answers, and the     It asks for another call:
+     corpus agent goes on    a new message waits for approval
 ```
 
-**Metadata Preservation:**
+**One approval, one call.** The sub-agent keeps its approval gate after an
+approval (`for_document(skip_approval_gate=False)`). Whatever else it wants to
+do that needs approval pauses the conversation again:
+`resume_with_approval()` emits an `ApprovalNeededEvent` with a new message. If the
+sub-agent fails after the approved call, the answer of `ask_document` has the error
+and the calls that were carried out.
 
-The `ToolConfirmationRequired` exception carries sub-agent tool details
-in `_`-prefixed keys for frontend display:
+**What travels with the pause.** `ask_document_tool` adds `_`-prefixed keys to
+its arguments (`constants/tools.py::SUB_TOOL_NAME` and its neighbours). They
+are stored with the paused message and never reach a tool:
 
-```python
-raise ToolConfirmationRequired(
-    tool_name="ask_document",
-    tool_args={
-        "document_id": document_id,
-        "question": question,
-        # Metadata for UI display (stripped before execution):
-        "_sub_tool_name": "update_document_summary",
-        "_sub_tool_arguments": {"new_content": "..."},
-    },
-)
-```
+| Key | Holds |
+|-----|-------|
+| `_sub_tool_name`, `_sub_tool_arguments` | The call that waits. The frontend (`CorpusChat.tsx`) shows it in the approval modal in place of `ask_document`, and it is the call that an approval carries out |
+| `_sub_tool_document` | The title of the document, which the modal shows as well |
+| `_sub_tools_carried_out` | The approved calls before it, each with `name`, `arguments` and `result`, the last two as text of limited length (`FINISHED_CALL_MAX_CHARS`). The sub-agent keeps no conversation, so it is told about all of them each time it starts over |
 
-The frontend (CorpusChat) unwraps these to show the actual sub-tool name
-and arguments in the approval modal, rather than the generic
-`ask_document` wrapper.
-
-**Security: Approval Bypass Protection:**
-
-The `skip_approval` mechanism uses `config._approval_bypass_allowed`
-(a runtime flag on `AgentConfig`) rather than a function parameter, to
-prevent LLM prompt injection from bypassing approval gates:
-
-- Normal execution: `_approval_bypass_allowed` is `False` (default)
-- Post-approval resume: `resume_with_approval()` sets it to `True` in a
-  `try/finally` block, ensuring it is always reset
-- The flag is read inside `ask_document_tool`'s closure and passed to
-  `_agents_api.for_document(skip_approval_gate=bypass)`
+While the approved call is carried out, `resume_with_approval()` hands these
+keys to the closure of `ask_document_tool` in `AgentConfig._approved_metadata`,
+and empties it in a `finally` block. They are no function parameters, so the
+model cannot fill them in.
 
 **Defensive Handling:**
 
@@ -1107,7 +1110,7 @@ crashing the tool. The sub-agent stream continues normally.
 
 **Key Files:**
 - `agents/pydantic_ai_agents.py`: `ask_document_tool()` closure,
-  `resume_with_approval()` bypass flag
+  `execute_approved_call()`, `resume_with_approval()`
 - `frontend/src/components/corpuses/CorpusChat.tsx`: Sub-tool unwrapping
   in `ASYNC_APPROVAL_NEEDED` handler
 - `tests/test_nested_approval_gates.py`: Comprehensive test suite
@@ -2362,8 +2365,10 @@ The framework includes a set of moderation tools for threaded discussion managem
 
 **Read-Only Tools** (no approval required):
 - `get_thread_context` / `aget_thread_context` — Get thread metadata (title, lock/pin status, message count)
-- `get_thread_messages` / `aget_thread_messages` — List messages in a thread (paginated)
+- `get_thread_messages` / `aget_thread_messages` — List the most recent messages in a thread
 - `get_message_content` / `aget_message_content` — Get a single message's full content
+
+They show what the acting user can read: `user_id` is bound by the agent factory. Nobody reads a deleted message.
 
 **Write Tools** (require approval):
 - `lock_thread` / `alock_thread` — Lock a thread to prevent new messages

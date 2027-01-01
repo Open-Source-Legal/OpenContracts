@@ -71,9 +71,11 @@ def get_thread_context(thread_id: int, user_id: int | None = None) -> dict[str, 
             anonymous visitor.
 
     Returns:
-        Dictionary with thread metadata including title, creator, lock/pin status
+        Dictionary with thread metadata including title, creator, lock/pin status.
+        ``message_count`` counts the messages that they can read.
     """
     from opencontractserver.conversations.models import Conversation
+    from opencontractserver.conversations.services import ConversationService
     from opencontractserver.corpuses.models import Corpus
     from opencontractserver.documents.models import Document
 
@@ -109,7 +111,7 @@ def get_thread_context(thread_id: int, user_id: int | None = None) -> dict[str, 
         "corpus_title": corpus.title if corpus else None,
         "document_id": document.pk if document else None,
         "document_title": document.title if document else None,
-        "message_count": thread.chat_messages.count(),
+        "message_count": ConversationService.get_messages(user, thread).count(),
         "is_deleted": thread.deleted_at is not None,
     }
 
@@ -125,33 +127,35 @@ async def aget_thread_context(
 
 def get_thread_messages(
     thread_id: int,
+    user_id: int | None = None,
     limit: int = DEFAULT_THREAD_MESSAGE_LIMIT,
-    include_deleted: bool = False,
 ) -> list[dict[str, Any]]:
     """
     Retrieve recent messages from a thread.
 
     Args:
         thread_id: Primary key of the Conversation (thread)
+        user_id: Whom the answer is for, who must be able to read the thread. They
+            get the messages that they can read, and nobody reads a deleted one.
+            ``None`` is an anonymous visitor.
         limit: Maximum messages to return (most recent first)
-        include_deleted: Whether to include soft-deleted messages
 
     Returns:
         List of message dictionaries with content, author, timestamps, votes
     """
-    from opencontractserver.conversations.models import ChatMessage, Conversation
+    from opencontractserver.conversations.models import Conversation
+    from opencontractserver.conversations.services import ConversationService
 
-    try:
-        thread = Conversation.objects.get(pk=thread_id)
-    except Conversation.DoesNotExist:
+    user = get_user_or_none(user_id)
+    thread = BaseService.get_or_none(Conversation, thread_id, user)
+    if thread is None:
         raise ValueError(f"Thread with id={thread_id} does not exist.")
 
-    if include_deleted:
-        messages_qs = ChatMessage.all_objects.filter(conversation=thread)
-    else:
-        messages_qs = ChatMessage.objects.filter(conversation=thread)
-
-    messages_qs = messages_qs.select_related("creator").order_by("-created_at")[:limit]
+    messages_qs = (
+        ConversationService.get_messages(user, thread)
+        .select_related("creator")
+        .order_by("-created_at")[:limit]
+    )
 
     return [
         {
@@ -172,14 +176,12 @@ def get_thread_messages(
 
 async def aget_thread_messages(
     thread_id: int,
+    user_id: int | None = None,
     limit: int = DEFAULT_THREAD_MESSAGE_LIMIT,
-    include_deleted: bool = False,
 ) -> list[dict[str, Any]]:
     """Async version of get_thread_messages."""
     return await sync_to_async(get_thread_messages, thread_sensitive=False)(
-        thread_id=thread_id,
-        limit=limit,
-        include_deleted=include_deleted,
+        thread_id, user_id, limit
     )
 
 
@@ -191,7 +193,8 @@ def get_message_content(message_id: int, user_id: int | None = None) -> dict[str
         message_id: Primary key of the ChatMessage
         user_id: Whom the answer is for, who must be able to read the message. The
             thread is named only if they can read that too, which the author of a
-            message may no longer do. ``None`` is an anonymous visitor.
+            message may no longer do. Only replies that they can read are counted.
+            ``None`` is an anonymous visitor.
 
     Returns:
         Dictionary with full message content and metadata
@@ -205,6 +208,7 @@ def get_message_content(message_id: int, user_id: int | None = None) -> dict[str
     thread = BaseService.get_or_none(
         Conversation, msg.conversation_id, user, attempt=False
     )
+    replies = BaseService.filter_visible(ChatMessage, user).filter(parent_message=msg)
 
     return {
         "id": msg.id,
@@ -220,7 +224,7 @@ def get_message_content(message_id: int, user_id: int | None = None) -> dict[str
         "upvote_count": msg.upvote_count,
         "downvote_count": msg.downvote_count,
         "parent_message_id": msg.parent_message_id,
-        "reply_count": msg.replies.count(),
+        "reply_count": replies.count(),
     }
 
 

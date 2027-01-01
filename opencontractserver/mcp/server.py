@@ -27,7 +27,6 @@ from functools import partial
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Callable
 
-from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.slug_utils import (
     format_corpus_address,
     parse_corpus_address,
@@ -1660,10 +1659,7 @@ def get_scoped_resource_definitions(
     """
     from django.contrib.auth.models import AnonymousUser
 
-    from opencontractserver.conversations.models import (
-        Conversation,
-        ConversationTypeChoices,
-    )
+    from opencontractserver.conversations.services import ConversationService
     from opencontractserver.corpuses.models import Corpus
     from opencontractserver.corpuses.services import (
         CorpusDocumentService,
@@ -1703,14 +1699,9 @@ def get_scoped_resource_definitions(
         )
 
     # Add thread resources
-    threads = (
-        BaseService.filter_visible(Conversation, effective_user)
-        .filter(
-            conversation_type=ConversationTypeChoices.THREAD,
-            chat_with_corpus=corpus,
-        )
-        .order_by("-created")[:limit]
-    )
+    threads = ConversationService.get_threads_for_corpus(
+        effective_user, corpus.pk
+    ).order_by("-created")[:limit]
     for thread in threads:
         resources.append(
             Resource(

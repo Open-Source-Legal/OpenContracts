@@ -24,7 +24,9 @@ from opencontractserver.llms.tools.tool_registry import (
     ToolFunctionRegistry,
 )
 from opencontractserver.tasks.agent_tasks import run_agent_corpus_action
+from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.users.models import User
+from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 BUILD_MODEL = "opencontractserver.llms.agents.pydantic_ai_agents.abuild_agent_model"
 
@@ -188,13 +190,19 @@ class ToolRunTests(TransactionTestCase):
                 self.assertEqual(
                     call(name, new_content=text), str({"version": version})
                 )
-                self.assertEqual(get_corpus_description(self.corpus.pk), text)
+                self.assertEqual(
+                    get_corpus_description(self.corpus.pk, user_id=self.user.pk), text
+                )
                 self.assertEqual(call(name, new_content=text), str({"version": None}))
 
     def test_a_corpus_description_outlives_the_account_of_its_owner(self):
         self.run_tool("update_corpus_description", new_content="Leases")
+        reader = User.objects.create_user(username="reader")
+        set_permissions_for_obj_to_user(reader, self.corpus, [PermissionTypes.READ])
         User.objects.filter(pk=self.user.pk).update(is_active=False)
-        self.assertEqual(get_corpus_description(self.corpus.pk), "Leases")
+        self.assertEqual(
+            get_corpus_description(self.corpus.pk, user_id=reader.pk), "Leases"
+        )
 
     def test_a_document_action_adds_one_note_and_completes(self):
         action = CorpusAction.objects.create(

@@ -208,22 +208,15 @@ def get_thread_resource(
     URI: thread://{creator_slug}/{corpus_slug}/threads/{thread_id}
     Returns: JSON with thread metadata and optionally messages
     """
-    from opencontractserver.conversations.models import (
-        ChatMessage,
-        Conversation,
-        ConversationTypeChoices,
-    )
+    from opencontractserver.conversations.models import Conversation
+    from opencontractserver.conversations.services import ConversationService
     from opencontractserver.corpuses.services import CorpusService
 
-    from .formatters import format_message_with_replies
+    from .formatters import format_message_tree
 
     user = user or AnonymousUser()
     corpus = CorpusService.get_by_address(user, corpus_address)
-
-    threads = BaseService.filter_visible(Conversation, user).filter(
-        conversation_type=ConversationTypeChoices.THREAD, chat_with_corpus=corpus
-    )
-    thread = BaseService.find(threads, thread_id, user)
+    thread = ConversationService.get_corpus_thread(user, corpus.pk, thread_id)
 
     if not thread:
         raise Conversation.DoesNotExist(
@@ -240,13 +233,8 @@ def get_thread_resource(
     }
 
     if include_messages:
-        # Build hierarchical message structure with prefetch
-        messages = list(
-            BaseService.filter_visible(ChatMessage, user)
-            .filter(conversation=thread, parent_message__isnull=True)
-            .prefetch_related("replies__replies")
-            .order_by("created_at")
+        data["messages"] = format_message_tree(
+            ConversationService.get_messages(user, thread)
         )
-        data["messages"] = [format_message_with_replies(msg, user) for msg in messages]
 
     return json.dumps(data)

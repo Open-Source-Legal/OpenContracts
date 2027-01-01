@@ -1,10 +1,12 @@
 """Clean PydanticAI implementation following PydanticAI patterns."""
 
+import asyncio
 import dataclasses
+import inspect
 import json
 import logging
 from collections.abc import AsyncGenerator, Awaitable
-from typing import Any, Callable, Optional, TypeVar, Union
+from typing import Any, Callable, Optional, TypeVar, Union, cast
 from uuid import uuid4
 
 from asgiref.sync import sync_to_async
@@ -35,6 +37,7 @@ from pydantic_graph import End
 from opencontractserver.constants.context_guardrails import (
     CHARS_PER_TOKEN_ESTIMATE,
     COMPACTION_SUMMARY_PREFIX,
+    FINISHED_CALL_MAX_CHARS,
     LARGE_IMPLICIT_CHUNK_WARN_RATIO,
     MIN_IMPLICIT_DOCUMENT_CHUNK_CHARS,
 )
@@ -42,7 +45,18 @@ from opencontractserver.constants.llm import (
     EXTRACT_AGENT_REQUEST_LIMIT,
     STRUCTURED_OUTPUT_RETRIES,
 )
-from opencontractserver.conversations.models import Conversation
+from opencontractserver.constants.tools import (
+    SUB_TOOL_ARGUMENTS,
+    SUB_TOOL_DOCUMENT,
+    SUB_TOOL_NAME,
+    SUB_TOOLS_CARRIED_OUT,
+    TOOL_ERROR_PREFIX,
+)
+from opencontractserver.conversations.models import (
+    ChatMessage,
+    Conversation,
+    MessageTypeChoices,
+)
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.llms.agents.core_agents import (
@@ -76,7 +90,10 @@ from opencontractserver.llms.context_guardrails import (
     messages_to_proxies,
     strip_compaction_prefix,
 )
-from opencontractserver.llms.exceptions import ToolConfirmationRequired
+from opencontractserver.llms.exceptions import (
+    AgentRunStopped,
+    ToolConfirmationRequired,
+)
 from opencontractserver.llms.model_factory import abuild_agent_model
 from opencontractserver.llms.tools.core_tools import (
     AnnotationItem,
@@ -93,8 +110,10 @@ from opencontractserver.llms.tools.core_tools import (
     is_txt_extract_cached,
 )
 from opencontractserver.llms.tools.pydantic_ai_tools import (
+    ApprovedCall,
     PydanticAIDependencies,
     PydanticAIToolFactory,
+    tool_error,
 )
 from opencontractserver.llms.tools.tool_factory import (
     CoreTool,
@@ -111,11 +130,12 @@ from opencontractserver.utils.prompt_sanitization import (
     fence_user_content,
     warn_if_content_large,
 )
+from opencontractserver.utils.text import truncate
 from opencontractserver.utils.tools import deduplicate_tools, get_tool_name
 
 from .pydantic_ai_factory import make_pydantic_ai_agent
 from .timeline_schema import TimelineEntry
-from .timeline_utils import TimelineBuilder
+from .timeline_utils import MAX_TOOL_RESULT_LENGTH, TimelineBuilder
 
 logger = logging.getLogger(__name__)
 
@@ -399,8 +419,6 @@ def _extract_tool_result_summary(event: FunctionToolResultEvent, tool_name: str)
     Truncates at source using :data:`MAX_TOOL_RESULT_LENGTH` so large results
     (e.g. full ``ask_document`` answers) don't bloat ThoughtEvent metadata.
     """
-    from .timeline_utils import MAX_TOOL_RESULT_LENGTH
-
     try:
         result_content = event.part.content
         summary = ""
@@ -421,6 +439,35 @@ def _extract_tool_result_summary(event: FunctionToolResultEvent, tool_name: str)
             "Could not extract tool result summary for %s", tool_name, exc_info=True
         )
     return "Completed"
+
+
+def _finished_call_timeline(name: str, args: str, result: str) -> list[dict[str, Any]]:
+    """Timeline entries for a tool call that was carried out after its approval."""
+    return [
+        {"type": "tool_call", "tool": name, "args": args},
+        {
+            "type": "tool_result",
+            "tool": name,
+            "result": result[:MAX_TOOL_RESULT_LENGTH],
+        },
+    ]
+
+
+def _note_about_carried_out(calls: list[dict[str, Any]]) -> str:
+    """What a sub-agent that starts over has to know about the calls it asked for.
+
+    ``calls`` are those that a person approved, as in ``SUB_TOOLS_CARRIED_OUT``.
+    """
+    if not calls:
+        return ""
+    lines = [
+        "The user approved these tool calls, and they were run. Each result says how "
+        "it went. Do not make the same calls again:"
+    ]
+    for call in calls:
+        described = f"{call['name']}({call['arguments']})\nResult: {call['result']}"
+        lines.append(fence_user_content(described, label="finished tool call"))
+    return "\n\n" + "\n".join(lines)
 
 
 # ---------------------------------------------------------------------------
@@ -1587,28 +1634,11 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
             yield final_event
 
         except ToolConfirmationRequired as e:
-            pending = {
-                "name": e.tool_name,
-                "arguments": e.tool_args,
-                "tool_call_id": e.tool_call_id,
-            }
-            if llm_msg_id is not None:
-                await self.complete_message(
-                    llm_msg_id,
-                    content="Awaiting user approval for tool execution.",
-                    metadata={
-                        "state": str(MessageState.AWAITING_APPROVAL),
-                        "pending_tool_call": pending,
-                        "framework": "pydantic_ai",
-                        "timeline": builder.timeline,
-                    },
-                )
-
-            yield ApprovalNeededEvent(
-                pending_tool_call=pending,
+            yield await self._pause_at(
+                e,
                 user_message_id=user_msg_id,
                 llm_message_id=llm_msg_id,
-                metadata={"state": str(MessageState.AWAITING_APPROVAL)},
+                timeline=builder.timeline,
             )
             return
 
@@ -1634,6 +1664,34 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
                     "framework": "pydantic_ai",
                 },
             )
+
+    async def _pause_at(
+        self,
+        call: ToolConfirmationRequired,
+        *,
+        user_message_id: int | None,
+        llm_message_id: int | None,
+        timeline: list[Any],
+    ) -> ApprovalNeededEvent:
+        """Stop the run at a tool call that a person has to approve first."""
+        if llm_message_id is not None:
+            await self.pause_for_approval(
+                llm_message_id,
+                tool_name=call.tool_name,
+                tool_args=call.tool_args,
+                tool_call_id=call.tool_call_id,
+                timeline=timeline,
+            )
+        return ApprovalNeededEvent(
+            pending_tool_call={
+                "name": call.tool_name,
+                "arguments": call.tool_args,
+                "tool_call_id": call.tool_call_id,
+            },
+            user_message_id=user_message_id,
+            llm_message_id=llm_message_id,
+            metadata={"state": str(MessageState.AWAITING_APPROVAL)},
+        )
 
     async def _structured_response_raw(
         self,
@@ -1831,6 +1889,42 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
                 logger.warning(f"Problematic LLM response body: {e.body}")
             return None
 
+    async def execute_approved_call(self, call: ApprovedCall) -> Any:
+        """Carry out the one call that a person approved, with the arguments they saw.
+
+        The approval takes the place of the question before this call, and of nothing
+        else: the tool checks the rights of its user as it does for any other call.
+        ``call.started`` says afterwards whether it came that far.
+        """
+        call.deps = self.agent_deps.model_copy(update={"skip_approval_gate": True})
+
+        async def run(function: Callable) -> Any:
+            if not hasattr(function, "core_tool"):  # Otherwise its wrapper does this.
+                inspect.signature(function).bind(call, **call.arguments)
+                call.start()
+            result = function(call, **call.arguments)
+            return await result if inspect.isawaitable(result) else result
+
+        for tool in self.config.tools or []:
+            if getattr(tool, "__name__", None) == call.name:
+                logger.info("Carrying out approved tool '%s' of the config", call.name)
+                try:
+                    return await run(tool)
+                except TypeError as e:
+                    # It does not take these arguments. The registry may have one
+                    # that does.
+                    logger.error(f"TypeError calling tool from config: {e}")
+                break
+
+        # Resort to pydantic-ai registry – returns a public ``Tool``.
+        tool_obj = _get_function_tools(self.pydantic_ai_agent).get(call.name)
+        if tool_obj is None or not callable(tool_obj.function):
+            # The agent may have been built anew since it asked.
+            logger.warning("Approved tool '%s' is not one of this agent", call.name)
+            return tool_error(call.name, "this agent does not have the tool any more")
+        logger.info("Carrying out approved tool '%s' of the registry", call.name)
+        return await run(tool_obj.function)
+
     async def resume_with_approval(
         self,
         llm_message_id: int,
@@ -1844,8 +1938,6 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
         """
 
         from django.core.exceptions import ObjectDoesNotExist
-
-        from opencontractserver.conversations.models import ChatMessage
 
         # The paused message is resolved INSIDE this agent's conversation so
         # a caller can never approve or reject another conversation's message
@@ -1951,120 +2043,51 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
             logger.error(f"Unexpected tool_args type: {type(tool_args_raw)}")
             tool_args = {}
 
-        # Strip internal metadata keys (prefixed with _) that are not part
-        # of the tool's actual function signature.  These are injected by
-        # sub-agent approval propagation (e.g. _sub_tool_name) and are
-        # only needed for UI display, not for execution.
-        tool_args = {k: v for k, v in tool_args.items() if not k.startswith("_")}
+        # Keys with a leading underscore are not arguments of the tool. They say
+        # which call of a sub-agent this is about (``SUB_TOOL_NAME``).
+        metadata = {k: v for k, v in tool_args.items() if k.startswith("_")}
+        tool_args = {k: v for k, v in tool_args.items() if k not in metadata}
 
-        # Emit ApprovalResultEvent immediately so consumers are aware of decision
-        yield ApprovalResultEvent(
-            decision="approved" if approved else "rejected",
-            pending_tool_call=pending,
-            user_message_id=paused_msg.id,
-            llm_message_id=paused_msg.id,
+        call = ApprovedCall(tool_name, tool_args, pending.get("tool_call_id"))
+        about_sub_agent = SUB_TOOL_NAME in metadata
+        next_call: ToolConfirmationRequired | None = None
+        result: Any = None
+        # Once this is recorded the message is decided, for the frontend as well, and
+        # another agent on this conversation does not act on it. The task is kept,
+        # because its update can be committed after this has been cancelled.
+        deciding = asyncio.create_task(
+            self.conversation_manager.record_decision(paused_msg, approved)
         )
+        try:
+            if not await asyncio.shield(deciding):
+                logger.info("Message %s was decided by another request", paused_msg.id)
+                return
+            # Emit ApprovalResultEvent immediately so consumers are aware of decision
+            yield ApprovalResultEvent(
+                decision="approved" if approved else "rejected",
+                pending_tool_call=pending,
+                user_message_id=paused_msg.id,
+                llm_message_id=paused_msg.id,
+            )
+            if approved:
+                self.config._approved_metadata = metadata
+                try:
+                    result = await self.execute_approved_call(call)
+                finally:
+                    self.config._approved_metadata = {}
+        except ToolConfirmationRequired as exc:
+            # A sub-agent made the approved call, and asks for the next one.
+            next_call = exc
+        except BaseException:
+            # ``ask_document`` starts before the call in it that was approved, and
+            # takes the name out once that one starts.
+            started = SUB_TOOL_NAME not in metadata if about_sub_agent else call.started
+            if approved and not started and await deciding:
+                await self.conversation_manager.take_back_decision(paused_msg)
+            raise
 
         # Determine result based on decision
         if approved:
-            # Locate tool by name among config.tools if available
-            wrapper_fn = None
-            for tool in self.config.tools or []:
-                if getattr(tool, "__name__", None) == tool_name:
-                    wrapper_fn = tool
-                    logger.info(f"Found tool '{tool_name}' in config.tools: {tool}")
-                    break
-
-            # Approval bypasses confirmation, while retaining execution authority.
-            class _ApprovalCtx:
-                tool_call_id = pending.get("tool_call_id")
-                skip_approval_gate = True
-                deps = self.agent_deps.model_copy(update={"skip_approval_gate": True})
-
-            import inspect
-
-            async def _maybe_await(call_result):  # noqa: D401 – small helper
-                return (
-                    await call_result
-                    if inspect.isawaitable(call_result)
-                    else call_result
-                )
-
-            # Signal post-approval context so closures (e.g. ask_document_tool)
-            # can bypass sub-agent approval gates without exposing a parameter
-            # that the LLM could abuse.
-            self.config._approval_bypass_allowed = True
-
-            # Try to execute the tool
-            tool_executed = False
-
-            try:
-                if wrapper_fn is not None:
-                    # Found in config.tools - these should be callable functions
-                    logger.info(
-                        f"Executing tool '{tool_name}' from config.tools with args: {tool_args}"
-                    )
-                    try:
-                        result = await _maybe_await(
-                            wrapper_fn(_ApprovalCtx(), **tool_args)
-                        )
-                        tool_executed = True
-                    except TypeError as e:
-                        logger.error(f"TypeError calling tool from config: {e}")
-                        # Don't retry here, fall through to registry lookup
-
-                if not tool_executed:
-                    # Resort to pydantic-ai registry – returns a public ``Tool``.
-                    tool_obj = _get_function_tools(self.pydantic_ai_agent).get(
-                        tool_name
-                    )
-                    if tool_obj is None:
-                        raise ValueError(f"Tool '{tool_name}' not found for execution")
-
-                    candidate = tool_obj.function
-                    if not callable(candidate):
-                        raise TypeError(
-                            f"Tool '{tool_name}' has a non-callable function"
-                        )
-
-                    logger.info(
-                        f"Executing tool '{tool_name}' via registry with args: {tool_args}"
-                    )
-
-                    # Final check to ensure tool_args is a dict
-                    if not isinstance(tool_args, dict):
-                        logger.error(
-                            f"tool_args is not a dict at execution time! "
-                            f"Type: {type(tool_args)}, Value: {tool_args!r}"
-                        )
-                        # Try to recover
-                        if isinstance(tool_args, str):
-                            # For known tools, use the correct parameter name
-                            if tool_name == "update_document_summary":
-                                tool_args = {"new_content": tool_args}
-                            elif tool_name == "update_document_description":
-                                tool_args = {"new_description": tool_args}
-                            else:
-                                tool_args = {"arg": tool_args}
-                        else:
-                            tool_args = {}
-
-                    try:
-                        result = await _maybe_await(
-                            candidate(_ApprovalCtx(), **tool_args)
-                        )
-                    except TypeError as e:
-                        # Log full details for debugging
-                        logger.error(
-                            f"TypeError calling tool {tool_name}: {e}\n"
-                            f"Args: {tool_args}\n"
-                            f"Candidate: {candidate}\n"
-                            f"Tool obj: {tool_obj}"
-                        )
-                        raise
-            finally:
-                self.config._approval_bypass_allowed = False
-
             tool_result = {"result": result}
             status_str = "approved"
 
@@ -2072,8 +2095,11 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
             tool_succeeded = True
             failure_message = None
 
+            if isinstance(result, str) and result.startswith(TOOL_ERROR_PREFIX):
+                tool_succeeded = False
+                failure_message = result
             # Check for annotation tools returning empty results
-            if tool_name in ["add_exact_string_annotations", "duplicate_annotations"]:
+            elif tool_name in ["add_exact_string_annotations", "duplicate_annotations"]:
                 if isinstance(result, dict) and "annotation_ids" in result:
                     if not result["annotation_ids"]:
                         tool_succeeded = False
@@ -2116,7 +2142,7 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
         # The actual tool execution has already completed above, so there is
         # no risk of re-triggering the approval gate here.
         tool_call_id = pending.get("tool_call_id") or str(uuid4())
-        if approved:
+        if approved and next_call is None:
             history_result = await self._get_message_history()
             self._refresh_context_budget(history_result)
             resume_history = list(history_result.messages or [])
@@ -2136,31 +2162,6 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
                 tool_call_id=tool_call_id,
             )
             resume_history.append(ModelRequest(parts=[tool_return_part]))
-
-        # ------------------------------------------------------------------
-        # Mark the original paused message as completed/rejected BEFORE any
-        # further model calls so the frontend DB poll sees the new state.
-        # ------------------------------------------------------------------
-
-        new_state = MessageState.COMPLETED if approved else MessageState.CANCELLED
-        new_state_str = str(new_state)
-
-        try:
-            await self.complete_message(
-                paused_msg.id,
-                paused_msg.content,
-                metadata={
-                    **paused_data,
-                    "state": new_state_str,
-                    "approval_decision": status_str,
-                    "message_id": str(paused_msg.id),
-                },
-            )
-        except Exception as _e:  # pragma: no cover – non-critical
-            logger.warning(
-                "Failed to finalise paused message after approval decision: %s",
-                _e,
-            )
 
         # If rejected – emit client-facing event(s)
         if not approved:
@@ -2188,11 +2189,6 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
             # conversation.
             # ----------------------------------------------------------
             user_message_id: int | None = None
-            from opencontractserver.conversations.models import (  # local import to avoid cycles
-                ChatMessage,
-                MessageTypeChoices,
-            )
-
             if paused_msg.conversation_id:
                 async for _m in ChatMessage.objects.filter(
                     conversation_id=paused_msg.conversation_id,
@@ -2215,47 +2211,54 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
             # adds them to this message's timeline in real-time, and
             # build initial_timeline entries for DB persistence.
             # ----------------------------------------------------------
-            tool_args_str = json.dumps(pending.get("arguments", {}), default=str)
-            tool_result_str = json.dumps(tool_result, default=str)
+            finished_name = tool_name
+            finished_args = json.dumps(pending.get("arguments", {}), default=str)
+            finished_result = json.dumps(tool_result, default=str)
+            if next_call and next_call.tool_args.get(SUB_TOOLS_CARRIED_OUT):
+                # The tool itself goes on. What is done is the call in it.
+                finished = next_call.tool_args[SUB_TOOLS_CARRIED_OUT][-1]
+                finished_name = finished["name"]
+                finished_args = finished["arguments"]
+                finished_result = finished["result"]
 
             # ThoughtEvent for tool_call
             yield ThoughtEvent(
-                thought=f"Calling tool `{tool_name}` …",
+                thought=f"Calling tool `{finished_name}` …",
                 llm_message_id=resumed_llm_id,
                 user_message_id=user_message_id,
                 metadata={
-                    "tool_name": tool_name,
-                    "args": tool_args_str,
+                    "tool_name": finished_name,
+                    "args": finished_args,
                     "message_id": str(resumed_llm_id),
                 },
             )
 
             # ThoughtEvent for tool_result
             yield ThoughtEvent(
-                thought=f"Tool `{tool_name}` returned result",
+                thought=f"Tool `{finished_name}` returned result",
                 llm_message_id=resumed_llm_id,
                 user_message_id=user_message_id,
                 metadata={
-                    "tool_name": tool_name,
-                    "result": tool_result_str[:500],
+                    "tool_name": finished_name,
+                    "result": finished_result[:MAX_TOOL_RESULT_LENGTH],
                     "message_id": str(resumed_llm_id),
                 },
             )
 
             # Pre-built timeline entries for DB persistence (injected into
             # _stream_core's TimelineBuilder via initial_timeline kwarg)
-            initial_timeline = [
-                {
-                    "type": "tool_call",
-                    "tool": tool_name,
-                    "args": tool_args_str,
-                },
-                {
-                    "type": "tool_result",
-                    "tool": tool_name,
-                    "result": tool_result_str[:500],
-                },
-            ]
+            initial_timeline = _finished_call_timeline(
+                finished_name, finished_args, finished_result
+            )
+
+            if next_call is not None:
+                yield await self._pause_at(
+                    next_call,
+                    user_message_id=user_message_id,
+                    llm_message_id=resumed_llm_id,
+                    timeline=initial_timeline,
+                )
+                return
 
             # ----------------------------------------------
             # Run streaming continuation via _stream_core with native
@@ -2263,7 +2266,7 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
             # tool round-trip and can produce a natural follow-up.
             # ----------------------------------------------
 
-            accumulated_content = ""
+            answer: FinalEvent | None = None
 
             if tool_succeeded:
                 continuation_prompt = (
@@ -2292,15 +2295,18 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
             ):
                 if isinstance(ev, FinalEvent):
                     ev.metadata["approval_decision"] = status_str
-                    accumulated_content = ev.accumulated_content or ev.content
+                    answer = ev
                 yield ev
 
             # Ensure DB message contains approval_decision (it may have been
-            # missing in _stream_core's finalisation).
+            # missing in _stream_core's finalisation). Without an answer it waits for
+            # the next approval, or has the error, and stays as it is.
+            if answer is None:
+                return
             try:
                 await self.conversation_manager.update_message(
                     resumed_llm_id,
-                    accumulated_content,
+                    answer.accumulated_content or answer.content,
                     metadata={"approval_decision": status_str},
                 )
             except Exception:  # pragma: no cover
@@ -3364,10 +3370,11 @@ class PydanticAICorpusAgent(PydanticAICoreAgent):
                     timeline=[],
                 ).model_dump()
 
-            # The _approval_bypass_allowed flag is set by resume_with_approval()
-            # when the user has already approved the sub-agent tool.  It is NOT
-            # exposed as a function parameter to prevent LLM prompt injection.
-            bypass = getattr(config, "_approval_bypass_allowed", False)
+            # Set by resume_with_approval() after a person approved a call of the
+            # sub-agent.  It is NOT a function parameter, because the model fills
+            # those in.  An approval is used once: the name goes when the call starts.
+            approved = config._approved_metadata
+            carried_out = list(approved.get(SUB_TOOLS_CARRIED_OUT) or [])
 
             doc_agent = await _agents_api.for_document(
                 document=target_document.id,
@@ -3376,9 +3383,30 @@ class PydanticAICorpusAgent(PydanticAICoreAgent):
                 store_user_messages=False,
                 store_llm_messages=False,
                 framework=_AgentFramework.PYDANTIC_AI,
-                skip_approval_gate=bypass,
+                # Each approval is for one call, so the next one asks again.
+                skip_approval_gate=False,
                 run_scope=kwargs.get("run_scope"),
             )
+            if approved.get(SUB_TOOL_NAME):
+                call = ApprovedCall(
+                    approved[SUB_TOOL_NAME], approved.get(SUB_TOOL_ARGUMENTS) or {}
+                )
+                try:
+                    result = await cast(
+                        PydanticAICoreAgent, doc_agent
+                    ).execute_approved_call(call)
+                finally:
+                    if call.started:
+                        del approved[SUB_TOOL_NAME]
+                arguments, outcome = (
+                    truncate(
+                        json.dumps(each, default=str), FINISHED_CALL_MAX_CHARS, "…"
+                    )
+                    for each in (call.arguments, result)
+                )
+                carried_out.append(
+                    {"name": call.name, "arguments": arguments, "result": outcome}
+                )
 
             # Side-channel observer from AgentConfig (set by WebSocket layer)
             observer_cb = getattr(config, "stream_observer", None)
@@ -3386,84 +3414,125 @@ class PydanticAICorpusAgent(PydanticAICoreAgent):
             accumulated_answer: str = ""
             captured_sources: list[dict] = []
             captured_timeline: list[dict] = []
+            failure: str = ""
 
-            async for ev in doc_agent.stream(question):
-                # Capture content
-                if getattr(ev, "type", "") == "content":
-                    accumulated_answer += getattr(ev, "content", "")
+            try:
+                # The sub-agent starts over, because it keeps no conversation.
+                async for ev in doc_agent.stream(
+                    question + _note_about_carried_out(carried_out)
+                ):
+                    # Capture content
+                    if getattr(ev, "type", "") == "content":
+                        accumulated_answer += getattr(ev, "content", "")
 
-                # ----------------------------------------------------------
-                # Sub-agent approval gate: if the document agent's tool
-                # requires approval, surface it to the corpus agent level so
-                # the user is prompted.  We raise ToolConfirmationRequired
-                # which the corpus agent's outer handler converts into an
-                # ApprovalNeededEvent for the frontend.
-                # ----------------------------------------------------------
-                if getattr(ev, "type", "") == "approval_needed":
-                    sub_tool = getattr(ev, "pending_tool_call", {})
-                    sub_name = (
-                        sub_tool.get("name") if isinstance(sub_tool, dict) else None
-                    )
-                    if not sub_name:
-                        logger.warning(
-                            "[ask_document] Received approval_needed event with "
-                            "missing or malformed pending_tool_call: %r",
-                            sub_tool,
+                    # ----------------------------------------------------------
+                    # Sub-agent approval gate: if the document agent's tool
+                    # requires approval, surface it to the corpus agent level so
+                    # the user is prompted.  We raise ToolConfirmationRequired
+                    # which the corpus agent's outer handler converts into an
+                    # ApprovalNeededEvent for the frontend.
+                    # ----------------------------------------------------------
+                    if getattr(ev, "type", "") == "approval_needed":
+                        sub_tool = getattr(ev, "pending_tool_call", {})
+                        sub_name = (
+                            sub_tool.get("name") if isinstance(sub_tool, dict) else None
                         )
-                        continue
-                    logger.info(
-                        "[ask_document] Sub-agent requested approval for tool '%s' "
-                        "– propagating to corpus agent level.",
-                        sub_name,
-                    )
-                    raise ToolConfirmationRequired(
-                        tool_name="ask_document",
-                        tool_args={
-                            "document_id": document_id,
-                            "question": question,
-                            **({"corpus_group": corpus_group} if corpus_group else {}),
-                            # Preserve sub-agent tool details for the UI.
-                            # Prefixed with _ so resume_with_approval strips
-                            # them before calling the function.
-                            "_sub_tool_name": sub_name,
-                            "_sub_tool_arguments": sub_tool.get("arguments"),
-                        },
-                        tool_call_id=sub_tool.get("tool_call_id"),
-                    )
+                        if not sub_name:
+                            logger.warning(
+                                "[ask_document] Received approval_needed event with "
+                                "missing or malformed pending_tool_call: %r",
+                                sub_tool,
+                            )
+                            continue
+                        logger.info(
+                            "[ask_document] Sub-agent requested approval for tool '%s' "
+                            "– propagating to corpus agent level.",
+                            sub_name,
+                        )
+                        raise ToolConfirmationRequired(
+                            tool_name="ask_document",
+                            tool_args={
+                                "document_id": document_id,
+                                "question": question,
+                                **(
+                                    {"corpus_group": corpus_group}
+                                    if corpus_group
+                                    else {}
+                                ),
+                                # Preserve sub-agent tool details for the UI.
+                                # Prefixed with _ so resume_with_approval strips
+                                # them before calling the function.
+                                SUB_TOOL_NAME: sub_name,
+                                SUB_TOOL_ARGUMENTS: sub_tool.get("arguments"),
+                                SUB_TOOL_DOCUMENT: target_document.title,
+                                **(
+                                    {SUB_TOOLS_CARRIED_OUT: carried_out}
+                                    if carried_out
+                                    else {}
+                                ),
+                            },
+                            tool_call_id=sub_tool.get("tool_call_id"),
+                        )
 
-                # Forward raw event upstream (side-channel)
-                if callable(observer_cb):
-                    try:
-                        await observer_cb(ev)
-                    except Exception:
-                        logger.exception("stream_observer raised during ask_document")
+                    # Forward raw event upstream (side-channel)
+                    if callable(observer_cb):
+                        try:
+                            await observer_cb(ev)
+                        except Exception:
+                            logger.exception(
+                                "stream_observer raised during ask_document"
+                            )
 
-                # Capture mid-stream sources
-                if isinstance(ev, SourceEvent):
-                    captured_sources.extend([s.to_dict() for s in ev.sources])
+                    # Capture mid-stream sources
+                    if isinstance(ev, SourceEvent):
+                        captured_sources.extend([s.to_dict() for s in ev.sources])
 
-                # Capture timeline (thought events etc.)
-                if isinstance(ev, ThoughtEvent):
-                    captured_timeline.append(
-                        {
-                            "type": ev.type,
-                            "thought": ev.thought,
-                            "metadata": ev.metadata,
-                        }
-                    )
+                    if isinstance(ev, ErrorEvent):
+                        failure = ev.error or "unknown error"
 
-                if isinstance(ev, FinalEvent):
-                    # Merge any final sources / timeline injected by the adapter
-                    captured_sources = [
-                        s.to_dict() for s in ev.sources
-                    ] or captured_sources
-                    if isinstance(ev.metadata, dict) and ev.metadata.get("timeline"):
-                        captured_timeline = ev.metadata["timeline"]
+                    # Capture timeline (thought events etc.)
+                    if isinstance(ev, ThoughtEvent):
+                        captured_timeline.append(
+                            {
+                                "type": ev.type,
+                                "thought": ev.thought,
+                                "metadata": ev.metadata,
+                            }
+                        )
+
+                    if isinstance(ev, FinalEvent):
+                        # Merge any final sources / timeline injected by the adapter
+                        captured_sources = [
+                            s.to_dict() for s in ev.sources
+                        ] or captured_sources
+                        if isinstance(ev.metadata, dict) and ev.metadata.get(
+                            "timeline"
+                        ):
+                            captured_timeline = ev.metadata["timeline"]
+            except (AgentRunStopped, PermissionError, ToolConfirmationRequired):
+                raise
+            except Exception as exc:
+                if not carried_out:
+                    raise
+                # What the person approved is done, and the answer has to say so.
+                logger.exception("[ask_document] The sub-agent stopped")
+                failure = str(exc)
+
+            if failure:
+                failure = f"Error: the document agent stopped: {failure}"
+                accumulated_answer = f"{accumulated_answer}\n\n{failure}".strip()
 
             return DocAnswer(
                 answer=accumulated_answer,
                 sources=captured_sources,
-                timeline=captured_timeline,
+                timeline=[
+                    entry
+                    for done in carried_out
+                    for entry in _finished_call_timeline(
+                        done["name"], done["arguments"], done["result"]
+                    )
+                ]
+                + captured_timeline,
             ).model_dump()
 
         list_docs_tool_wrapped = PydanticAIToolFactory.from_function(
