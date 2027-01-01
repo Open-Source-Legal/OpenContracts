@@ -1,6 +1,7 @@
 """What is behind a wall is looked up once, and lists give the same answers for it."""
 
 from collections import Counter
+from itertools import product
 from typing import Any
 from unittest.mock import patch
 
@@ -115,17 +116,26 @@ class WallLookupTests(SurfaceCase):
         self.assertFalse(rows.exists())
 
     def test_a_wall_around_many_rows_lists_none_of_them(self):
-        rows = [self.matter, self.other_matter]
-        barriers.screen("S", [self.conflicted], rows)
-        for limit, listed in ((2, True), (1, False)):
+        # Most IDs are numbers, and that of an analyzer is text.
+        analyzers = [
+            Analyzer.objects.create(
+                id=f"task.{name}", task_name=name, creator=self.conflicted
+            )
+            for name in "ab"
+        ]
+        kinds: tuple[list[Any], ...] = ([self.matter, self.other_matter], analyzers)
+        for rows, limit in product(kinds, (2, 1)):
+            wall = barriers.screen("S", [self.conflicted], rows)
             with (
-                self.subTest(limit=limit),
+                self.subTest(model=type(rows[0]), limit=limit),
                 patch.object(ethical_walls, "MAX_WALLED_IDS", limit),
                 answering(RequestFactory().get("/")),
             ):
-                found = Corpus.objects.visible_to_user(self.conflicted)
+                found = BaseService.filter_visible(type(rows[0]), self.conflicted)
                 self.assertFalse(found.filter(pk__in=[row.pk for row in rows]).exists())
-                self.assertEqual("walls_wallobject" not in str(found.query), listed)
+                by_query = "walls_wallobject" in str(found.query)
+                self.assertEqual(by_query, limit < len(rows))
+            wall.delete()
 
     def test_a_change_of_rights_forgets_them(self):
         with answering(RequestFactory().get("/")):

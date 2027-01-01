@@ -44,7 +44,10 @@ from opencontractserver.llms.tools.pydantic_ai_tools import (
 )
 from opencontractserver.llms.tools.tool_factory import build_inject_params_for_context
 from opencontractserver.llms.tools.tool_registry import ToolFunctionRegistry
-from opencontractserver.tasks.extract_orchestrator_tasks import run_extract
+from opencontractserver.tasks.extract_orchestrator_tasks import (
+    mark_extract_complete,
+    run_extract,
+)
 from opencontractserver.tests.helpers import execute_as, wait_for_a_blocked_query
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.utils.ids import to_global_id
@@ -183,6 +186,13 @@ class StartingAnExtractTests(RunCase):
             self.assertIsNone(self.own.error)
             run_extract(self.own.pk, self.colleague.pk)
             dispatch.assert_called_once()
+            # The start of somebody else waited for longer, and is refused only now.
+            grant(self.admin, self.own, [P.READ, P.UPDATE])
+            run_extract(self.own.pk, self.admin.pk)
+            mark_extract_complete(self.own.pk)
+        self.own.refresh_from_db()
+        self.assertIsNotNone(self.own.finished)
+        self.assertIsNone(self.own.error)
 
 
 class StartingAnAnalysisTests(RunCase):
