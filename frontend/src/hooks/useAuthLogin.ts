@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAuth0 } from "@auth0/auth0-react";
 import {
   createPath,
@@ -41,9 +41,15 @@ export function useAuthLogin() {
       setIsLoggingIn(false);
     }
   };
+  // A second click can come before the login page does.
+  const isOpening = useRef(false);
+  useEffect(() => {
+    isOpening.current = false;
+  }, [location]);
   const openLoginPage = () => {
     // The open login page already knows where its visitor came from.
-    if (onLoginPage) return;
+    if (onLoginPage || isOpening.current) return;
+    isOpening.current = true;
     if (isNotFound) {
       navigate(LOGIN_PATH, { replace: true, state: { returnTo } });
     } else {

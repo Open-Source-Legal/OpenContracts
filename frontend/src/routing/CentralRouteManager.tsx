@@ -128,8 +128,10 @@ export function CentralRouteManager() {
   // Includes version param so version changes trigger re-resolution.
   const lastProcessedPath = useRef<string>("");
 
-  // The lookup whose answer the current page waits for, if any.
+  // The lookup of the current page, if it has one, and the last one whose answer
+  // was taken. Until both are the same, the open entities are of another page.
   const currentRequest = useRef<string | null>(null);
+  const answeredRequest = useRef<string | null>(null);
 
   // A lookup can answer after the query of its page has changed.
   const latestLocation = useRef(location);
@@ -343,6 +345,7 @@ export function CentralRouteManager() {
       routeError(null);
       lastProcessedPath.current = pathKey;
       currentRequest.current = null;
+      answeredRequest.current = null;
       return;
     }
 
@@ -450,10 +453,16 @@ export function CentralRouteManager() {
         route.researchSlug
       )}?v=${urlVersionParam ?? ""}`;
       currentRequest.current = requestKey;
-      // The answer comes too late for its session, or its page has been left.
-      const isOutdated = () =>
-        authSessionEpochVar() !== authSessionEpoch ||
-        currentRequest.current !== requestKey;
+      // False if it comes too late for its session, or its page has been left.
+      const takeAnswer = () => {
+        if (
+          authSessionEpochVar() !== authSessionEpoch ||
+          currentRequest.current !== requestKey
+        )
+          return false;
+        answeredRequest.current = requestKey;
+        return true;
+      };
 
       // Prevent duplicate simultaneous requests
       if (requestTracker.isPending(requestKey)) {
@@ -499,7 +508,7 @@ export function CentralRouteManager() {
               },
               ...authQueryOptions("resolveDocumentInCorpus"),
             });
-            if (isOutdated()) return;
+            if (!takeAnswer()) return;
 
             if (error) {
               console.error(
@@ -556,7 +565,7 @@ export function CentralRouteManager() {
                 variables: { id: route.documentIdent },
                 ...authQueryOptions("resolveDocumentById"),
               });
-              if (isOutdated()) return;
+              if (!takeAnswer()) return;
 
               if (idData?.document) {
                 // Redirect to canonical slug URL
@@ -607,7 +616,7 @@ export function CentralRouteManager() {
               },
               ...authQueryOptions("resolveDocumentOnly"),
             });
-            if (isOutdated()) return;
+            if (!takeAnswer()) return;
             routingLogger.debug(
               "[GraphQL] ✅ CentralRouteManager: RESOLVE_DOCUMENT_BY_SLUGS_FULL completed",
               {
@@ -658,7 +667,7 @@ export function CentralRouteManager() {
                 variables: { id: route.documentIdent },
                 ...authQueryOptions("resolveDocumentById"),
               });
-              if (isOutdated()) return;
+              if (!takeAnswer()) return;
 
               if (idData?.document) {
                 const canonicalPath = buildCanonicalPath(idData.document);
@@ -688,7 +697,7 @@ export function CentralRouteManager() {
               },
               ...authQueryOptions("resolveCorpus"),
             });
-            if (isOutdated()) return;
+            if (!takeAnswer()) return;
 
             if (error) {
               console.error(
@@ -732,7 +741,7 @@ export function CentralRouteManager() {
                 variables: { id: route.corpusIdent },
                 ...authQueryOptions("resolveCorpusById"),
               });
-              if (isOutdated()) return;
+              if (!takeAnswer()) return;
 
               if (idData?.corpus) {
                 // Type assertion: redirect query doesn't include analyses field,
@@ -766,7 +775,7 @@ export function CentralRouteManager() {
               },
               ...authQueryOptions("resolveExtract"),
             });
-            if (isOutdated()) return;
+            if (!takeAnswer()) return;
 
             if (error) {
               console.error(
@@ -818,7 +827,7 @@ export function CentralRouteManager() {
               },
               ...authQueryOptions("resolveResearchReport"),
             });
-            if (isOutdated()) return;
+            if (!takeAnswer()) return;
 
             if (error) {
               console.error(
@@ -880,7 +889,7 @@ export function CentralRouteManager() {
                 fetchPolicy: "cache-and-network", // Use cache if available, refresh in background
                 ...authQueryOptions("resolveCorpus"),
               });
-            if (isOutdated()) return;
+            if (!takeAnswer()) return;
 
             if (corpusError) {
               routingLogger.warn(
@@ -896,7 +905,7 @@ export function CentralRouteManager() {
               },
               ...authQueryOptions("resolveThread"),
             });
-            if (isOutdated()) return;
+            if (!takeAnswer()) return;
 
             if (error) {
               routingLogger.warn(
@@ -946,7 +955,7 @@ export function CentralRouteManager() {
               },
               ...authQueryOptions("resolveLabelset"),
             });
-            if (isOutdated()) return;
+            if (!takeAnswer()) return;
 
             if (error) {
               console.error(
@@ -996,7 +1005,7 @@ export function CentralRouteManager() {
               variables: { slug: route.userSlug },
               ...authQueryOptions("resolveUser"),
             });
-            if (isOutdated()) return;
+            if (!takeAnswer()) return;
 
             if (error) {
               console.error(
@@ -1057,7 +1066,7 @@ export function CentralRouteManager() {
 
         performanceMonitor.endMetric(metricKey, { success: true });
       } catch (error) {
-        if (isOutdated()) return;
+        if (!takeAnswer()) return;
         console.error("[RouteManager] Resolution failed:", error);
         performanceMonitor.endMetric(metricKey, { success: false });
         routeError(error as Error);
@@ -1297,6 +1306,8 @@ export function CentralRouteManager() {
 
   useEffect(() => {
     if (!corpus && !document && !extract) return;
+    // Otherwise a link from one page to another would lead back to the first.
+    if (currentRequest.current !== answeredRequest.current) return;
 
     // IMPORTANT: Don't redirect if we're on a browse route
     // This prevents race conditions where reactive vars haven't been cleared yet

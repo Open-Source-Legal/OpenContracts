@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MockedProvider, type MockedResponse } from "@apollo/client/testing";
 import {
@@ -113,6 +113,7 @@ const Browser = () => {
     <>
       <output aria-label="Location">{createPath(useLocation())}</output>
       <button onClick={() => navigate(-1)}>Back</button>
+      <button onClick={() => navigate(1)}>Forward</button>
     </>
   );
 };
@@ -204,6 +205,40 @@ describe("useAuthLogin", () => {
     await waitFor(() => expect(location()).toBe(DEEP_LINK));
     await screen.findByText("Page");
     await expectBackToSkipTheLogin();
+  });
+
+  it("shows no login form to a signed-in user who goes forward", async () => {
+    openApp(DEEP_LINK);
+    await screen.findByText("Page");
+    await clickLoginInTheMenu();
+    await signIn();
+    await waitFor(() => expect(location()).toBe(DEEP_LINK));
+    await userEvent.click(screen.getByText("Forward"));
+    await waitFor(() => expect(location()).toBe("/"));
+    expect(screen.queryByLabelText("Password")).toBeNull();
+  });
+
+  it("opens the login page once when Login is clicked twice at once", async () => {
+    openApp(DEEP_LINK);
+    await screen.findByText("Page");
+    const [button] = screen.getAllByRole("button", { name: "Login" });
+    act(() => {
+      button.click();
+      button.click();
+    });
+    await signIn();
+    await waitFor(() => expect(location()).toBe(DEEP_LINK));
+    await expectBackToSkipTheLogin();
+  });
+
+  it("opens the login page again for a visitor who went back", async () => {
+    openApp(DEEP_LINK);
+    await screen.findByText("Page");
+    await clickLoginInTheMenu();
+    await userEvent.click(screen.getByText("Back"));
+    await waitFor(() => expect(location()).toBe(DEEP_LINK));
+    await clickLoginInTheMenu();
+    expect(location()).toBe("/login");
   });
 
   it("remembers the page through a wrong password and another click on Login", async () => {

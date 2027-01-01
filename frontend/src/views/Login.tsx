@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from "react";
 import styled from "styled-components";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { useMutation } from "@apollo/client";
 import { userObj, authStatusVar, backendUserObj } from "../graphql/cache";
 import {
@@ -123,6 +123,8 @@ export const Login = () => {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const navigate = useNavigate();
+  // The browser's Forward leads here after a sign-in, which went one step back.
+  const [isSignedIn] = useState(() => authStatusVar() === "AUTHENTICATED");
   // Set by useAuthLogin. Absent when the visitor opened this page directly.
   const { returnsToPrevious, returnTo } = useLocation().state ?? {};
   const loginEpoch = useRef(getAuthSessionEpoch());
@@ -165,7 +167,7 @@ export const Login = () => {
       userObj(data.tokenAuth.user);
       authStatusVar("AUTHENTICATED");
 
-      // Leave no login form in the history, where "Go back" would show it.
+      // Leave no login form behind the page, where "Go back" would show it.
       if (returnsToPrevious) navigate(-1);
       else if (returnTo) navigate(safeReturnTo(returnTo), { replace: true });
       else navigate("/");
@@ -183,6 +185,7 @@ export const Login = () => {
     void tryLogin({ variables: { username, password } }).catch(() => {});
   };
 
+  if (isSignedIn) return <Navigate to="/" replace />;
   return (
     <PageWrapper>
       <LoginCard>

@@ -21,8 +21,10 @@ import {
   authInitCompleteVar,
   authStatusVar,
   authToken,
+  routeError,
   showSelectedAnnotationOnly,
 } from "../../graphql/cache";
+import { authSessionEpochVar } from "../../utils/authSession";
 import { navigationCircuitBreaker } from "../../utils/navigationCircuitBreaker";
 import { CentralRouteManager } from "../CentralRouteManager";
 
@@ -78,6 +80,17 @@ const reach404From = (address: string) =>
     expect(location.state?.returnTo).toContain(address);
   });
 
+const PAGES = [
+  "/c/alice/deals",
+  "/c/alice/deals/discussions/7",
+  "/d/alice/lease",
+  "/d/alice/deals/lease",
+  "/e/alice/7",
+  "/extracts/7",
+  "/research/rents",
+  "/label_sets/7",
+];
+
 describe("CentralRouteManager on a page that the visitor may not open", () => {
   beforeEach(() => {
     navigationCircuitBreaker.reset();
@@ -88,19 +101,13 @@ describe("CentralRouteManager on a page that the visitor may not open", () => {
     showSelectedAnnotationOnly(true);
   });
 
-  it.each([
-    "/c/alice/deals",
-    "/c/alice/deals/discussions/7",
-    "/d/alice/lease",
-    "/d/alice/deals/lease",
-    "/e/alice/7",
-    "/extracts/7",
-    "/research/rents",
-    "/label_sets/7",
-  ])("leads %s to /404, which keeps the address", async (address) => {
-    open(address);
-    await reach404From(address);
-  });
+  it.each(PAGES)(
+    "leads %s to /404, which keeps the address",
+    async (address) => {
+      open(address);
+      await reach404From(address);
+    }
+  );
 
   it("keeps the address of each visit to /404", async () => {
     open("/c/alice/deals");
@@ -121,12 +128,51 @@ describe("CentralRouteManager on a page that the visitor may not open", () => {
     await reach404From("labels=ALWAYS");
   });
 
-  it("does not take a visitor away who has left the page", async () => {
+  it.each([...PAGES, "/users/alice"])(
+    "does not take a visitor away who has left %s",
+    async (address) => {
+      const lookups = open(address, { slow: true });
+      await waitFor(() => expect(lookups).toHaveLength(1));
+      await go(() => navigate("/login"));
+      await answerAll(lookups);
+      expect(location.pathname).toBe("/login");
+      expect(routeError()).toBeNull();
+    }
+  );
+
+  // A discussion is looked up after its corpus. Old links have an ID for a
+  // slug, and are looked up by both.
+  it.each([
+    "/c/alice/deals/discussions/7",
+    `/c/alice/${btoa("CorpusType:42")}`,
+    `/d/alice/${btoa("DocumentType:7")}`,
+    `/d/alice/deals/${btoa("DocumentType:7")}`,
+  ])(
+    "does not take a visitor away during the second lookup of %s",
+    async (address) => {
+      const lookups = open(address, { slow: true });
+      await waitFor(() => expect(lookups).toHaveLength(1));
+      await answerAll(lookups);
+      await waitFor(() => expect(lookups).toHaveLength(2));
+      await go(() => navigate("/login"));
+      await answerAll(lookups);
+      expect(location.pathname).toBe("/login");
+    }
+  );
+
+  it("ignores an answer for an earlier session", async () => {
     const lookups = open("/c/alice/deals", { slow: true });
     await waitFor(() => expect(lookups).toHaveLength(1));
-    await go(() => navigate("/login"));
+    await act(async () => {
+      authSessionEpochVar(authSessionEpochVar() + 1);
+      lookups[0]();
+      // React renders the new session only after the answer has arrived.
+      await new Promise((resolve) => setTimeout(resolve));
+    });
+    await waitFor(() => expect(lookups).toHaveLength(2));
+    expect(location.pathname).toBe("/c/alice/deals");
     await answerAll(lookups);
-    expect(location.pathname).toBe("/login");
+    await reach404From("/c/alice/deals");
   });
 
   it("uses a pending lookup for a visitor who comes back", async () => {
