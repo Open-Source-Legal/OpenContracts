@@ -347,7 +347,8 @@ Authorization: WorkerKey <token>
   text version-ups, a new heading or new metadata restamps) with an async relink of
   citing corpora. It runs as the creator of the corpus. If they may not
   replace the document that has the key of a changed section, that section stays
-  as it is and `report.bootstrap.refused_keys` lists the key. Where only the
+  as it is and `report.bootstrap.refused_keys` lists the key. Of several
+  documents with the key, the one that citations lead to counts. Where only the
   title is the same, the section is filed next to the document. Poll
   `GET /api/worker-uploads/authority-sections/<id>/` for the
   bootstrap/equivalence report.

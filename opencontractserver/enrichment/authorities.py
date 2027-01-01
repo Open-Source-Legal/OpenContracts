@@ -26,13 +26,14 @@ from pathlib import Path
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Case, Q, When
+from django.db.models import Case, OuterRef, Q, Subquery, When
 
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services.corpus_documents import CorpusDocumentService
 from opencontractserver.corpuses.services.paths import CorpusPathService
 from opencontractserver.corpuses.services.visibility import CorpusVisibilityService
 from opencontractserver.documents.models import Document
+from opencontractserver.documents.versioning import matches_stored_or_original_content
 from opencontractserver.enrichment import constants as C
 from opencontractserver.enrichment.authority_sources import (
     AuthoritySourceRecord,
@@ -314,21 +315,40 @@ def authority_alias_registry(user=None) -> dict[str, str]:
     return mapping
 
 
-def _preferred_authority_document(user, key: str, **meta: str) -> Document | None:
-    """The document ``user`` can see that best stands for ``key``.
+def _order_of_preference(user, key: str) -> tuple[Case, Subquery, str]:
+    """An order for documents that puts first what best stands for ``key``.
 
     ``custom_meta`` is open to anyone who can edit a document, so a match alone
     doesn't say whose text it is. In order of preference: a document in the
     corpus that the namespace registry binds to the key's prefix, one that
-    ``user`` created, then any other. Within each, the oldest. A document in a
-    fork is not counted as the user's own, because it is a private copy of a
-    text that others may be able to open at its source.
+    ``user`` created, then any other. Within each, the oldest, by its first
+    version: a new one would otherwise make way for the next document. A
+    document in a fork is not counted as the user's own, because it is a private
+    copy of a text that others may be able to open at its source.
     """
     from opencontractserver.annotations.models import AuthorityNamespace
 
     registered = AuthorityNamespace.objects.filter(
         prefix=key.split(":", 1)[0], authority_corpus__isnull=False
     ).values("authority_corpus")
+    versions = Document.objects.filter(version_tree_id=OuterRef("version_tree_id"))
+    return (
+        Case(
+            When(path_records__corpus__in=registered, then=0),
+            When(
+                creator_id=getattr(user, "pk", None),
+                path_records__corpus__parent=None,
+                then=1,
+            ),
+            default=2,
+        ),
+        Subquery(versions.order_by("id").values("id")[:1]),
+        "id",
+    )
+
+
+def _preferred_authority_document(user, key: str, **meta: str) -> Document | None:
+    """The document ``user`` can see that best stands for ``key``."""
     return (
         BaseService.filter_visible(Document, user)
         .filter(
@@ -337,18 +357,7 @@ def _preferred_authority_document(user, key: str, **meta: str) -> Document | Non
             is_live("path_records__"),
             **{f"custom_meta__{name}": value for name, value in meta.items()},
         )
-        .order_by(
-            Case(
-                When(path_records__corpus__in=registered, then=0),
-                When(
-                    creator_id=getattr(user, "pk", None),
-                    path_records__corpus__parent=None,
-                    then=1,
-                ),
-                default=2,
-            ),
-            "id",
-        )
+        .order_by(*_order_of_preference(user, key))
         .first()
     )
 
@@ -598,12 +607,10 @@ class AuthorityCorpusBootstrapper:
             # stamped custom_meta (lost update), so a re-run must recognise
             # the document by title and restamp rather than re-import it. Any
             # document can have that title, so it has to be the user's to replace.
-            existing, replaceable = self._find(
-                user, corpus, include_caml=True, custom_meta__canonical_key=sec.key
-            )
+            existing, replaceable = self._find_by_key(user, corpus, sec.key)
             if existing is None:
-                titled, replaceable = self._find(user, corpus, title=sec.heading)
-                existing = titled if replaceable else None
+                existing = self._find_by_title(user, corpus, sec.heading)
+                replaceable = existing is not None
             if existing is not None:
                 if not replaceable:
                     kept_keys.add(sec.key)
@@ -740,12 +747,7 @@ class AuthorityCorpusBootstrapper:
             set_permissions_for_obj_to_user,
         )
 
-        existing, replaceable = self._find(
-            user,
-            corpus,
-            include_caml=True,
-            custom_meta__canonical_key=record.canonical_key,
-        )
+        existing, replaceable = self._find_by_key(user, corpus, record.canonical_key)
         existing_meta = dict(existing.custom_meta or {}) if existing else {}
         source_meta = record.as_document_metadata()
         merged_meta = self._merge_source_metadata(
@@ -755,9 +757,14 @@ class AuthorityCorpusBootstrapper:
             aliases=aliases,
         )
         if existing is not None and not replaceable:
-            # The metadata has a hash of the content. The time of the fetch is no change.
+            # The time of the fetch is no change.
             merged_meta["retrieved_at"] = existing_meta.get("retrieved_at")
-            if existing.title == record.title and existing_meta == merged_meta:
+            assert record.content_hash is not None  # The record works it out itself.
+            if (
+                existing.title == record.title
+                and existing_meta == merged_meta
+                and matches_stored_or_original_content(existing, record.content_hash)
+            ):
                 return "kept", existing.pk
             self._refuse(user, existing, record.canonical_key)
             return "refused", existing.pk
@@ -1191,29 +1198,47 @@ class AuthorityCorpusBootstrapper:
             replace=not baseline,
         )
 
-    @staticmethod
-    def _find(
-        user, corpus, *, include_caml: bool = False, **same
-    ) -> tuple[Document | None, bool]:
-        """A document of ``corpus`` that has ``same``, and whether ``user`` may put a new
-        version of it. One that they may comes first.
+    @classmethod
+    def _find_by_key(cls, user, corpus, key: str) -> tuple[Document | None, bool]:
+        """The document of ``corpus`` that citations of ``key`` lead to, and whether
+        ``user`` may put a new version of it.
 
-        A Markdown document that has a key is a source like any other. One that only has
-        the same title could be the article of the corpus.
+        Some corpuses have several documents with one key. A new version of another one
+        would not reach the citations. These only lead to what ``user`` can open outside
+        of the corpus too, so any other document counts only if there is none of those.
+        A Markdown document that has a key is a source like any other.
         """
-        readable = CorpusDocumentService.get_corpus_documents(
-            user, corpus, include_caml=include_caml
+        with_key = (
+            CorpusDocumentService.get_corpus_documents(user, corpus, include_caml=True)
+            .filter(
+                is_live("path_records__"),
+                path_records__corpus=corpus,
+                custom_meta__canonical_key=key,
+            )
+            .order_by(*_order_of_preference(user, key))
         )
-        paths = list(
-            active_paths(corpus.pk)
-            .filter(document__in=readable.filter(**same))
-            .select_related("document")
-            .order_by("document_id")
+        citable = BaseService.filter_visible(Document, user).values("pk")
+        document = with_key.filter(pk__in=citable).first() or with_key.first()
+        if document is None:
+            return None, False
+        return document, cls._is_replaceable(user, corpus, document)
+
+    @classmethod
+    def _find_by_title(cls, user, corpus, title: str) -> Document | None:
+        """The oldest document with ``title`` that ``user`` may put a new version of."""
+        titled = CorpusDocumentService.get_corpus_documents(user, corpus)
+        for document in titled.filter(title=title).order_by("id"):
+            if cls._is_replaceable(user, corpus, document):
+                return document
+        return None
+
+    @staticmethod
+    def _is_replaceable(user, corpus: Corpus, document: Document) -> bool:
+        paths = active_paths(corpus.pk).filter(document=document)
+        return any(
+            can_replace_document(user, path, attempt=False)
+            for path in paths.select_related("document")
         )
-        for path in paths:
-            if can_replace_document(user, path, attempt=False):
-                return path.document, True
-        return (paths[0].document if paths else None), False
 
     @staticmethod
     def _refuse(user, document: Document, key: str) -> None:
