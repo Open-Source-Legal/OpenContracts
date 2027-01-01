@@ -196,7 +196,7 @@ def compute_sha256_for_file(file_obj: "File") -> str:
     return hasher.hexdigest()
 
 
-def _matches_stored_or_original_content(document: Document, content_hash: str) -> bool:
+def matches_stored_or_original_content(document: Document, content_hash: str) -> bool:
     """Return whether ``content_hash`` matches the active source for a document.
 
     The conversion lane replaces ``pdf_file`` with a PDF and refreshes
@@ -501,7 +501,7 @@ def import_document(
             # Path exists - always create new version (no content-based deduplication)
             old_doc = current_path.document
 
-            if skip_if_unchanged and _matches_stored_or_original_content(
+            if skip_if_unchanged and matches_stored_or_original_content(
                 old_doc, content_hash
             ):
                 # Source syncs should converge metadata without fabricating a

@@ -12,7 +12,10 @@ from django.core.files.base import ContentFile
 from django.test import TestCase, override_settings
 from walls.shortcuts import assign_perm
 
-from opencontractserver.annotations.models import AuthorityRelationship
+from opencontractserver.annotations.models import (
+    AuthorityNamespace,
+    AuthorityRelationship,
+)
 from opencontractserver.corpuses.models import Corpus, TemporaryFileHandle
 from opencontractserver.corpuses.services import CorpusService
 from opencontractserver.document_imports.services import (
@@ -24,6 +27,7 @@ from opencontractserver.documents.versioning import import_document
 from opencontractserver.enrichment.authorities import (
     AuthorityCorpusBootstrapper,
     AuthoritySection,
+    find_authority_target,
 )
 from opencontractserver.enrichment.authority_sources import (
     AuthoritySourceRecord,
@@ -296,10 +300,7 @@ class ReplaceTests(ReplacementCase):
         self.assertEqual(result["documents_skipped"], 1)
 
     def test_relationships_from_elsewhere_stay_with_what_is_unchanged(self):
-        def record(user, text):
-            return self.import_record(user, 145, text)
-
-        for bring_in in (self.import_section, record):
+        for bring_in in (self.import_section, self.import_record_145):
             with self.subTest(bring_in=bring_in.__name__):
                 bring_in(self.editor, "Law")
                 AuthorityRelationship.objects.create(
@@ -329,6 +330,44 @@ class ReplaceTests(ReplacementCase):
                 self.assertEqual(result["document_ids"], [pk])
                 document.refresh_from_db()
                 self.assertEqual(document.title, title)
+
+    def test_new_text_is_a_change_whatever_hash_a_curator_keeps(self):
+        (pk,) = self.import_record(self.editor, 145, "Law")["document_ids"]
+        document = Document.objects.get(pk=pk)
+        document.custom_meta["authority_curator_fields"] = ["content_hash"]
+        document.save()
+        for text, refused in (("Law", []), ("New law", ["dgcl:145"])):
+            with self.subTest(text=text):
+                result = self.import_record(self.owner, 145, text)
+                self.assertEqual(result["refused_keys"], refused)
+
+    def test_of_two_documents_with_a_key_the_one_that_is_cited_decides(self):
+        AuthorityNamespace.objects.update_or_create(
+            prefix="dgcl",
+            defaults={"authority_corpus": self.corpus, "is_global": False},
+        )
+        cited = self.write(self.editor, "Law", "/documents/cited.txt")[0]
+        other = self.write(self.owner, "Law", "/documents/other.txt")[0]
+        key = {"canonical_key": "dgcl:145"}
+        for document in (cited, other):
+            Document.objects.filter(pk=document.pk).update(
+                custom_meta=key, is_public=True
+            )
+        self.assertEqual(find_authority_target("dgcl:145", self.owner), cited)
+        for bring_in in (self.import_section, self.import_record_145):
+            with self.subTest(bring_in=bring_in.__name__):
+                result = bring_in(self.owner, "New law")
+                self.assertEqual(result["refused_keys"], ["dgcl:145"])
+                self.assertEqual(result["document_ids"], [cited.pk])
+        result = self.import_section(self.editor, "New law")
+        self.assertEqual(result["documents_updated"], 1)
+        target = find_authority_target("dgcl:145", self.editor)
+        assert target is not None
+        self.assertEqual(result["document_ids"], [target.pk])
+        self.assertEqual(target.txt_extract_file.read(), b"New law")
+
+    def import_record_145(self, user, text):
+        return self.import_record(user, 145, text)
 
     def import_section(self, user, text, heading="DGCL 145", targets=()):
         links = tuple(
