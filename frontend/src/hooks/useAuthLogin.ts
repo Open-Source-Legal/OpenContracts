@@ -8,7 +8,6 @@ import {
 } from "react-router-dom";
 import { toast } from "react-toastify";
 import { LOGIN_PATH, NOT_FOUND_PATH } from "../assets/configurations/constants";
-import { notFoundPath } from "../graphql/cache";
 import { safeReturnTo } from "../utils/authRedirect";
 
 /**
@@ -18,9 +17,11 @@ import { safeReturnTo } from "../utils/authRedirect";
  */
 export function useAuthLogin() {
   const { loginWithRedirect } = useAuth0();
-  const currentPath = createPath(useLocation());
+  const location = useLocation();
   const isNotFound = useMatch(NOT_FOUND_PATH) !== null;
-  const returnTo = safeReturnTo(isNotFound ? notFoundPath() : currentPath);
+  const returnTo = safeReturnTo(
+    isNotFound ? location.state?.returnTo : createPath(location)
+  );
   const onLoginPage = useMatch(LOGIN_PATH) !== null;
   const navigate = useNavigate();
   const inProgress = useRef(false);
@@ -42,7 +43,12 @@ export function useAuthLogin() {
   };
   const openLoginPage = () => {
     // The open login page already knows where its visitor came from.
-    if (!onLoginPage) navigate(LOGIN_PATH, { state: { returnTo } });
+    if (onLoginPage) return;
+    if (isNotFound) {
+      navigate(LOGIN_PATH, { replace: true, state: { returnTo } });
+    } else {
+      navigate(LOGIN_PATH, { state: { returnsToPrevious: true } });
+    }
   };
   return { doLogin, openLoginPage, isLoggingIn };
 }

@@ -578,6 +578,14 @@ if (lastProcessedPath.current === currentPath) {
 lastProcessedPath.current = currentPath;
 ```
 
+**Late answers**: an answer is ignored if the visitor has left its page or the
+session has changed (`isOutdated`). A failed session check that can be retried
+starts no lookup.
+
+**Pages that cannot be found** lead to `/404`. Its navigation state keeps their
+address, so that signing in there can return to it (`useAuthLogin`). Changing only
+the query of a page keeps its navigation state.
+
 **Apollo Cache**:
 ```typescript
 fetchPolicy: "cache-first"

@@ -49,8 +49,8 @@ import {
   routeLoading,
   routeError,
   authStatusVar,
+  authToken,
   authInitCompleteVar,
-  notFoundPath,
   showStructuralAnnotations,
   showSelectedAnnotationOnly,
   showAnnotationBoundingBoxes,
@@ -128,6 +128,16 @@ export function CentralRouteManager() {
   // Includes version param so version changes trigger re-resolution.
   const lastProcessedPath = useRef<string>("");
 
+  // The lookup whose answer the current page waits for, if any.
+  const currentRequest = useRef<string | null>(null);
+
+  // A lookup can answer after the query of its page has changed.
+  const latestLocation = useRef(location);
+  latestLocation.current = location;
+
+  // The address that led to /404, until the history entry of /404 has it.
+  const unavailablePath = useRef<string | null>(null);
+
   // Track if Phase 2 has run at least once (prevents Phase 4 from overwriting URL on mount)
   const hasInitializedFromUrl = useRef<boolean>(false);
 
@@ -155,7 +165,8 @@ export function CentralRouteManager() {
         return;
       }
 
-      if (to === NOT_FOUND_PATH) notFoundPath(createPath(location));
+      if (to === NOT_FOUND_PATH)
+        unavailablePath.current = createPath(latestLocation.current);
 
       // Another query is still the same visit, whose state must survive: on the
       // login page it says where to return to.
@@ -169,6 +180,21 @@ export function CentralRouteManager() {
     },
     [baseNavigate, location]
   );
+
+  // The page may only need a sign-in, which returns to it (useAuthLogin). Kept
+  // in the history entry, its address survives a reload and belongs to one visit.
+  useEffect(() => {
+    const returnTo = unavailablePath.current;
+    if (returnTo === null || location.pathname !== NOT_FOUND_PATH) return;
+    if (location.state?.returnTo === returnTo) {
+      unavailablePath.current = null;
+      return;
+    }
+    baseNavigate(
+      { search: location.search },
+      { replace: true, state: { returnTo } }
+    );
+  }, [baseNavigate, location]);
 
   // ═══════════════════════════════════════════════════════════════
   // GraphQL Queries - Slug-based
@@ -316,6 +342,7 @@ export function CentralRouteManager() {
       routeLoading(false);
       routeError(null);
       lastProcessedPath.current = pathKey;
+      currentRequest.current = null;
       return;
     }
 
@@ -323,7 +350,9 @@ export function CentralRouteManager() {
     // authInitCompleteVar is set AFTER cache operations complete in AuthGate.
     // This prevents "Store reset while query was in flight" errors caused by
     // queries starting while clearStore() is still running.
-    if (authStatus === "LOADING" || !authInitComplete) {
+    // A failed session check reports ANONYMOUS, but keeps the token for a retry.
+    const isUnverified = authStatus === "ANONYMOUS" && authToken() !== "";
+    if (authStatus === "LOADING" || !authInitComplete || isUnverified) {
       routingLogger.debug(
         "[RouteManager] ⏳ Waiting for auth initialization to complete...",
         { authStatus, authInitComplete }
@@ -419,7 +448,12 @@ export function CentralRouteManager() {
         route.labelsetIdent,
         route.userSlug,
         route.researchSlug
-      )}`;
+      )}?v=${urlVersionParam ?? ""}`;
+      currentRequest.current = requestKey;
+      // The answer comes too late for its session, or its page has been left.
+      const isOutdated = () =>
+        authSessionEpochVar() !== authSessionEpoch ||
+        currentRequest.current !== requestKey;
 
       // Prevent duplicate simultaneous requests
       if (requestTracker.isPending(requestKey)) {
@@ -465,7 +499,7 @@ export function CentralRouteManager() {
               },
               ...authQueryOptions("resolveDocumentInCorpus"),
             });
-            if (authSessionEpochVar() !== authSessionEpoch) return;
+            if (isOutdated()) return;
 
             if (error) {
               console.error(
@@ -522,7 +556,7 @@ export function CentralRouteManager() {
                 variables: { id: route.documentIdent },
                 ...authQueryOptions("resolveDocumentById"),
               });
-              if (authSessionEpochVar() !== authSessionEpoch) return;
+              if (isOutdated()) return;
 
               if (idData?.document) {
                 // Redirect to canonical slug URL
@@ -573,7 +607,7 @@ export function CentralRouteManager() {
               },
               ...authQueryOptions("resolveDocumentOnly"),
             });
-            if (authSessionEpochVar() !== authSessionEpoch) return;
+            if (isOutdated()) return;
             routingLogger.debug(
               "[GraphQL] ✅ CentralRouteManager: RESOLVE_DOCUMENT_BY_SLUGS_FULL completed",
               {
@@ -624,7 +658,7 @@ export function CentralRouteManager() {
                 variables: { id: route.documentIdent },
                 ...authQueryOptions("resolveDocumentById"),
               });
-              if (authSessionEpochVar() !== authSessionEpoch) return;
+              if (isOutdated()) return;
 
               if (idData?.document) {
                 const canonicalPath = buildCanonicalPath(idData.document);
@@ -654,7 +688,7 @@ export function CentralRouteManager() {
               },
               ...authQueryOptions("resolveCorpus"),
             });
-            if (authSessionEpochVar() !== authSessionEpoch) return;
+            if (isOutdated()) return;
 
             if (error) {
               console.error(
@@ -698,7 +732,7 @@ export function CentralRouteManager() {
                 variables: { id: route.corpusIdent },
                 ...authQueryOptions("resolveCorpusById"),
               });
-              if (authSessionEpochVar() !== authSessionEpoch) return;
+              if (isOutdated()) return;
 
               if (idData?.corpus) {
                 // Type assertion: redirect query doesn't include analyses field,
@@ -732,7 +766,7 @@ export function CentralRouteManager() {
               },
               ...authQueryOptions("resolveExtract"),
             });
-            if (authSessionEpochVar() !== authSessionEpoch) return;
+            if (isOutdated()) return;
 
             if (error) {
               console.error(
@@ -784,7 +818,7 @@ export function CentralRouteManager() {
               },
               ...authQueryOptions("resolveResearchReport"),
             });
-            if (authSessionEpochVar() !== authSessionEpoch) return;
+            if (isOutdated()) return;
 
             if (error) {
               console.error(
@@ -846,7 +880,7 @@ export function CentralRouteManager() {
                 fetchPolicy: "cache-and-network", // Use cache if available, refresh in background
                 ...authQueryOptions("resolveCorpus"),
               });
-            if (authSessionEpochVar() !== authSessionEpoch) return;
+            if (isOutdated()) return;
 
             if (corpusError) {
               routingLogger.warn(
@@ -862,7 +896,7 @@ export function CentralRouteManager() {
               },
               ...authQueryOptions("resolveThread"),
             });
-            if (authSessionEpochVar() !== authSessionEpoch) return;
+            if (isOutdated()) return;
 
             if (error) {
               routingLogger.warn(
@@ -912,7 +946,7 @@ export function CentralRouteManager() {
               },
               ...authQueryOptions("resolveLabelset"),
             });
-            if (authSessionEpochVar() !== authSessionEpoch) return;
+            if (isOutdated()) return;
 
             if (error) {
               console.error(
@@ -962,7 +996,7 @@ export function CentralRouteManager() {
               variables: { slug: route.userSlug },
               ...authQueryOptions("resolveUser"),
             });
-            if (authSessionEpochVar() !== authSessionEpoch) return;
+            if (isOutdated()) return;
 
             if (error) {
               console.error(
@@ -1023,7 +1057,7 @@ export function CentralRouteManager() {
 
         performanceMonitor.endMetric(metricKey, { success: true });
       } catch (error) {
-        if (authSessionEpochVar() !== authSessionEpoch) return;
+        if (isOutdated()) return;
         console.error("[RouteManager] Resolution failed:", error);
         performanceMonitor.endMetric(metricKey, { success: false });
         routeError(error as Error);

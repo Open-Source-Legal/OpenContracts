@@ -103,14 +103,18 @@ identity validation, and gated content wait for all asynchronous cleanup handler
 to settle, including overlapping invalidations. Document modals live inside
 `AuthGate` so their initial queries cannot be canceled by the startup cache reset.
 
-Every sign-in starts in `useAuthLogin` and returns to the page it started from.
-Auth0 carries the path in its `appState`, the password form in the navigation
-state of `/login`. A page that a signed-out visitor may not open leads to `/404`;
-`CentralRouteManager` keeps its address in `notFoundPath`, and a sign-in there
-returns to it. Login return paths preserve application queries and fragments. They must resolve
-to this origin, cannot contain backslashes/control characters, and exclude OAuth
-callback parameters. Successful and failed callbacks replace the callback URL in
-history.
+A sign-in returns to the page where it started (`useAuthLogin`). Auth0 carries its
+address in `appState`. The password form goes one step back in the history, or
+replaces itself with the address in its navigation state. Most pages that a
+signed-out visitor may not open lead to `/404`, whose navigation state keeps their
+address (`CentralRouteManager`), and a sign-in there returns to it. `/profile`
+continues to the profile with a password, and leads to the start page with Auth0.
+
+Return addresses keep their query and fragment, but a full page load, as after
+Auth0, drops what `CentralRouteManager` does not know, such as the words of a
+search. They must resolve to this origin, cannot contain backslashes/control
+characters, and exclude OAuth callback parameters. Successful and failed callbacks
+replace the callback URL in history.
 
 ## Auth0 configuration
 

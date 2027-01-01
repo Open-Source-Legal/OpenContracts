@@ -124,7 +124,7 @@ export const Login = () => {
   const [password, setPassword] = useState("");
   const navigate = useNavigate();
   // Set by useAuthLogin. Absent when the visitor opened this page directly.
-  const returnTo = safeReturnTo(useLocation().state?.returnTo);
+  const { returnsToPrevious, returnTo } = useLocation().state ?? {};
   const loginEpoch = useRef(getAuthSessionEpoch());
   const mounted = useRef(true);
   useEffect(() => {
@@ -165,7 +165,10 @@ export const Login = () => {
       userObj(data.tokenAuth.user);
       authStatusVar("AUTHENTICATED");
 
-      navigate(returnTo);
+      // Leave no login form in the history, where "Go back" would show it.
+      if (returnsToPrevious) navigate(-1);
+      else if (returnTo) navigate(safeReturnTo(returnTo), { replace: true });
+      else navigate("/");
     },
     onError: () =>
       toast.error(

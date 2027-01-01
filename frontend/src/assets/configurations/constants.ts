@@ -1140,7 +1140,7 @@ export const AUTOMATION_CREDENTIAL_NAME_MAX_LENGTH = 100;
 
 /** The password form. With Auth0, this path leads to the start page. */
 export const LOGIN_PATH = "/login";
-/** Where an address leads that does not exist or that the visitor may not open. */
+/** Where CentralRouteManager sends visitors from a page that it cannot find. */
 export const NOT_FOUND_PATH = "/404";
 
 /** The `message` a mutation returns when it did everything asked; anything

@@ -7,7 +7,8 @@
  * and renders a React Router <Navigate> to the canonical profile URL,
  * which then triggers CentralRouteManager Phase 1 user resolution.
  *
- * Anonymous visitors are sent to /login, which returns them here.
+ * Anonymous visitors are sent to /login, which returns them here. With Auth0,
+ * that address leads to the start page.
  */
 
 import React from "react";

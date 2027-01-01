@@ -8,11 +8,13 @@ import {
   Route,
   Routes,
   useLocation,
+  useNavigate,
   type InitialEntry,
 } from "react-router-dom";
 
 import { AuthGate } from "../components/auth/AuthGate";
 import { CookieConsentPrompt } from "../components/cookies/CookieConsentPrompt";
+import { CallToAction } from "../components/landing";
 import { NavMenu } from "../components/layout/NavMenu";
 import { ProfileRedirect } from "../components/routes/ProfileRedirect";
 import {
@@ -105,9 +107,15 @@ class NoResizes {
   disconnect() {}
 }
 
-const Location = () => (
-  <output aria-label="Location">{createPath(useLocation())}</output>
-);
+const Browser = () => {
+  const navigate = useNavigate();
+  return (
+    <>
+      <output aria-label="Location">{createPath(useLocation())}</output>
+      <button onClick={() => navigate(-1)}>Back</button>
+    </>
+  );
+};
 
 /**
  * The menu, the session check and the login page as `App.tsx` arranges them, and
@@ -122,15 +130,16 @@ function openApp(
   } as unknown as typeof window._env_;
   render(
     <MockedProvider mocks={server} addTypename={false}>
-      <MemoryRouter initialEntries={[entry]}>
+      <MemoryRouter initialEntries={["/before", entry]} initialIndex={1}>
         {routing && <CentralRouteManager />}
         <NavMenu />
         <CookieConsentPrompt />
-        <Location />
+        <Browser />
         <AuthGate useAuth0={useAuth0}>
           <Routes>
             <Route path="/login" element={<Login />} />
             <Route path="/profile" element={<ProfileRedirect />} />
+            <Route path="/" element={<CallToAction />} />
             <Route path="*" element={<p>Page</p>} />
           </Routes>
         </AuthGate>
@@ -156,6 +165,12 @@ async function signIn() {
   await screen.findByLabelText("Username");
   await submit("secret");
   await waitFor(() => expect(authStatusVar()).toBe("AUTHENTICATED"));
+}
+
+/** The login form is gone from the history, where "Go back" would find it. */
+async function expectBackToSkipTheLogin() {
+  await userEvent.click(screen.getByText("Back"));
+  await waitFor(() => expect(location()).toMatch(/^\/before/));
 }
 
 describe("useAuthLogin", () => {
@@ -188,6 +203,7 @@ describe("useAuthLogin", () => {
     await signIn();
     await waitFor(() => expect(location()).toBe(DEEP_LINK));
     await screen.findByText("Page");
+    await expectBackToSkipTheLogin();
   });
 
   it("remembers the page through a wrong password and another click on Login", async () => {
@@ -219,6 +235,15 @@ describe("useAuthLogin", () => {
     await screen.findByLabelText("Username");
     await signIn();
     await waitFor(() => expect(location()).toBe(PRIVATE_CORPUS));
+    await expectBackToSkipTheLogin();
+  });
+
+  it("remembers the page when /404 is reloaded", async () => {
+    openApp({ pathname: "/404", state: { returnTo: DEEP_LINK } });
+    await screen.findByText("Page");
+    await clickLoginInTheMenu();
+    await signIn();
+    await waitFor(() => expect(location()).toBe(DEEP_LINK));
   });
 
   it("remembers the page when the login page is reloaded", async () => {
@@ -239,6 +264,7 @@ describe("useAuthLogin", () => {
     openApp("/profile");
     await signIn();
     await waitFor(() => expect(location()).toBe("/users/pat"));
+    await expectBackToSkipTheLogin();
   });
 
   it.each([
@@ -251,6 +277,19 @@ describe("useAuthLogin", () => {
     await waitFor(() => expect(location()).toBe("/"));
   });
 
+  it.each([false, true])(
+    "starts a sign-in from the landing page (Auth0: %s)",
+    async (useAuth0) => {
+      auth0.loginWithRedirect.mockResolvedValue(undefined);
+      openApp("/", { useAuth0 });
+      await userEvent.click(
+        await screen.findByRole("button", { name: /sign in/i })
+      );
+      expect(location()).toBe(useAuth0 ? "/" : "/login");
+      expect(auth0.loginWithRedirect).toHaveBeenCalledTimes(useAuth0 ? 1 : 0);
+    }
+  );
+
   it("gives Auth0 the page to return to", async () => {
     auth0.loginWithRedirect.mockResolvedValue(undefined);
     openApp(DEEP_LINK, { useAuth0: true });
@@ -260,5 +299,15 @@ describe("useAuthLogin", () => {
       appState: { returnTo: DEEP_LINK },
     });
     expect(location()).toBe(DEEP_LINK);
+  });
+
+  it("gives Auth0 the address that led to /404", async () => {
+    auth0.loginWithRedirect.mockResolvedValue(undefined);
+    openApp(PRIVATE_CORPUS, { useAuth0: true, routing: true });
+    await waitFor(() => expect(location()).toMatch(/^\/404/));
+    await clickLoginInTheMenu();
+    expect(auth0.loginWithRedirect).toHaveBeenCalledWith({
+      appState: { returnTo: PRIVATE_CORPUS },
+    });
   });
 });

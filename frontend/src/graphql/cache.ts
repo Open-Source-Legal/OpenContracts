@@ -821,11 +821,6 @@ export const highlightedTextBlock = makeVar<string | null>(null);
  * Auth-related global variables
  */
 export const userObj = makeVar<User | null>(null);
-/**
- * The address that led to /404, set by CentralRouteManager. It may only need a
- * sign-in, which then returns to it (useAuthLogin).
- */
-export const notFoundPath = makeVar<string | null>(null);
 export const authToken = makeVar<string>("");
 
 export const uploadModalPreloadedFiles = makeVar<FileUploadPackageProps[]>([]);
