@@ -1171,8 +1171,6 @@ def _mutate_UpdateExtractMutation(
     except Exception:
         return payload_cls(ok=False, message=extract_not_found_msg, obj=None)
 
-    if corpus_id is not None:
-        ExtractService.hold_membership(extract_pk)
     # The corpus and the fieldset have to go together when they are saved.
     extract = ExtractService.lock_editable(user, extract_pk)
     if extract is None:

@@ -1597,6 +1597,31 @@ class AskFirstTests(SubAgentCase):
         self.assertIn("load_document_text", offered[0])
         self.assertFalse(offered[0] & TOOLS_REQUIRING_APPROVAL)
 
+    def test_a_request_in_memory_waits_as_before(self):
+        """The connection closes between the decision and the call."""
+        with self.one_call("list_documents"):
+            event = self.start(
+                ask_first_tools=["list_documents"], storage_backend="ephemeral"
+            )
+            manager = self.agent.conversation_manager
+            find = async_to_sync(manager.find_request)
+            before = find(event.llm_message_id)
+
+            async def leave():
+                events = self.agent.resume_with_approval(event.llm_message_id, True)
+                self.assertIsInstance(await anext(events), ApprovalResultEvent)
+                decided = await manager.find_request(event.llm_message_id)
+                self.assertEqual(decided.data["approval_decision"], "approved")
+                await events.aclose()
+
+            async_to_sync(leave)()
+            after = find(event.llm_message_id)
+            self.assertEqual((after.content, after.data), (before.content, before.data))
+            self.assertNotIn("approval_decision", after.data)
+            *_, final = self.decide(event)
+        self.assertEqual(final.accumulated_content, "Finished")
+        self.assertFalse(ChatMessage.objects.exists())
+
 
 @pytest.mark.serial
 class OneDecisionTests(TransactionTestCase):

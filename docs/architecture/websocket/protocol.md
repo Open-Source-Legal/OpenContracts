@@ -54,7 +54,7 @@ interface MessageData {
       arguments: any;
       tool_call_id?: string;
     };
-    approval_decision?: string;
+    approval_decision?: string;  // "rejected" on the ASYNC_FINISH that ends a request
     requesting_agent?: { slug: string; name: string };  // sub-agent attribution
     error?: string;
     [key: string]: any;

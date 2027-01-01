@@ -4,7 +4,7 @@ import hashlib
 import re
 from uuid import UUID
 
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -12,7 +12,6 @@ from opencontractserver.constants.document_processing import (
     MAX_PROCESSING_ATTEMPTS,
     MAX_UPLOAD_ERROR_MESSAGE_LENGTH,
 )
-from opencontractserver.shared.db_utils import hold
 from opencontractserver.utils.public_errors import PublicError
 from opencontractserver.utils.upload_identity import upload_payload_digest
 from opencontractserver.worker_uploads.models import UploadStatus, WorkerDocumentUpload
@@ -55,7 +54,18 @@ def _admission_lock(token, client_key):
     ``ATOMIC_REQUESTS`` an account-wide lock would be held until the whole
     request commits, serializing every upload behind one blob write.
     """
-    hold(f"{token.worker_account_id}:{token.corpus_id}:{client_key}")
+    if connection.vendor != "postgresql":
+        # SQLite (lite profile) has one writer at a time: its write
+        # transactions are already serialized, so there is nothing to lock.
+        return
+    digest = hashlib.sha256(
+        f"{token.worker_account_id}:{token.corpus_id}:{client_key}".encode()
+    ).digest()
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT pg_advisory_xact_lock(%s)",
+            [int.from_bytes(digest[:8], "big", signed=True)],
+        )
 
 
 def stage_upload(token, file, metadata, client_key=None):

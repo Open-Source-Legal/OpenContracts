@@ -33,6 +33,7 @@ from opencontractserver.extracts.models import Column, Datacell, Extract, Fields
 from opencontractserver.extracts.services import extract_service
 from opencontractserver.pipeline.base.parser import BaseParser
 from opencontractserver.pipeline.base.thumbnailer import BaseThumbnailGenerator
+from opencontractserver.shared.db_utils import lock_current
 from opencontractserver.shared.decorators import corpus_analyzer_task
 from opencontractserver.tasks.analyzer_tasks import mark_analysis_complete
 from opencontractserver.tasks.corpus_tasks import process_corpus_action
@@ -470,6 +471,43 @@ class TwoChangesOfAnExtractTests(TransactionTestCase):
         self.assertIn("are not in that corpus", answer["message"])
         self.extract.refresh_from_db()
         self.assertEqual(self.extract.corpus, self.here)
+        self.assertEqual(self.extract.documents.get(), self.document)
+
+    def test_a_move_while_an_action_adds_documents(self):
+        self.rows.update(corpus_action=self.an_action())
+        answer = run_while_uncommitted(self.run_actions, self.move_by_mutation)
+        self.assertFalse(answer["ok"])
+        self.assertIn("are not in that corpus", answer["message"])
+        self.assertEqual(self.rows.get().corpus, self.here)
+        self.assertEqual(self.extract.documents.get(), self.document)
+
+    def test_a_request_that_has_changed_the_corpus_goes_on_with_its_extract(self):
+        """Documents are added in between. Both need the corpus and the extract."""
+        action = self.an_action()
+        self.rows.update(corpus_action=action)
+
+        def set_up():
+            lock_current(self.here).save()
+            waiting = pool.submit(add)
+            wait_for_a_blocked_query()
+            service = extract_service.ExtractService
+            found, _ = service.for_action(
+                action, self.here, self.fits_both, self.owner.pk
+            )
+            found.documents.add(self.document)
+            found.save()
+            return waiting
+
+        def add():
+            try:
+                return self.add_document()
+            finally:
+                connection.close()
+
+        with ThreadPoolExecutor(1) as pool:
+            with transaction.atomic():
+                waiting = set_up()
+            self.assertTrue(waiting.result(timeout=10)["ok"])
         self.assertEqual(self.extract.documents.get(), self.document)
 
     def test_a_malformed_id_reads_like_any_other_that_is_not_there(self):

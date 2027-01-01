@@ -1280,6 +1280,64 @@ test.describe("CorpusChat", () => {
     await component.unmount();
   });
 
+  test("a stored request that is rejected says so", async ({ mount, page }) => {
+    const component = await openStoppedChat(mount, page, stoppedChatMock);
+    await lastSocket(page, "record");
+    await page.getByRole("button", { name: "Reject", exact: true }).click();
+    const text = "Tool execution rejected by user.";
+    await lastSocket(page, {
+      type: "ASYNC_FINISH",
+      content: text,
+      data: { message_id: 12, sources: [], approval_decision: "rejected" },
+    });
+    await expect(page.getByText(text)).toHaveCount(1);
+    await expect(page.getByText("Awaiting user approval")).toHaveCount(0);
+    await component.unmount();
+  });
+
+  test("the next request stays open when an earlier one is settled", async ({
+    mount,
+    page,
+  }) => {
+    const component = await openStoppedChat(mount, page, stoppedChatMock);
+    await lastSocket(page, "record");
+    await page.getByRole("button", { name: "Approve", exact: true }).click();
+    await lastSocket(page, { type: "ASYNC_START", content: "", data: {} });
+    await lastSocket(page, {
+      type: "ASYNC_APPROVAL_NEEDED",
+      content: "",
+      data: {
+        message_id: 13,
+        pending_tool_call: { name: "add_note", arguments: {} },
+      },
+    });
+    const next = page.getByText("Tool: add_note");
+    await expect(next).toBeVisible();
+    for (const frame of [
+      {
+        type: "ASYNC_APPROVAL_RESULT",
+        content: "This request was already approved.",
+        data: { message_id: 12, decision: "approved", already_decided: true },
+      },
+      {
+        type: "ASYNC_ERROR",
+        content: "",
+        data: {
+          message_id: 12,
+          error: "It can't be answered any more.",
+          error_type: "REQUEST_CLOSED",
+        },
+      },
+    ]) {
+      await lastSocket(page, frame);
+      await expect(
+        page.getByText(frame.content || "It can't be answered any more.")
+      ).toBeVisible();
+      await expect(next).toBeVisible();
+    }
+    await component.unmount();
+  });
+
   test("a request stays in the chat that it belongs to", async ({
     mount,
     page,

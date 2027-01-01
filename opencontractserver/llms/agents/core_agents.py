@@ -1652,9 +1652,11 @@ class CoreConversationManager:
         content: str,
         sources: list["SourceNode"] | None = None,
         metadata: dict[str, Any] | None = None,
+        replace: bool = False,
     ) -> bool:
         """Update an ephemeral message in a single pass.
 
+        ``metadata`` is added to what the message has, or takes its place (``replace``).
         Adjusts the token estimate based on content length delta.
         Returns True if the message was found and updated, False otherwise.
         """
@@ -1669,7 +1671,8 @@ class CoreConversationManager:
                 if sources is not None:
                     msg.sources = sources
                 # Like ``data`` in the database, which says what the message waits for.
-                msg.metadata = {**msg.metadata, **(metadata or {})}
+                before = {} if replace else msg.metadata
+                msg.metadata = {**before, **(metadata or {})}
                 return True
         return False
 
@@ -1792,7 +1795,7 @@ class CoreConversationManager:
             kept = await self.find_request(message.pk)
             if kept is None or (kept.data or {}).get("state") != waits:
                 return False
-            return self._ephemeral_update(message.pk, text, metadata=data)
+            return self._ephemeral_update(message.pk, text, metadata=data, replace=True)
         waiting = ChatMessage.objects.filter(pk=message.pk, data__state=waits)
         changed = await waiting.aupdate(
             content=text, state=MessageState.COMPLETED, modified=now, data=data
@@ -1805,7 +1808,9 @@ class CoreConversationManager:
         ``message`` is as it was before ``record_decision``.
         """
         if not self.conversation:
-            self._ephemeral_update(message.pk, message.content, metadata=message.data)
+            self._ephemeral_update(
+                message.pk, message.content, metadata=message.data, replace=True
+            )
             return
         await ChatMessage.objects.filter(pk=message.pk).aupdate(
             content=message.content,

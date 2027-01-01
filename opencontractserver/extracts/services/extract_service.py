@@ -7,7 +7,7 @@ from django.db.models import Exists, OuterRef, QuerySet
 
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
-from opencontractserver.shared.db_utils import hold, hold_row, lock_current
+from opencontractserver.shared.db_utils import hold_row, lock_current
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization import (
     one_of,
@@ -24,7 +24,6 @@ from opencontractserver.shared.services.authorization.sources import (
 )
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
-from opencontractserver.utils.ids import primary_key
 
 
 class ExtractService(BaseService):
@@ -90,38 +89,40 @@ class ExtractService(BaseService):
         )
 
     @classmethod
-    def lock_editable(cls, user, extract_id) -> "Extract | None":
+    def lock_editable(cls, user, extract_id, *, among=None) -> "Extract | None":
         """An extract that ``user`` may change, locked until the transaction ends.
 
-        Its corpus stays the same until then, and decides which fieldsets go with it.
-        Publishing that corpus waits for the lock, so do not go on to anything that
-        refers to the corpus or to a document in it.
+        Its corpus and its documents go together, and its corpus decides which fieldsets
+        go with it. All of them stay the same until then. ``among`` is for ``refused``.
         """
         update = PermissionTypes.UPDATE
-        found = one_of(cls._editable(user), extract_id, user, update)
+        found = one_of(cls._editable(user), extract_id, user, update, among=among)
         if found is None:
             return None
         try:
-            extract = lock_current(found)
+            extract = cls._lock_with_corpus(found)
         except Extract.DoesNotExist:
             return None
         # It may have moved to another corpus before it was locked.
         return None if cls.require_permission(extract, user, update) else extract
 
-    @classmethod
-    def hold_membership(cls, extract_id) -> None:
-        """Keep the corpus of an extract, and the documents in it, until the
-        transaction ends. They have to go together, so one waits for the other.
-
-        Before anything is read: what is read afterwards is what the other one left.
-        """
-        hold(f"extract-membership:{primary_key(str(extract_id))}")
-
     @staticmethod
-    def _hold_corpus(corpus_id) -> None:
-        """Whoever publishes or deletes a corpus locks it, and then its documents and its
-        extracts. What refers to both of these is written before that, or after it."""
-        hold_row(Corpus.objects.filter(pk=corpus_id))
+    def _lock_with_corpus(extract: Extract) -> Extract:
+        """``extract`` as it is now. It leaves its corpus only once that is unlocked.
+
+        The corpus comes first: whoever publishes or deletes one locks it, and then its
+        documents and its extracts.
+        """
+        place = Extract.objects.filter(pk=extract.pk).values_list(
+            "corpus_id", flat=True
+        )
+        corpus_id = extract.corpus_id
+        while True:
+            hold_row(Corpus.objects.filter(pk=corpus_id))
+            moved_to = place.first()
+            if moved_to == corpus_id:
+                return lock_current(extract)
+            corpus_id = moved_to
 
     @classmethod
     def editable_for_documents(cls, user, extract_id) -> "Extract":
@@ -129,19 +130,13 @@ class ExtractService(BaseService):
 
         The extract stays in its corpus until the transaction ends.
         """
-        cls.hold_membership(extract_id)
-        extract = one_of(
-            cls._editable(user).select_related("corpus"),
-            extract_id,
-            user,
-            PermissionTypes.UPDATE,
-            among=Extract.objects.filter(finished__isnull=True),
+        extract = cls.lock_editable(
+            user, extract_id, among=Extract.objects.filter(finished__isnull=True)
         )
         if extract is None:
             raise PermissionError("Extract not found or access denied.")
         if extract.finished is not None:
             raise ValueError("A finished extract cannot be edited.")
-        cls._hold_corpus(extract.corpus_id)
         return extract
 
     @classmethod
@@ -153,13 +148,12 @@ class ExtractService(BaseService):
 
         Its name and its creator can change, so they are not what it is found by.
         """
-        found_by = {"corpus": corpus, "fieldset": fieldset, "corpus_action": action}
-        known = Extract.objects.filter(**found_by).order_by("pk")
-        for pk in list(known.values_list("pk", flat=True)):
-            cls.hold_membership(pk)
-        cls._hold_corpus(corpus.pk)
+        # As in ``_lock_with_corpus``. None of its extracts can leave it from here on.
+        hold_row(Corpus.objects.filter(pk=corpus.pk))
         return Extract.objects.get_or_create(
-            **found_by,
+            corpus=corpus,
+            fieldset=fieldset,
+            corpus_action=action,
             defaults={
                 "name": f"Action {action.name} for {corpus.title}",
                 "creator_id": creator_id,

@@ -252,13 +252,12 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
     (
       messageId: string,
       status: ApprovalStatus,
-      opts?: { isComplete?: boolean }
+      patch: Pick<Partial<ChatMessageProps>, "isComplete" | "content"> = {}
     ): void => {
-      const patch: Partial<ChatMessageProps> = { approvalStatus: status };
-      if (opts?.isComplete) patch.isComplete = true;
-
       const mapper = (msg: ChatMessageProps) =>
-        isSameId(msg.messageId, messageId) ? { ...msg, ...patch } : msg;
+        isSameId(msg.messageId, messageId)
+          ? { ...msg, ...patch, approvalStatus: status }
+          : msg;
       setChat((prev) => prev.map(mapper));
       setServerMessages((prev) => prev.map(mapper));
     },
@@ -442,6 +441,11 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
         if (!messageData) return;
         const { type: msgType, content, data } = messageData;
         const currentApproval = pendingApprovalRef.current;
+        // The agent can have gone on to its next request by the time that a second
+        // answer to an earlier one comes back.
+        const asksSomethingElse = (messageId?: string) =>
+          currentApproval !== null &&
+          !isSameId(messageId, currentApproval.messageId);
 
         switch (msgType) {
           case "ASYNC_START":
@@ -495,7 +499,7 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
               );
             }
             if (data?.already_decided) {
-              stopWaiting();
+              if (!asksSomethingElse(data.message_id)) stopWaiting();
               setChat((prev) => [...prev, assistantReply(content)]);
             }
             break;
@@ -521,12 +525,20 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
                 { message_id: data?.message_id }
               );
             }
-            finalizeStreamingResponse(
-              content,
-              data?.sources,
-              data?.message_id,
-              data?.timeline
-            );
+            if (data?.approval_decision === "rejected" && data.message_id) {
+              // The request itself ends with this, and no answer follows.
+              updateMessageApprovalStatus(data.message_id, "rejected", {
+                isComplete: true,
+                content,
+              });
+            } else {
+              finalizeStreamingResponse(
+                content,
+                data?.sources,
+                data?.message_id,
+                data?.timeline
+              );
+            }
             setIsProcessing(false);
             setCompactionNotice(null);
             if (data?.context_status) {
@@ -545,14 +557,8 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
               data.message_id
             ) {
               updateMessageApprovalStatus(data.message_id, "closed");
-              if (
-                currentApproval &&
-                isSameId(data.message_id, currentApproval.messageId)
-              ) {
-                stopWaiting();
-              }
+              if (!asksSomethingElse(data.message_id)) stopWaiting();
               setChat((prev) => [...prev, assistantReply(data.error ?? "")]);
-              setIsProcessing(false);
               break;
             }
             if (data?.error_type === WS_ERROR_CONTEXT_EXHAUSTED) {

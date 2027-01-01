@@ -198,7 +198,16 @@ export function useChatAgentMessageHandler({
             // handler's persistence target (ChatSourceAtom) does not store
             // timelines; thought entries are already accumulated on the
             // in-memory chat message via appendThoughtToMessage.
-            finalizeStreamingResponse(content, data?.sources, data?.message_id);
+            if (data?.approval_decision === "rejected" && data.message_id) {
+              // The request itself ends with this, and no answer follows.
+              updateMessageApprovalStatus(data.message_id, "rejected", content);
+            } else {
+              finalizeStreamingResponse(
+                content,
+                data?.sources,
+                data?.message_id
+              );
+            }
             setCompactionNotice(null);
             if (data?.context_status) {
               setContextStatus(data.context_status as ContextStatus);

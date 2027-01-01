@@ -159,6 +159,7 @@ class ApprovalsAfterReconnectingTests(AgentApprovalCase):
                 self.assertEqual(frame["data"]["decision"], "approved")
                 finish = await self.receive(second, "ASYNC_FINISH")
                 self.assertEqual(finish["content"], "It is done")
+                self.assertIsNone(finish["data"]["approval_decision"])
                 self.assertIn(self.shown, await self.description())
 
                 # The next question belongs to the same chat.
@@ -181,7 +182,9 @@ class ApprovalsAfterReconnectingTests(AgentApprovalCase):
             frame["data"],
             {**frame["data"], "message_id": request, "decision": "rejected"},
         )
-        await self.receive(second, "ASYNC_FINISH")
+        finish = (await self.receive(second, "ASYNC_FINISH"))["data"]
+        self.assertEqual(finish["message_id"], request)
+        self.assertEqual(finish["approval_decision"], "rejected")
         await second.disconnect(timeout=5)
         self.assertEqual(await self.description(), self.before)
 
@@ -192,13 +195,18 @@ class ApprovalsAfterReconnectingTests(AgentApprovalCase):
         second = await self.connect()
         await self.answer(first, request, approved=False)
         await self.receive(first, "ASYNC_FINISH")
+        chats = await Conversation.objects.acount()
         for socket in (second, first):
             frame = await self.answer(socket, request, approved=True)
             self.assertEqual(frame["type"], "ASYNC_APPROVAL_RESULT", frame)
             self.assertEqual(frame["data"]["decision"], "rejected")
             self.assertTrue(frame["data"]["already_decided"])
             self.assertIn("already rejected", frame["content"])
+            # The next question belongs to the chat that it was about.
+            await socket.send_json_to({"query": "Thanks"})
+            await self.receive(socket, "ASYNC_FINISH")
             await socket.disconnect(timeout=5)
+            self.assertEqual(await Conversation.objects.acount(), chats)
         self.assertEqual(await self.description(), self.before)
 
     async def test_requests_that_nobody_can_answer_any_more(self) -> None:

@@ -1528,6 +1528,10 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
 
         elif isinstance(event, FinalEvent):
             sources_payload = [s.to_dict() for s in event.sources]
+            # A rejected request ends with its own message. An approved one is followed
+            # by an answer, which has the decision as well, but is not about it.
+            decision = (event.metadata or {}).get("approval_decision")
+            rejected = decision if decision == "rejected" else None
             await self._send_safe(
                 msg_type="ASYNC_FINISH",
                 content=event.accumulated_content or event.content,
@@ -1544,6 +1548,7 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
                         if isinstance(event.metadata, dict)
                         else None
                     ),
+                    "approval_decision": rejected,
                 },
             )
             if hasattr(self, "_sent_start"):
@@ -1678,11 +1683,13 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
         """
         if self.agent is None:
             request = await self._find_request(llm_msg_id)
+            if request is not None:
+                # The client shows this chat, so the next question belongs there too.
+                self.conversation_id = request.conversation_id
             waits = MessageState.AWAITING_APPROVAL
             if request is None or (request.data or {}).get("state") != waits:
                 await self._report_closed_request(llm_msg_id)
                 return
-            self.conversation_id = request.conversation_id
             await self._initialize_agent()
         elif not await self._agent_fits():
             # This is still the turn that the delegation tools were meant for.

@@ -791,6 +791,34 @@ test("handles tool approval flow", async ({ mount, page }) => {
   });
 });
 
+test("others can go on in a chat where somebody was asked", async ({
+  mount,
+  page,
+}) => {
+  await mountChatTray(mount, [
+    createConversationsMock(mockConversations),
+    createChatMessagesMock(TEST_CONVERSATION_ID, [
+      ...mockChatMessages,
+      {
+        ...mockAwaitingApprovalMessage,
+        // As the server stores it: what it waits for is in the data.
+        state: "COMPLETED",
+        creator: { __typename: "UserType", id: "somebody-else" },
+      },
+    ]),
+  ]);
+  await page.getByText("Test Conversation 1").click();
+  await expect(page.getByText("Awaiting Approval").first()).toBeVisible({
+    timeout: TIMEOUTS.MEDIUM,
+  });
+  await expect(
+    page.getByText("Tool Approval Required", { exact: true })
+  ).toHaveCount(0);
+  await expect(page.locator("textarea").last()).toBeEnabled({
+    timeout: TIMEOUTS.MEDIUM,
+  });
+});
+
 test("reopens approval modal when dismissed", async ({ mount, page }) => {
   const mocks = [
     createConversationsMock(mockConversations),

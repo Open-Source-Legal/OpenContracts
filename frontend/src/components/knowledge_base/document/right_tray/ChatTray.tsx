@@ -324,9 +324,6 @@ export const ChatTray: React.FC<ChatTrayProps> = ({
 
       const approvalStatus = storedApprovalStatus(msg);
 
-      const isCompleteFlag =
-        lifecycleState !== "in_progress" && approvalStatus !== "awaiting";
-
       const mappedMsg = {
         messageId: msg.id,
         user: msg.msgType === "HUMAN" ? "You" : "Assistant",
@@ -337,7 +334,9 @@ export const ChatTray: React.FC<ChatTrayProps> = ({
         hasTimeline: !!msgData?.timeline?.length,
         timeline: msgData?.timeline || [],
         approvalStatus,
-        isComplete: isCompleteFlag,
+        // A request for approval is complete as well: nothing more is written to it,
+        // and whoever it is not for can go on with the chat.
+        isComplete: lifecycleState !== "in_progress",
         // Rich-mention agent delegation: hand backend-resolved mention
         // metadata + agent attribution down to ChatMessage so its
         // MarkdownMessageRenderer can render styled chips with tooltips.

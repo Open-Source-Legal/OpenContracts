@@ -463,6 +463,21 @@ describe("useChatAgentMessageHandler", () => {
     });
   });
 
+  it("ends a rejected request with its own message, and leaves the others", () => {
+    const { result, streamHandlers } = setupHook();
+    deliver(result.current, {
+      type: "ASYNC_FINISH",
+      content: "Rejected by user.",
+      data: { message_id: 12, sources: [], approval_decision: "rejected" },
+    });
+    expect(streamHandlers.updateMessageApprovalStatus).toHaveBeenLastCalledWith(
+      12,
+      "rejected",
+      "Rejected by user."
+    );
+    expect(streamHandlers.finalizeStreamingResponse).not.toHaveBeenCalled();
+  });
+
   it("ASYNC_ERROR sets wsError and finalizes with the error as the assistant content", () => {
     const { result, harness, streamHandlers } = setupHook();
     deliver(result.current, {
