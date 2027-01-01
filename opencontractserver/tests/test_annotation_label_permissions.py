@@ -1,16 +1,10 @@
-"""Tests for AnnotationLabel ``my_permissions`` inheritance.
+"""``my_permissions`` of an ``AnnotationLabel``.
 
-AnnotationLabels deliberately carry no django-guardian object-permission
-tables of their own — access is governed by the LabelSet(s) that include the
-label (the LabelSet is the permissioned entity). ``AnnotationLabelType``
-therefore resolves ``my_permissions`` by inheriting the caller's permissions
-from every LabelSet the label belongs to, mapping ``*_labelset`` codenames
-onto ``*_annotationlabel``.
+Labels have no grant tables of their own. A label is changed by its creator, and read by
+them, with every label set that it is in, and by everyone if it is public or built in.
 
-Regression coverage for the production log error:
-``resolve_my_permissions() - 'AnnotationLabel' object has no attribute
-'annotationlabeluserobjectpermission_set'`` — the generic mixin used to assume
-guardian tables exist and crashed (caught + logged) for guardian-less models.
+``resolve_my_permissions`` has to work for a model without grant tables: "'AnnotationLabel'
+object has no attribute 'annotationlabeluserobjectpermission_set'" was in the log once.
 """
 
 from django.contrib.auth import get_user_model
@@ -68,16 +62,16 @@ class AnnotationLabelMyPermissionsTestCase(TestCase):
             )
         )
 
-    def test_owner_inherits_crud_from_labelset(self):
+    def test_creator_of_the_label_has_crud(self):
         perms = self._perms(self.owner)
         self.assertIn("read_annotationlabel", perms)
         self.assertIn("update_annotationlabel", perms)
         self.assertIn("create_annotationlabel", perms)
         self.assertIn("remove_annotationlabel", perms)
-        # Mapping must not leak the source model name.
+        # The names are those of the label, not of the set.
         self.assertFalse(any("labelset" in p for p in perms))
 
-    def test_collaborator_inherits_read_only_from_labelset(self):
+    def test_reader_of_the_label_set_reads_the_label(self):
         self.assertEqual(self._perms(self.collaborator), {"read_annotationlabel"})
 
     def test_stranger_gets_no_permissions(self):

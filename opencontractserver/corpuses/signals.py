@@ -35,7 +35,7 @@ from django.db import transaction
 from django.db.models.signals import post_delete, post_save, pre_delete
 from django.dispatch import receiver
 
-from opencontractserver.shared.services.authorization.ethical_walls import hand_down
+from opencontractserver.shared.services.authorization.wall_cover import hand_down
 
 if TYPE_CHECKING:
     from opencontractserver.conversations.models import ChatMessage, Conversation

@@ -78,9 +78,6 @@ from opencontractserver.shared.request_memo import deciding
 from opencontractserver.shared.services import authorization
 from opencontractserver.shared.services.authorization.actions import CRUD, VERBS, allows
 from opencontractserver.shared.services.authorization.discussions import can_moderate
-from opencontractserver.shared.services.authorization.ethical_walls import (
-    _ABOUT_A_MATTER,
-)
 from opencontractserver.shared.services.authorization.explain import (
     OTHER_RULES,
     explain_access,
@@ -102,6 +99,10 @@ from opencontractserver.shared.services.authorization.roles import (
 from opencontractserver.shared.services.authorization.standard import (
     can_access,
     readable_rows,
+)
+from opencontractserver.shared.services.authorization.wall_cover import (
+    _ABOUT_A_MATTER,
+    matters_of,
 )
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tests.helpers import execute_as, shown_rights
@@ -599,6 +600,40 @@ class WallReachTests(PolicyCase):
                 )
                 for action in (P.READ, P.UPDATE):
                     self.assertNotEqual(can(user, row, action), closed)
+
+    # What each of these rows is about. ``Policy.parents`` leads there, so a change of
+    # those can take a wall away.
+    MATTERS = {
+        "agents.AgentActionResult": {"corpus": "corpus_action__corpus"},
+        "analyzer.Analysis": {"corpus": "analyzed_corpus"},
+        "annotations.LabelSet": {"corpus": "corpus"},
+        "annotations.Note": {"corpus": "corpus", "document": "document"},
+        "badges.Badge": {"corpus": "corpus"},
+        "conversations.ChatMessage": {"conversation": "conversation"},
+        "conversations.Conversation": {
+            "corpus": "chat_with_corpus",
+            "document": "chat_with_document",
+        },
+        "corpuses.Artifact": {"corpus": "corpus"},
+        "corpuses.CorpusAction": {"corpus": "corpus"},
+        "corpuses.CorpusActionExecution": {"corpus": "corpus", "document": "document"},
+        "documents.DocumentAnalysisRow": {"document": "document"},
+        "extracts.Column": {"corpus": "fieldset__corpus"},
+        "extracts.Datacell": {"corpus": "extract__corpus", "document": "document"},
+        "extracts.Extract": {"corpus": "corpus"},
+        "extracts.Fieldset": {"corpus": "corpus"},
+        "feedback.UserFeedback": {
+            "corpus": "commented_annotation__corpus",
+            "document": "commented_annotation__document",
+        },
+    }
+
+    def test_what_each_of_them_is_about(self):
+        found = {label: dict(matters_of(label)) for label in _ABOUT_A_MATTER}
+        self.assertEqual(found, self.MATTERS)
+        # A link between documents is about two of them.
+        with self.assertRaisesMessage(ValueError, "more than one document"):
+            matters_of("documents.DocumentRelationship")
 
     def test_every_model_about_a_matter_is_covered(self):
         """Fails for a new model until it gets a cascade or a reason to go without."""

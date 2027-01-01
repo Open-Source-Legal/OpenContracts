@@ -28,7 +28,7 @@ from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.documents.services import DocumentVersionService
 from opencontractserver.documents.versioning import import_document
 from opencontractserver.extracts.models import Extract, Fieldset
-from opencontractserver.shared.services.authorization import ethical_walls
+from opencontractserver.shared.services.authorization import wall_cover
 from opencontractserver.shared.services.authorization.discussions import can_moderate
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tests.helpers import execute_as
@@ -246,7 +246,8 @@ class WallsAfterDeletionTests(SurvivorCase):
 
     def test_every_survivor_has_the_permissions_that_a_wall_can_name(self):
         """``hand_down`` names them on the wall. One that is missing would let through."""
-        for label, lookups in ethical_walls._ABOUT_A_MATTER.items():
+        for label in wall_cover._ABOUT_A_MATTER:
+            lookups = wall_cover.matters_of(label)
             model = apps.get_model(label)
             for name in {"corpus", "document"} & set(lookups):
                 field = lookups[name]

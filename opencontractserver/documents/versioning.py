@@ -46,10 +46,10 @@ from opencontractserver.shared.services.authorization.corpuses import (
     can_replace_document,
     version_tree_owner_id,
 )
-from opencontractserver.shared.services.authorization.ethical_walls import (
+from opencontractserver.shared.services.authorization.ethical_walls import walled
+from opencontractserver.shared.services.authorization.wall_cover import (
     hand_down,
     pass_on_walls,
-    walled,
 )
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes

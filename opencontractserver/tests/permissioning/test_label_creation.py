@@ -62,7 +62,7 @@ from opencontractserver.tests.test_sidecar_import import (
 )
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import User
-from opencontractserver.utils.ids import to_global_id
+from opencontractserver.utils.ids import from_global_id, to_global_id
 from opencontractserver.utils.permissioning import (
     set_permissions_for_obj_to_user as grant,
 )
@@ -373,7 +373,8 @@ class DefaultLabelSetTests(_SidecarImportTestMixin, TestCase):
         self.assertEqual(self.names(), ["Acme notice", "Beta waiver", "Clause"])
 
     def rights(self, user) -> set[P]:
-        """The rights of ``user`` on the set. The page is told the same."""
+        """The rights of ``user`` on the set. The page is told the same, and that a label
+        is changed by whoever made it."""
         own = self.own_set()
         held = {a for a in (P.READ, P.UPDATE, P.DELETE) if own.user_can(user, a)}
         listed = LabelSet.objects.visible_to_user(user).filter(pk=own.pk).exists()
@@ -384,15 +385,24 @@ class DefaultLabelSetTests(_SidecarImportTestMixin, TestCase):
             user,
             """query ($id: ID!) {
                 corpus(id: $id) {
-                    labelSet { myPermissions allAnnotationLabels { myPermissions } }
+                    labelSet { myPermissions allAnnotationLabels { id myPermissions } }
                 }
             }""",
             id=to_global_id("CorpusType", self.corpus.pk),
         )["corpus"]
         verbs = {P.READ: "read", P.UPDATE: "update", P.DELETE: "remove"}
-        for row in (shown["labelSet"], *shown["labelSet"]["allAnnotationLabels"]):
-            told = {name.split("_")[0] for name in row["myPermissions"]}
-            self.assertEqual(told & set(verbs.values()), {verbs[a] for a in held})
+
+        def told(row) -> set[str]:
+            names = {name.split("_")[0] for name in row["myPermissions"]}
+            return names & set(verbs.values())
+
+        self.assertEqual(told(shown["labelSet"]), {verbs[a] for a in held})
+        mine = set(
+            own.annotation_labels.filter(creator=user).values_list("pk", flat=True)
+        )
+        for row in shown["labelSet"]["allAnnotationLabels"]:
+            is_mine = int(from_global_id(row["id"])[1]) in mine
+            self.assertEqual(told(row), set(verbs.values()) if is_mine else {"read"})
         return held
 
     def test_the_set_follows_the_corpus(self):

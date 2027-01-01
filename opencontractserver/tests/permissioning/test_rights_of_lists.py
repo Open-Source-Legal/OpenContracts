@@ -18,11 +18,15 @@ from graphql import (
 )
 from walls import barriers
 
+from config.graphql.annotation_types import (
+    _resolve_AnnotationLabelType_my_permissions as label_permissions,
+)
 from config.graphql.core.pages import is_listed, list_as_pages, listed_with
 from config.graphql.core.permissions import resolve_my_permissions
 from opencontractserver.analyzer.models import Analysis
 from opencontractserver.annotations.models import (
     Annotation,
+    AnnotationLabel,
     Relationship,
     StructuralAnnotationSet,
 )
@@ -45,7 +49,7 @@ from opencontractserver.shared.services.authorization.checked import (
 from opencontractserver.shared.services.authorization.policies import POLICIES, can
 from opencontractserver.shared.services.authorization.standard import grant_ids
 from opencontractserver.shared.services.base import BaseService
-from opencontractserver.tests.helpers import execute_as, shown_rights
+from opencontractserver.tests.helpers import answer_as, execute_as, shown_rights
 from opencontractserver.tests.permissioning.test_policies import PolicyCase
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import User
@@ -334,6 +338,116 @@ class MyPermissionsOfPartsTests(PolicyCase):
                     self.names(CorpusFolder.objects.get(pk=folder.pk), user),
                     sorted(f"{verb}_corpusfolder" for verb in expected),
                 )
+
+    def done(self, user, call: str) -> bool:
+        """Whether this mutation goes through. It is undone."""
+        with transaction.atomic():
+            answer = answer_as(user, f"mutation {{ {call} {{ ok }} }}")
+            transaction.set_rollback(True)
+        return bool(answer["data"][call.partition("(")[0]]["ok"])
+
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_a_label_that_is_kept(self):
+        """A hold on either right keeps it from being deleted."""
+        label = AnnotationLabel.objects.create(text="Mine", creator=self.colleague)
+        gid = to_global_id("AnnotationLabelType", label.pk)
+        update = f'updateAnnotationLabel(id: "{gid}", text: "New")'
+        remove = f'deleteAnnotationLabel(id: "{gid}")'
+        for held, expected in (
+            ("update", ["create", "read"]),
+            ("remove", ["create", "read", "update"]),
+        ):
+            with self.subTest(held), transaction.atomic():
+                barriers.hold("Kept", [label], [f"annotations.{held}_annotationlabel"])
+                fresh = AnnotationLabel.objects.get(pk=label.pk)
+                info = SimpleNamespace(context=SimpleNamespace(user=self.colleague))
+                self.assertEqual(
+                    label_permissions(fresh, info),
+                    [f"{verb}_annotationlabel" for verb in expected],
+                )
+                self.assertEqual(self.done(self.colleague, update), held == "remove")
+                self.assertFalse(self.done(self.colleague, remove))
+                transaction.set_rollback(True)
+
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_a_label_behind_a_wall_is_not_read_with_its_set(self):
+        """Also where it is shown by itself, and not in the list of the set."""
+        label_set = self.rows["annotations.labelset"]
+        label = AnnotationLabel.objects.create(text="Theirs", creator=self.owner)
+        label_set.annotation_labels.add(label)
+        set_permissions_for_obj_to_user(self.colleague, label_set, [P.READ])
+        info = SimpleNamespace(context=SimpleNamespace(user=self.colleague))
+
+        def shown():
+            return label_permissions(AnnotationLabel.objects.get(pk=label.pk), info)
+
+        self.assertEqual(shown(), ["read_annotationlabel"])
+        barriers.screen("Conflict", objects=[label], parties=[self.colleague])
+        self.assertEqual(shown(), [])
+
+    def test_the_labels_of_a_set_take_no_query_about_rights(self):
+        label_set = self.rows["annotations.labelset"]
+        set_permissions_for_obj_to_user(self.colleague, label_set, [P.READ])
+        label_set.annotation_labels.add(
+            *(
+                AnnotationLabel.objects.create(text=str(number), creator=self.owner)
+                for number in range(3)
+            )
+        )
+        gid = to_global_id("LabelSetType", label_set.pk)
+
+        def cost(field):
+            query = (
+                f'{{ labelset(id: "{gid}") {{ allAnnotationLabels {{ {field} }} }} }}'
+            )
+            with CaptureQueriesContext(connection) as queries:
+                found = execute_as(self.colleague, query)["labelset"]
+            self.assertEqual(len(found["allAnnotationLabels"]), 3)
+            return sum(
+                'FROM "annotations_annotationlabel"' in q["sql"] for q in queries
+            )
+
+        self.assertEqual((cost("id"), cost("myPermissions")), (1, 1))
+
+    def test_a_label_is_changed_by_its_creator(self):
+        """Whoever reads a label set reads its labels. The mutations say the same."""
+        label_set = self.rows["annotations.labelset"]
+        mine, theirs, built_in = (
+            AnnotationLabel.objects.create(text=text, creator=creator, read_only=fixed)
+            for text, creator, fixed in (
+                ("Mine", self.colleague, False),
+                ("Theirs", self.owner, False),
+                ("Built in", self.colleague, True),
+            )
+        )
+        label_set.annotation_labels.add(mine, theirs, built_in)
+        query = """query ($id: ID!) {
+            labelset(id: $id) { allAnnotationLabels { id text myPermissions } } }"""
+        gid = to_global_id("LabelSetType", label_set.pk)
+        set_permissions_for_obj_to_user(self.colleague, label_set, [P.READ, P.UPDATE])
+        set_permissions_for_obj_to_user(self.former, label_set, [P.READ])
+        everything = ["create", "read", "remove", "update"]
+        for user, expected in (
+            (self.colleague, {"Mine": everything}),
+            (self.owner, {"Theirs": everything}),
+            (self.former, {}),
+        ):
+            shown = execute_as(user, query, id=gid)["labelset"]["allAnnotationLabels"]
+            self.assertEqual(len(shown), 3)
+            for label in shown:
+                with self.subTest(user=str(user), label=label["text"]):
+                    verbs = expected.get(label["text"], ["read"])
+                    self.assertEqual(
+                        label["myPermissions"],
+                        [f"{verb}_annotationlabel" for verb in verbs],
+                    )
+                    for verb, call in (
+                        ("update", 'updateAnnotationLabel(id: "%s", text: "New")'),
+                        ("remove", 'deleteAnnotationLabel(id: "%s")'),
+                    ):
+                        self.assertEqual(
+                            self.done(user, call % label["id"]), verb in verbs
+                        )
 
     def test_a_report_is_for_whoever_asked_for_it(self):
         report = self.rows["research.researchreport"]

@@ -190,6 +190,10 @@ export const LabelSetDetailPage: React.FC<LabelSetDetailPageProps> = ({
   const canUpdate = my_permissions.includes(PermissionTypes.CAN_UPDATE);
   const canRemove = my_permissions.includes(PermissionTypes.CAN_REMOVE);
 
+  // A label is changed by whoever made it, if they may edit the label set as well.
+  const mayChange = (label: AnnotationLabelType, right: PermissionTypes) =>
+    canUpdate && getPermissions(label.myPermissions ?? []).includes(right);
+
   // Mutations with loading states to prevent race conditions
   const [createAnnotationLabelForLabelset] = useMutation<
     CreateAnnotationLabelForLabelsetOutputs,
@@ -248,7 +252,7 @@ export const LabelSetDetailPage: React.FC<LabelSetDetailPageProps> = ({
       return;
     }
 
-    if (!canRemove) {
+    if (!labels.every((each) => mayChange(each, PermissionTypes.CAN_REMOVE))) {
       toast.error("You don't have permission to delete labels");
       return;
     }
@@ -301,11 +305,6 @@ export const LabelSetDetailPage: React.FC<LabelSetDetailPageProps> = ({
   };
 
   const handleSaveEdit = () => {
-    if (!canUpdate) {
-      toast.error("You don't have permission to edit labels");
-      return;
-    }
-
     if (!editingLabelId) return;
 
     if (isMutating) {
@@ -805,7 +804,7 @@ export const LabelSetDetailPage: React.FC<LabelSetDetailPageProps> = ({
                   <LabelDescription>{label.description}</LabelDescription>
                 </LabelContent>
                 <LabelActions className="label-actions">
-                  {canUpdate && (
+                  {mayChange(label, PermissionTypes.CAN_UPDATE) && (
                     <LabelActionButton
                       title="Edit"
                       onClick={() => handleStartEdit(label)}
@@ -813,7 +812,7 @@ export const LabelSetDetailPage: React.FC<LabelSetDetailPageProps> = ({
                       <EditIcon />
                     </LabelActionButton>
                   )}
-                  {canUpdate && (
+                  {mayChange(label, PermissionTypes.CAN_REMOVE) && (
                     <LabelActionButton
                       className="danger"
                       title="Delete"

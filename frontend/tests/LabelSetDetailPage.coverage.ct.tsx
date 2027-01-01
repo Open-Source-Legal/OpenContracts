@@ -66,7 +66,11 @@ const spanLabel = {
   text: "Entity Name",
   description: "Identifies entity names",
   color: "cc0066",
-  myPermissions: ["READ", "UPDATE", "DELETE"],
+  myPermissions: [
+    "read_annotationlabel",
+    "update_annotationlabel",
+    "remove_annotationlabel",
+  ],
   isPublic: false,
   analyzer: null,
 };
@@ -80,7 +84,11 @@ const docLabel = {
   text: "Contract",
   description: "Legal contract document",
   color: "00cc66",
-  myPermissions: ["READ", "UPDATE", "DELETE"],
+  myPermissions: [
+    "read_annotationlabel",
+    "update_annotationlabel",
+    "remove_annotationlabel",
+  ],
   isPublic: false,
   analyzer: null,
 };
@@ -94,7 +102,11 @@ const relationshipLabel = {
   text: "References",
   description: "Document references another document",
   color: "0099cc",
-  myPermissions: ["READ", "UPDATE", "DELETE"],
+  myPermissions: [
+    "read_annotationlabel",
+    "update_annotationlabel",
+    "remove_annotationlabel",
+  ],
   isPublic: false,
   analyzer: null,
 };
@@ -108,7 +120,11 @@ const textLabel = {
   text: "Important",
   description: "Important text",
   color: "0066cc",
-  myPermissions: ["READ", "UPDATE", "DELETE"],
+  myPermissions: [
+    "read_annotationlabel",
+    "update_annotationlabel",
+    "remove_annotationlabel",
+  ],
   isPublic: false,
   analyzer: null,
 };
@@ -461,7 +477,11 @@ test.describe("LabelSetDetailPage – coverage", () => {
           text: "Brand New Span",
           description: "",
           color: "#0F766E",
-          myPermissions: ["READ", "UPDATE", "DELETE"],
+          myPermissions: [
+            "read_annotationlabel",
+            "update_annotationlabel",
+            "remove_annotationlabel",
+          ],
           isPublic: false,
           analyzer: null,
         };
