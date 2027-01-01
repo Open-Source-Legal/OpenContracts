@@ -33,7 +33,7 @@ from opencontractserver.constants.corpus_forking import FORK_TITLE_PREFIX
 from opencontractserver.constants.discovery import MAX_AMBIGUOUS_CORPUSES_LISTED
 from opencontractserver.corpuses.services.visibility import CorpusVisibilityService
 from opencontractserver.shared.db_utils import hold_row
-from opencontractserver.shared.services.authorization import refused
+from opencontractserver.shared.services.authorization import opened, refused
 from opencontractserver.shared.services.authorization.ethical_walls import walled
 from opencontractserver.shared.services.authorization.roles import is_creator, owns
 from opencontractserver.shared.services.authorization.standard import (
@@ -131,6 +131,7 @@ class CorpusService(BaseService):
                 "by their creator_slug. The matches, as creator_slug/corpus_slug: "
                 f"{', '.join(listed)}"
             )
+        opened(user, Corpus, found[0].pk)
         return found[0]
 
     @classmethod

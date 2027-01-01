@@ -22,7 +22,7 @@ OTHERS = {
         "one_of",
         "is_readable",
     },
-    "leaves a record": {"codename", "not_found", "refused", "went_without"},
+    "leaves a record": {"codename", "not_found", "opened", "refused", "went_without"},
     "loads what a check looks up": {"load_for_checks"},
     "is a part of ``authorized`` or ``holds``": {
         "get_users_permissions_for_obj",

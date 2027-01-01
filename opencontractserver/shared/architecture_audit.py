@@ -619,6 +619,32 @@ def unseen_lookups(source: str):
             yield node.lineno, getattr(functions.get(node), "name", "the module")
 
 
+_NOT_FOUND: frozenset[str] = frozenset({"not_found", "note_not_found", "none_of"})
+
+
+def one_sided_lookups(source: str):
+    """Yield ``(lineno, function)`` where the audit trail gets what somebody did not find,
+    and never what they did (``opened``)."""
+    tree = ast.parse(source)
+    functions = _functions(tree)
+    missed: dict[ast.AST | None, int] = {}
+    opened: set[ast.AST | None] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        # ``(opened if row else not_found)(…)`` calls either.
+        func = node.func
+        either = [func.body, func.orelse] if isinstance(func, ast.IfExp) else [func]
+        names = {_name(each) for each in either}
+        if "opened" in names:
+            opened.add(functions.get(node))
+        elif _NOT_FOUND & names:
+            missed.setdefault(functions.get(node), node.lineno)
+    for function, line in missed.items():
+        if function not in opened:
+            yield line, getattr(function, "name", "the module")
+
+
 # ---------------------------------------------------------------------------
 # Retrieval scope
 # ---------------------------------------------------------------------------

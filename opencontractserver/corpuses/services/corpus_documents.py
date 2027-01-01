@@ -23,6 +23,7 @@ from opencontractserver.shared.services.authorization import corpuses as access
 from opencontractserver.shared.services.authorization import (
     ethical_walls,
     may,
+    opened,
     went_without,
 )
 from opencontractserver.shared.services.authorization.roles import is_creator
@@ -289,7 +290,7 @@ class CorpusDocumentService(BaseService):
             include_deleted=include_deleted,
         )
         try:
-            return documents.get(slug=slug)
+            document = documents.get(slug=slug)
         except Document.DoesNotExist:
             filed = corpus.document_paths.filter(is_current=True)
             if not include_deleted:
@@ -299,6 +300,8 @@ class CorpusDocumentService(BaseService):
             )
             cls.none_of(named, user)
             raise
+        opened(user, Document, document.pk)
+        return document
 
     @classmethod
     def get_corpus_caml_articles(

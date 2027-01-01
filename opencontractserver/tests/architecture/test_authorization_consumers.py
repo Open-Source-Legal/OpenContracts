@@ -324,6 +324,7 @@ HOLDS_PRIMITIVES = {
     # The audit trail, and who wrote it.
     "opencontractserver/shared/access_events.py",
     "opencontractserver/shared/audit_actor.py",
+    "opencontractserver/shared/openings.py",
     "opencontractserver/shared/refusals.py",
     # The admin site shows grants, walls and the audit trail.
     "opencontractserver/shared/admin.py",

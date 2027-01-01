@@ -69,7 +69,7 @@ from opencontractserver.documents.models import (
 )
 from opencontractserver.documents.services import DocumentRelationshipService
 from opencontractserver.shared.request_memo import request_memo
-from opencontractserver.shared.services.authorization import not_found
+from opencontractserver.shared.services.authorization import not_found, opened
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.utils.ids import from_global_id, to_global_id
 
@@ -288,8 +288,7 @@ def _resolve_Query_document(root, info, **kwargs):
             from_global_id(document_id)[1],
             user,
         )
-        if document is None:
-            not_found(user, Corpus, corpus_pk)
+        (not_found if document is None else opened)(user, Corpus, corpus_pk)
         return document
 
     memo = request_memo("documents asked for")

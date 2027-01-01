@@ -71,6 +71,17 @@ def not_found(user, sought, *pks):
         refusals.not_found(user_id, sought, pk, codename(sought, PermissionTypes.READ))
 
 
+def opened(user, model, *pks):
+    """``user`` asked for these rows by their ID or address, and could read them.
+
+    Whoever calls ``not_found`` says this otherwise. The lookups of ``BaseService`` do it by
+    themselves. It counts for documents and corpuses only (``shared/openings.py``).
+    """
+    for pk in pks:
+        if pk is not None:
+            refusals.opened(getattr(user, "pk", user), model, pk)
+
+
 def went_without(user, model, pks, action=PermissionTypes.READ, *, among=None):
     """A write did not find these rows among those it can use, because of READ.
 

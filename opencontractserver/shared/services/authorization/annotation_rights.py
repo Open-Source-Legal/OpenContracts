@@ -14,7 +14,7 @@ from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.shared.request_memo import deciding, request_memo
 from opencontractserver.types.enums import PermissionTypes as P
 
-from . import ethical_walls, not_found
+from . import ethical_walls, not_found, opened
 from .actions import INHERITED, allows, components
 from .corpuses import covered_paths
 from .roles import is_creator, site_admin
@@ -138,6 +138,9 @@ def view_rights(user, document_id, corpus_id=None):
     if not rights.read:
         not_found(user, Document, document_id)
         not_found(user, Corpus, corpus_id)
+    else:
+        opened(user, Document, document_id)
+        opened(user, Corpus, corpus_id)
     return rights
 
 

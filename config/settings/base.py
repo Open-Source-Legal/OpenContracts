@@ -337,6 +337,9 @@ WALLS_AUDIT_GRANTS = env.bool("WALLS_AUDIT_GRANTS", default=True)
 AUDIT_REFUSED_WRITES = env.bool("AUDIT_REFUSED_WRITES", default=True)
 # And which rows somebody asked for by ID or address without being able to read them.
 AUDIT_REFUSED_READS = env.bool("AUDIT_REFUSED_READS", default=True)
+# And which documents and corpuses somebody opened. Off by default, because it grows with
+# use: one entry an hour for each person, object and kind of way in.
+AUDIT_OPENS = env.bool("AUDIT_OPENS", default=False)
 
 # PASSWORDS
 # ------------------------------------------------------------------------------
