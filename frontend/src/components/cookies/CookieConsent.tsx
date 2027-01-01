@@ -473,12 +473,17 @@ const Disclaimer = styled.p`
   }
 `;
 
+const ACCEPTED_KEY = "oc_cookieAccepted";
+
+export const isAcceptanceRemembered = () =>
+  localStorage.getItem(ACCEPTED_KEY) === "true";
+
 /**
- * Close the dialog and remember the answer in this browser. `App.tsx` reads the
- * key on load, so every way of accepting has to set it or the dialog returns.
+ * Close the dialog and remember the answer in this browser. Every way of
+ * accepting has to do this or the dialog returns (`CookieConsentPrompt`).
  */
 const rememberAcceptance = () => {
-  localStorage.setItem("oc_cookieAccepted", "true");
+  localStorage.setItem(ACCEPTED_KEY, "true");
   setAnalyticsConsent(true);
   showCookieAcceptModal(false);
 };
@@ -614,7 +619,12 @@ const LocalInstallNotice = ({
   </>
 );
 
-export const CookieConsentDialog = () => {
+interface CookieConsentDialogProps {
+  /** Lets a visitor whose account has accepted sign in instead of accepting. */
+  onSignIn?: () => void;
+}
+
+export const CookieConsentDialog = ({ onSignIn }: CookieConsentDialogProps) => {
   const { REACT_APP_LOCAL_INSTALL, REACT_APP_USAGE_STATISTICS } = useEnv();
   const currentUser = useReactiveVar(userObj);
   // Use userObj for auth check - consistent with NavMenu pattern
@@ -730,6 +740,11 @@ export const CookieConsentDialog = () => {
           </DisclaimerBlock>
         </ModalBody>
         <ModalFooter>
+          {onSignIn && (
+            <Button variant="ghost" onClick={onSignIn}>
+              Sign in
+            </Button>
+          )}
           <Button
             variant="primary"
             loading={loading}

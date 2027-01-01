@@ -45,6 +45,7 @@ export interface LoginOutputs {
       // Nullable per schema; login is always self-view so value is defined here.
       isUsageCapped: Maybe<boolean>;
       isSuperuser: boolean;
+      cookieConsentAccepted: boolean;
     };
   };
 }
@@ -62,6 +63,7 @@ export const LOGIN_MUTATION = gql`
         username
         isUsageCapped
         isSuperuser
+        cookieConsentAccepted
       }
     }
   }

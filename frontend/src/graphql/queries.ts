@@ -5867,6 +5867,7 @@ export const GET_ME = gql`
       isSuperuser
       isUsageCapped # Crucially, fetch this field
       canImportCorpus # Server-side gate for corpus-import UI
+      cookieConsentAccepted
       isProfilePublic # Issue #611
       profileHeadline
       profileAboutMarkdown

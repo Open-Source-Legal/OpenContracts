@@ -19,7 +19,6 @@ import { useMutation, useReactiveVar } from "@apollo/client";
 import {
   showAnnotationLabels,
   showExportModal,
-  showCookieAcceptModal,
   openedCorpus,
   uploadModalPreloadedFiles,
   showUploadNewDocumentsModal,
@@ -55,7 +54,7 @@ import "./App.css";
 import "react-toastify/dist/ReactToastify.css";
 import useWindowDimensions from "./components/hooks/WindowDimensionHook";
 import { LabelDisplayBehavior } from "./types/graphql-api";
-import { CookieConsentDialog } from "./components/cookies/CookieConsent";
+import { CookieConsentPrompt } from "./components/cookies/CookieConsentPrompt";
 import { initializeAnalyticsOnLoad } from "./utils/analytics";
 import { Extracts } from "./views/Extracts";
 import { BadgeManagement } from "./components/badges/BadgeManagement";
@@ -98,7 +97,6 @@ import { useRefetchOnAuthChange } from "./hooks/useRefetchOnAuthChange";
 export const App = () => {
   const { REACT_APP_USE_AUTH0, REACT_APP_AUDIENCE } = useEnv();
   const show_export_modal = useReactiveVar(showExportModal);
-  const show_cookie_modal = useReactiveVar(showCookieAcceptModal);
   const knowledge_base_modal = useReactiveVar(showKnowledgeBaseModal);
   const opened_corpus = useReactiveVar(openedCorpus);
 
@@ -199,8 +197,6 @@ export const App = () => {
   // Auth logic has been moved to AuthGate component to ensure it completes
   // before any components that need authentication are rendered
 
-  console.log("Cookie Accepted: ", show_cookie_modal);
-
   const onDrop = useCallback((acceptedFiles: File[]) => {
     const filePackages: FileUploadPackageProps[] = acceptedFiles.map(
       (file) => ({
@@ -215,25 +211,8 @@ export const App = () => {
     uploadModalPreloadedFiles(filePackages);
   }, []);
 
-  /* ---------------------------------------------------------------------- */
-  /* Cookie consent and analytics initialization                            */
-  /* ---------------------------------------------------------------------- */
-  useEffect(() => {
-    // Run once on mount in browser to determine whether to display the
-    // cookie consent banner. We avoid touching `localStorage` during SSR or
-    // in non-browser test environments.
-    if (typeof window === "undefined") return;
-
-    const accepted =
-      window.localStorage?.getItem("oc_cookieAccepted") === "true";
-    // Only update if we haven't explicitly set it elsewhere yet.
-    if (showCookieAcceptModal() === false && !accepted) {
-      showCookieAcceptModal(true);
-    }
-
-    // Initialize PostHog analytics if consent was previously given
-    initializeAnalyticsOnLoad();
-  }, []);
+  // Initialize PostHog analytics if consent was previously given
+  useEffect(() => initializeAnalyticsOnLoad(), []);
 
   const overlays = (
     <>
@@ -258,7 +237,7 @@ export const App = () => {
             onClose={handleKnowledgeBaseModalClose}
           />
         )}
-      {show_cookie_modal ? <CookieConsentDialog /> : <></>}
+      <CookieConsentPrompt />
       {showModal && currentBadge && (
         <BadgeCelebrationModal
           badgeName={currentBadge.badgeName}
