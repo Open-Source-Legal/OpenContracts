@@ -11,7 +11,11 @@ import strawberry
 from django.contrib.auth import get_user_model
 
 from config.graphql._util import coerce_str
-from config.graphql.core.pages import answer_for_page, is_listed
+from config.graphql.core.pages import (
+    answer_for_page,
+    is_listed,
+    is_listed_as_readable,
+)
 from opencontractserver.shared.grant_cache import (
     grant_table,
     model_permission_grants,
@@ -19,14 +23,10 @@ from opencontractserver.shared.grant_cache import (
 from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services.authorization.actions import (
     CRUD,
-    INHERITED,
     VERBS,
 )
-from opencontractserver.shared.services.authorization.annotation_rights import (
-    row_rights,
-)
 from opencontractserver.shared.services.authorization.policies import (
-    load_for_flags,
+    policy_for,
     published,
     takes_grants,
 )
@@ -72,8 +72,12 @@ def resolve_diagnostics(row: Any, info: Any, field: str) -> str | None:
 def viewer_rights(row: Any, info: Any) -> set[PermissionTypes]:
     """What the viewer may do with ``row``. Worked out once for all rows of a page."""
     user = info.context.user
+    readable = is_listed_as_readable(row, user)
     return answer_for_page(
-        row, info, "rights", lambda rows: BaseService.rights(rows, user)
+        row,
+        info,
+        "rights",
+        lambda rows: BaseService.rights(rows, user, readable=readable),
     )
 
 
@@ -89,6 +93,9 @@ def resolve_my_permissions(instance: Any, info: Any) -> list[str]:
 
     These are the answers of ``user_can``, whatever they rest on: authorship, a grant,
     the public flag or a parent. They are worked out once for all rows of a page.
+
+    An annotation or relationship is shown as a part of its document. Whoever is shown
+    one reads it, also in an earlier version of the document, where nobody changes it.
     """
     context = info.context
     user = getattr(context, "user", None)
@@ -97,29 +104,15 @@ def resolve_my_permissions(instance: Any, info: Any) -> list[str]:
     if user.is_authenticated and user.id == get_anonymous_user_id():
         return []
     model_name = instance._meta.model_name
-
-    if hasattr(instance, "_can_create"):
-        # A list of one document brought the flags along (``project_rights``).
-        held = {
-            action
-            for action in VERBS
-            if getattr(instance, f"_can_{action.name.lower()}", False)
-        }
-    elif model_name in ("annotation", "relationship"):
-        answer_for_page(
-            instance,
-            info,
-            "loaded for flags",
-            lambda rows: load_for_flags(rows, user) or {},
-        )
-        flags = row_rights(instance, user)
-        held = {action for action in INHERITED if flags.permits(action)}
-    else:
-        held = viewer_rights(instance, info)
-        if not takes_grants(type(instance)):
-            # Sharing and publishing are for rows with grants.
-            return sorted(f"{VERBS[action]}_{model_name}" for action in held & CRUD)
+    held = viewer_rights(instance, info)
+    if policy_for(type(instance)).inherits:
+        held = held | {PermissionTypes.READ}
+    elif not takes_grants(type(instance)):
+        # Sharing and publishing are for rows with grants.
+        held = held & CRUD
     names = {f"{VERBS[action]}_{model_name}" for action in held}
+    if not takes_grants(type(instance)):
+        return sorted(names)
     # Whoever publishes any row of a model holds that right on the model itself.
     publish = f"publish_{model_name}"
     if f"{instance._meta.app_label}.{publish}" in model_permission_grants(user):
@@ -136,7 +129,6 @@ def resolve_object_shared_with(instance: Any, info: Any) -> list[dict[str, Any]]
         or user is None
         or not user.is_authenticated
         or user.pk == get_anonymous_user_id()
-        or not hasattr(type(instance).objects, "user_can")
         or not viewer_may(instance, info, PermissionTypes.PERMISSION)
     ):
         return []

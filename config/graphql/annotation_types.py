@@ -75,6 +75,7 @@ from opencontractserver.annotations.models import (
 from opencontractserver.enrichment.services.authority_mapping_service import (
     MANUAL as MANUAL_SOURCE,
 )
+from opencontractserver.shared.services.authorization.checked import is_checked
 from opencontractserver.shared.services.authorization.labels import (
     rights_on_labels,
     unscreened_labels,
@@ -1108,10 +1109,7 @@ def _get_queryset_AnnotationType(queryset, info):
     # so the join is added here regardless of which path produced the qs.
     fk_joins = ("annotation_label", "corpus")
 
-    # Document and corpus services already checked the exact scope. Global
-    # browse cannot resolve shared structural sets through corpus membership.
-    annotations = getattr(getattr(queryset, "query", None), "annotations", {})
-    if "_can_read" in annotations or "_authorized_annotation_corpus" in annotations:
+    if is_checked(queryset, info.context.user):
         if is_loaded(queryset):
             return queryset
         return queryset.select_related(*fk_joins)
@@ -1505,7 +1503,7 @@ def _resolve_LabelSetType_corpus_count(root, info):
 
 
 def _resolve_LabelSetType_all_annotation_labels(root, info):
-    return as_page(unscreened_labels(info.context.user, root))
+    return unscreened_labels(info.context.user, root)
 
 
 @strawberry.type(name="LabelSetType")

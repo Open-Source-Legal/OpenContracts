@@ -26,6 +26,7 @@ from opencontractserver.annotations.services import AnnotationService
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.tests.fixtures import SAMPLE_PDF_FILE_ONE_PATH
+from opencontractserver.tests.helpers import shown_rights
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
@@ -196,7 +197,7 @@ class CommentPermissionTestCase(TestCase):
         )
 
     def test_comment_permission_annotated_on_queryset(self):
-        """Test that _can_comment is properly annotated on queryset"""
+        """``myPermissions`` of the listed rows has it"""
         # Give commenter COMMENT permission
         set_permissions_for_obj_to_user(
             self.commenter,
@@ -216,17 +217,10 @@ class CommentPermissionTestCase(TestCase):
             corpus_id=self.corpus.id,
         )
 
-        # Check that _can_comment is annotated
-        annotation = annotations.first()
-        assert annotation is not None, "Should have at least one annotation"
-        self.assertTrue(
-            hasattr(annotation, "_can_comment"),
-            "Annotation should have _can_comment attribute",
-        )
-        self.assertTrue(
-            annotation._can_comment,
-            "Annotation should have _can_comment=True",
-        )
+        held = shown_rights(annotations, self.commenter)
+        self.assertTrue(held, "Should have at least one annotation")
+        for rights in held.values():
+            self.assertIn(PermissionTypes.COMMENT, rights)
 
     def test_superuser_comment_permission_computed_like_normal_user(self):
         """Superuser COMMENT follows the normal rule — no blanket grant.

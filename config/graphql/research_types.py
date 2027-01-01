@@ -34,6 +34,7 @@ import strawberry
 
 from config.graphql import enums
 from config.graphql._util import coerce_enum, coerce_str, strip_unset
+from config.graphql.core import permissions as core_permissions
 from config.graphql.core.filtering import setup_filterset
 from config.graphql.core.relay import (
     Node,
@@ -47,7 +48,6 @@ from config.graphql.core.scalars import GenericScalar, JSONString
 from config.graphql.filters import AnnotationFilter
 from opencontractserver.research.models import ResearchReport
 from opencontractserver.research.services.research_reports import ResearchReportService
-from opencontractserver.shared.services.authorization.roles import is_creator
 
 
 def _resolve_ResearchReportType_duration_seconds(root, info, **kwargs):
@@ -56,29 +56,6 @@ def _resolve_ResearchReportType_duration_seconds(root, info, **kwargs):
     Port of ResearchReportType.resolve_duration_seconds
     """
     return root.duration_seconds
-
-
-def _resolve_ResearchReportType_my_permissions(root, info, **kwargs):
-    """PORT: /home/user/oc-graphene-ref/config/graphql/research_types.py:55
-
-    Port of ResearchReportType.resolve_my_permissions
-    """
-    # Return creator-only permissions; v1 has no sharing surface.
-    user = getattr(info.context, "user", None)
-    if user is None or not getattr(user, "is_authenticated", False):
-        return []
-    # Scoped admin access (2026-05): superusers are computed like a normal
-    # user — no synthetic full-permission grant. A report is visible (and
-    # editable) only to its creator in v1.
-    if is_creator(user, root):
-        # Creator sees their own report end-to-end; cancel routes
-        # through the dedicated mutation, not an object-permission grant.
-        return [
-            "read_researchreport",
-            "update_researchreport",
-            "remove_researchreport",
-        ]
-    return []
 
 
 def _resolve_ResearchReportType_full_source_annotation_list(root, info, **kwargs):
@@ -398,8 +375,7 @@ class ResearchReportType(Node):
         description="Action verbs the calling user is allowed on this report.",
     )
     def my_permissions(self, info: strawberry.Info) -> list[str | None] | None:
-        kwargs = strip_unset({})
-        return _resolve_ResearchReportType_my_permissions(self, info, **kwargs)
+        return list(core_permissions.resolve_my_permissions(self, info))
 
     @strawberry.field(
         name="fullSourceAnnotationList",

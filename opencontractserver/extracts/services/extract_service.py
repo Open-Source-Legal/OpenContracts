@@ -1,13 +1,13 @@
 """Extract result queries requiring source, parent and document access."""
 
-from typing import TYPE_CHECKING, Optional
+from typing import Optional
 
 from django.db import transaction
 from django.db.models import Exists, OuterRef, QuerySet
 
+from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization import (
-    not_found,
     one_of,
     refused,
 )
@@ -23,9 +23,6 @@ from opencontractserver.shared.services.authorization.sources import (
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
 
-if TYPE_CHECKING:
-    from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
-
 
 class ExtractService(BaseService):
     """
@@ -40,8 +37,6 @@ class ExtractService(BaseService):
     @staticmethod
     def editable_fieldset(user, fieldset_id) -> "Fieldset | None":
         """An extraction schema that the user may change."""
-        from opencontractserver.extracts.models import Fieldset
-
         return one_of(
             editable_fieldsets(user),
             fieldset_id,
@@ -65,15 +60,11 @@ class ExtractService(BaseService):
     @staticmethod
     def _schema_columns() -> QuerySet:
         """The others belong to a metadata schema, which is changed in its corpus."""
-        from opencontractserver.extracts.models import Column
-
         return Column.objects.filter(fieldset__corpus__isnull=True)
 
     @staticmethod
     def _editable(user) -> QuerySet:
         """Extracts the user can read and UPDATE."""
-        from opencontractserver.extracts.models import Extract
-
         return BaseService.allowed(Extract.objects.all(), user, PermissionTypes.UPDATE)
 
     @classmethod
@@ -83,8 +74,6 @@ class ExtractService(BaseService):
         That takes UPDATE on the extract, as its creator or through a grant, and
         READ on the document. Raises ``Datacell.DoesNotExist``.
         """
-        from opencontractserver.extracts.models import Datacell
-
         # Metadata values belong to no extract. They are set through their corpus.
         cells = Datacell.objects.filter(extract__isnull=False)
         update = PermissionTypes.UPDATE
@@ -100,8 +89,6 @@ class ExtractService(BaseService):
     @classmethod
     def editable_for_documents(cls, user, extract_id) -> "Extract":
         """Changing membership requires a readable, open extract and UPDATE."""
-        from opencontractserver.extracts.models import Extract
-
         extract = one_of(
             cls._editable(user).select_related("corpus"),
             extract_id,
@@ -121,8 +108,6 @@ class ExtractService(BaseService):
 
         ``run_extract`` asks again.
         """
-        from opencontractserver.extracts.models import Fieldset
-
         schemas = cls.filter_visible(Fieldset, user)
         return one_of(
             cls._editable(user).filter(fieldset__in=schemas),
@@ -138,8 +123,6 @@ class ExtractService(BaseService):
         Its values go with it, in every extract that uses the schema. So nobody may
         delete a column with values that they could not delete otherwise.
         """
-        from opencontractserver.extracts.models import Column
-
         delete = PermissionTypes.DELETE
         with transaction.atomic():
             # The lock keeps an extract from adding a value after the check.
@@ -173,13 +156,7 @@ class ExtractService(BaseService):
             user: The requesting user
             extract_id: The extract ID to check
         """
-        try:
-            rows = extract_details(user)
-            row = rows.filter(pk=extract_id).first()
-        except (TypeError, ValueError, OverflowError):
-            return False, None
-        if row is None:
-            not_found(user, rows.model, extract_id)
+        row = cls.get_or_none(Extract, extract_id, user)
         return row is not None, row
 
     @classmethod
@@ -197,8 +174,6 @@ class ExtractService(BaseService):
             user: The requesting user
             corpus_id: Optional corpus ID to scope the query
         """
-        from opencontractserver.extracts.models import Fieldset
-
         qs = extract_details(user, corpus_id)
         qs = (
             qs.annotate(
@@ -221,8 +196,6 @@ class ExtractService(BaseService):
         """
         Get datacells from an extract, filtered by document permissions.
         """
-        from opencontractserver.extracts.models import Column, Datacell
-
         qs = cls.filter_visible(Datacell, user).filter(extract=extract)
         if document_id is not None:
             qs = qs.filter(document_id=document_id)

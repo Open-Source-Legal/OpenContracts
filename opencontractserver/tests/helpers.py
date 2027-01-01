@@ -99,6 +99,26 @@ def submit_admin_form(client, row, /, **changes) -> None:
         raise AssertionError(response.context["errors"])
 
 
+def shown_rights(rows, user) -> dict:
+    """What ``myPermissions`` says about each of ``rows``, listed together, by ID.
+
+    Sets of actions, without the name of the model.
+    """
+    from types import SimpleNamespace
+
+    from config.graphql.core.pages import as_page
+    from config.graphql.core.permissions import resolve_my_permissions
+    from opencontractserver.shared.services.authorization.actions import (
+        from_codenames,
+    )
+
+    info = SimpleNamespace(context=SimpleNamespace(user=user))
+    return {
+        row.pk: from_codenames(resolve_my_permissions(row, info), row._meta.model_name)
+        for row in as_page(rows)
+    }
+
+
 def wait_for_a_blocked_query(timeout: float = 10) -> None:
     """Return once another connection waits for a lock. PostgreSQL only."""
     import time

@@ -15,9 +15,6 @@ from opencontractserver.annotations.services.annotation_service import (
     AnnotationService,
 )
 from opencontractserver.shared.services import BaseService
-from opencontractserver.shared.services.authorization.annotation_rights import (
-    project_rights,
-)
 from opencontractserver.shared.services.authorization.annotations import (
     corpus_rows,
     document_rows,
@@ -137,21 +134,11 @@ class RelationshipService(BaseService):
             for field in ("source_annotations", "target_annotations")
         ]
 
-        # Optimize with prefetches and annotate with computed permissions
-        qs = (
+        return (
             qs.select_related("relationship_label", "creator")
             .prefetch_related(*endpoints)
-            .annotate(
-                **project_rights(
-                    user,
-                    *rights,
-                    live=document.is_current or not corpus_id,
-                    model=Relationship,
-                )
-            )
+            .order_by("pk")
         )
-
-        return qs.order_by("pk")
 
     @classmethod
     def get_relationship_summary(cls, document_id: int, corpus_id: int, user) -> dict:

@@ -26,6 +26,7 @@ from opencontractserver.annotations.services import (
 )
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
+from opencontractserver.tests.helpers import shown_rights
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
@@ -338,15 +339,14 @@ class QueryOptimizerStructuralSetTests(TestCase):
             corpus_id=self.corpus_a.id,
         )
 
-        # All annotations should have permission flags annotated
+        held = shown_rights(annotations, self.user)
         for annot in annotations:
-            self.assertTrue(hasattr(annot, "_can_read"))
-            self.assertTrue(annot._can_read)  # User has READ permission
+            self.assertIn(PermissionTypes.READ, held[annot.pk])
 
             # Structural annotations should NOT be editable
             if annot.structural:
-                self.assertFalse(annot._can_update)
-                self.assertFalse(annot._can_delete)
+                self.assertNotIn(PermissionTypes.UPDATE, held[annot.pk])
+                self.assertNotIn(PermissionTypes.DELETE, held[annot.pk])
 
     def test_pages_filter_works_with_structural_set_annotations(self):
         """
@@ -410,7 +410,5 @@ class QueryOptimizerStructuralSetTests(TestCase):
         self.assertEqual(structural_count, 2)  # 2 structural from set
         self.assertEqual(non_structural_count, 1)  # 1 corpus-specific
 
-        # All should have permission flags annotated
-        for annot in annotations:
-            self.assertTrue(hasattr(annot, "_can_read"))
-            self.assertTrue(annot._can_read)  # User has READ permission
+        for held in shown_rights(annotations, self.user).values():
+            self.assertIn(PermissionTypes.READ, held)

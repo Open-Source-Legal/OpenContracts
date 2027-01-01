@@ -2,15 +2,8 @@
 
 The structural-write break-glass (``AnnotationManager.user_can`` /
 the relationship policy) lets superusers — and ONLY superusers —
-write structural rows. The list services annotate per-row
-``_can_update`` / ``_can_delete`` values that feed GraphQL
-``myPermissions``; after the scoped-admin migration removed the superuser
-short-circuit from ``_compute_effective_permissions``, the annotation-side
-mask hardcoded ``False`` on structural rows for everyone (under-reporting
-for superusers) and the relationship-side annotate had no structural mask
-at all (over-reporting doc+corpus writes for normal users). 2026-06
-permissioning audit: both services now mask structural rows to
-``user.is_superuser``, matching what mutations will actually allow.
+write structural rows. ``myPermissions`` of the rows that the list services return
+says the same as the mutations.
 """
 
 from django.contrib.auth import get_user_model
@@ -29,9 +22,7 @@ from opencontractserver.annotations.services import (
 )
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
-from opencontractserver.shared.services.authorization.annotation_rights import (
-    row_rights,
-)
+from opencontractserver.tests.helpers import shown_rights
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
@@ -110,15 +101,24 @@ class StructuralMyPermissionsBreakGlassTestCase(TestCase):
             corpus=self.corpus,
         )
 
+    def _flags(self, rows, user) -> dict[int, tuple[bool, bool, bool]]:
+        actions = (
+            PermissionTypes.READ,
+            PermissionTypes.UPDATE,
+            PermissionTypes.DELETE,
+        )
+        return {
+            pk: tuple(action in held for action in actions)  # type: ignore[misc]
+            for pk, held in shown_rights(rows, user).items()
+        }
+
     def _annotation_perm_map(self, user) -> dict[int, tuple[bool, bool, bool]]:
         rows = AnnotationService.get_document_annotations(
             document_id=self.document.id,
             user=user,
             corpus_id=self.corpus.id,
         )
-        return {
-            row.pk: (row._can_read, row._can_update, row._can_delete) for row in rows
-        }
+        return self._flags(rows, user)
 
     def _relationship_perm_map(self, user) -> dict[int, tuple[bool, bool, bool]]:
         rows = RelationshipService.get_document_relationships(
@@ -126,9 +126,7 @@ class StructuralMyPermissionsBreakGlassTestCase(TestCase):
             user=user,
             corpus_id=self.corpus.id,
         )
-        return {
-            row.pk: (row._can_read, row._can_update, row._can_delete) for row in rows
-        }
+        return self._flags(rows, user)
 
     def assert_flags_agree(self, user, rows):
         """Lists, single rows and the check itself give one answer."""
@@ -137,14 +135,20 @@ class StructuralMyPermissionsBreakGlassTestCase(TestCase):
             PermissionTypes.DELETE,
             PermissionTypes.COMMENT,
         )
-        for row in rows:
-            single = row_rights(type(row).objects.get(pk=row.pk), user)
+        for row, held in self.offered(rows, user):
+            single = type(row).objects.get(pk=row.pk)
+            alone = shown_rights([single], user)[row.pk]
             with self.subTest(user=user.username, row=str(row)):
                 expected = [row.user_can(user, action) for action in actions]
-                self.assertEqual(
-                    [row._can_update, row._can_delete, row._can_comment], expected
-                )
-                self.assertEqual([single.permits(a) for a in actions], expected)
+                self.assertEqual([action in held for action in actions], expected)
+                self.assertEqual([action in alone for action in actions], expected)
+
+    def offered(self, rows, user):
+        """Each row with what it offers. They are of two models, with IDs of their own."""
+        for model in (Annotation, Relationship):
+            alike = [row for row in rows if isinstance(row, model)]
+            held = shown_rights(alike, user)
+            yield from ((row, held[row.pk]) for row in alike)
 
     def listed(self, user, **kwargs):
         place = {"document_id": self.document.pk, "corpus_id": self.corpus.pk}
@@ -172,14 +176,18 @@ class StructuralMyPermissionsBreakGlassTestCase(TestCase):
                 self.assert_flags_agree(user, rows)
 
     def test_nobody_is_offered_to_change_an_earlier_version(self):
-        self.assertTrue(any(row._can_update for row in self.listed(self.superuser)))
+        def offers(user, action, rows):
+            return [action in held for _, held in self.offered(rows, user)]
+
+        update, superuser = PermissionTypes.UPDATE, self.superuser
+        self.assertTrue(any(offers(superuser, update, self.listed(superuser))))
         DocumentPath.objects.filter(document=self.document).update(is_current=False)
         Document.objects.filter(pk=self.document.pk).update(is_current=False)
         for user in (self.superuser, self.owner):
             rows = self.listed(user, check_current_version=False)
             self.assertEqual(len(rows), 4)
-            self.assertTrue(all(row._can_read for row in rows))
-            self.assertFalse(any(row._can_create for row in rows))
+            self.assertTrue(all(offers(user, PermissionTypes.READ, rows)))
+            self.assertFalse(any(offers(user, PermissionTypes.CREATE, rows)))
             self.assert_flags_agree(user, rows)
 
     @override_settings(WALLS_ENFORCE_WALLS=True)
@@ -189,8 +197,9 @@ class StructuralMyPermissionsBreakGlassTestCase(TestCase):
         )
         for user in (self.superuser, self.owner):
             rows = self.listed(user)
-            self.assertFalse(any(row._can_update for row in rows))
-            self.assertTrue(any(row._can_delete for row in rows))
+            held = [held for _, held in self.offered(rows, user)]
+            self.assertFalse(any(PermissionTypes.UPDATE in each for each in held))
+            self.assertTrue(any(PermissionTypes.DELETE in each for each in held))
             self.assert_flags_agree(user, rows)
 
     def test_superuser_sees_structural_writes_via_breakglass(self):

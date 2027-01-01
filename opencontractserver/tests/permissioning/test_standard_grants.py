@@ -12,6 +12,7 @@ from opencontractserver.annotations.models import AnnotationLabel
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.shared.request_memo import answering
 from opencontractserver.shared.services.authorization import policies, standard
+from opencontractserver.tests.helpers import shown_rights
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import User
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
@@ -128,14 +129,9 @@ class StandardGrantsTests(TestCase):
         grant(user, doc, [P.CRUD])
         self.assertTrue(policy.creation_paths(user, self.corpus.pk).exists())
         self.assertTrue(notes.can_access_note(user, note, P.UPDATE))
-        rights = annotation_rights.row_rights(row, user)
-        self.assertTrue(rights.permits(P.UPDATE))
         self.assertTrue(annotation_rights.can_change_row(user, row, P.UPDATE))
         rows = policy.document_rows(Annotation, doc, self.corpus.pk, user)
-        projected = rows.annotate(
-            **annotation_rights.project_rights(user, *rights)
-        ).get()
-        self.assertTrue(projected._can_update)
+        self.assertIn(P.UPDATE, shown_rights(rows, user)[row.pk])
         self.assertEqual(
             policy.corpus_rows(Annotation, user, self.corpus.pk).get(), row
         )
@@ -144,18 +140,14 @@ class StandardGrantsTests(TestCase):
         )
         self.assertFalse(policy.document_rows(Annotation, doc, None, user).exists())
         grant(user, doc, [P.READ])
-        self.assertFalse(annotation_rights.row_rights(row, user).update)
+        self.assertEqual(shown_rights([row], user)[row.pk], {P.READ})
         self.assertFalse(annotation_rights.can_change_row(user, row, P.UPDATE))
         self.assertFalse(notes.can_access_note(user, note, P.UPDATE))
         self.assertFalse(
             annotation_rights.can_change_row(AnonymousUser(), row, P.UPDATE)
         )
         row.structural = True
-        self.assertFalse(annotation_rights.row_rights(row, self.owner).update)
         self.assertFalse(annotation_rights.can_change_row(self.owner, row, P.UPDATE))
-        shared = annotation_rights.row_rights(Annotation(structural=True), user)
-        self.assertTrue(shared.read)
-        self.assertFalse(shared.update)
         self.assertFalse(notes.can_access_note(AnonymousUser(), note, P.UPDATE))
         self.assertFalse(
             policy.creation_paths(AnonymousUser(), self.corpus.pk).exists()

@@ -14,11 +14,10 @@ Two mixins, two signatures:
   and ``PermissionedTreeQuerySet``.
 
 - ``InstanceUserCanMixin`` — for model classes. Method takes
-  ``(self, user, permission)`` and routes through
-  ``type(self)._default_manager.user_can`` so per-model overrides live in
-  one place (the Manager / QuerySet). Used by ``BaseOCModel`` and by
-  ``TreeNode``-rooted models whose default manager exposes the same
-  contract (``Corpus``, ``CorpusFolder``).
+  ``(self, user, permission)``. Used by ``BaseOCModel`` and by
+  ``TreeNode``-rooted models (``Corpus``, ``CorpusFolder``).
+
+Both ask the policy of the model (``shared/services/authorization/policies.py``).
 
 Also exports :func:`resolve_user_for_user_can` — the shared int/str-id →
 ``User`` resolver used by the policies. Centralising it here removes the ~40 lines of
@@ -153,13 +152,8 @@ class PermissionStateMixin:
 class InstanceUserCanMixin:
     """Ergonomic ``self.user_can(user, permission)`` delegate for model classes.
 
-    Routes through ``type(self)._default_manager.user_can``, which asks the
-    model's policy (``shared/services/authorization/policies.py``).
-
-    Hard contract: the model's ``_default_manager`` MUST implement
-    ``user_can`` (typically by inheriting ``UserCanMixin`` —
-    ``BaseVisibilityManager`` and ``PermissionedTreeQuerySet`` both do).
-    If the guard below fires, fix the manager.
+    The model's policy answers, as for the manager. This does not go through the
+    manager, because a tree manager builds a queryset for each call.
     """
 
     # Out-of-band signal-suppression flag (NOT a DB field). The signal
@@ -185,10 +179,6 @@ class InstanceUserCanMixin:
         user: int | str | UserModel | AnonymousUser | None,
         permission: PermissionTypes,
     ) -> bool:
-        # ``_default_manager`` is supplied by every concrete Django model
-        # class this mixin is paired with — not by the mixin itself — so
-        # mypy can't see it on ``type(self)``.  Suppressing here is
-        # narrower than weakening the mixin's static type.
         manager = type(self)._default_manager  # type: ignore[attr-defined]
         if not hasattr(manager, "user_can"):
             raise TypeError(
@@ -196,4 +186,6 @@ class InstanceUserCanMixin:
                 f"({type(manager).__name__}) does not implement user_can(). "
                 "Ensure the manager extends BaseVisibilityManager / UserCanMixin."
             )
-        return manager.user_can(user, self, permission)
+        from opencontractserver.shared.services.authorization.policies import can
+
+        return can(user, self, permission)

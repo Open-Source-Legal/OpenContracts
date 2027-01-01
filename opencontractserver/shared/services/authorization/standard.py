@@ -12,8 +12,9 @@ from typing import TYPE_CHECKING
 from django.db.models import Exists, OuterRef, Q
 
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.shared.db_utils import without_tree_walk
+from opencontractserver.shared.db_utils import CompiledOnce, without_tree_walk
 from opencontractserver.shared.grant_cache import grant_table, granted_codenames
+from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.user_can_mixin import (
     is_deactivated,
     resolve_user_for_user_can,
@@ -31,16 +32,26 @@ if TYPE_CHECKING:
 
 
 def grant_ids(model, user, *, groups=False, action=P.READ):
-    """Lazy direct or group grant IDs. An explicit None selects grants of any kind."""
+    """Direct or group grant IDs, for ``__in``. An explicit None selects grants of any kind.
+
+    One subquery for the whole request. It says whose grants it wants, not which there are.
+    """
     table = grant_table(model, groups=groups)
     if table is None:
         return []
-    actor = (
-        {"group_id__in": user.groups.values("pk")} if groups else {"user_id": user.pk}
-    )
-    if action is not None:
-        actor["permission__codename"] = f"{VERBS[action]}_{model._meta.model_name}"
-    return table.objects.filter(**actor).values("content_object_id")
+    memo = request_memo("grant subqueries")
+    key = (user.pk, model, groups, action)
+    if key not in memo:
+        actor = (
+            {"group_id__in": user.groups.values("pk")}
+            if groups
+            else {"user_id": user.pk}
+        )
+        if action is not None:
+            actor["permission__codename"] = f"{VERBS[action]}_{model._meta.model_name}"
+        rows = table.objects.filter(**actor).values("content_object_id")
+        memo[key] = CompiledOnce(rows)
+    return memo[key]
 
 
 def shared_beyond(row, user_id) -> bool:

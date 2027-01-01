@@ -36,7 +36,6 @@ from django.db.models import Q, QuerySet
 from django.db.models.functions import Left
 
 from config.graphql._util import strip_unset
-from config.graphql.core.pages import as_page
 from config.graphql.ratelimits import get_user_tier_rate, graphql_ratelimit_dynamic
 from opencontractserver.annotations.models import Annotation, Note
 from opencontractserver.constants.annotations import SEMANTIC_SEARCH_MAX_RESULTS
@@ -253,7 +252,7 @@ def _order_by_ids(qs: QuerySet, ids: list[Any]) -> list[Any]:
     ``id__in`` clause.
     """
     by_id = {obj.pk: obj for obj in qs.filter(id__in=ids)}
-    return as_page(by_id[i] for i in ids if i in by_id)
+    return [by_id[i] for i in ids if i in by_id]
 
 
 def _clamp_limit(limit: int | None) -> int:

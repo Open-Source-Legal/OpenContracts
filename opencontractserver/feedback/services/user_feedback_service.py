@@ -24,9 +24,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from django.db import transaction
-from django.db.models import Prefetch, Value
+from django.db.models import Prefetch
 
 from opencontractserver.shared.services.authorization import one_of
+from opencontractserver.shared.services.authorization.checked import checked
 from opencontractserver.shared.services.authorization.roles import authored
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
@@ -51,16 +52,14 @@ class UserFeedbackService(BaseService):
     def prefetch_visible(cls, user: Any) -> Prefetch:
         """Load the feedback that ``user`` may read along with annotations.
 
-        ``_can_read`` tells ``UserFeedbackType`` that the rows are filtered
-        already, so ``userFeedback`` does not query them again per annotation.
+        They are marked as checked, so that ``userFeedback`` does not query them again
+        for each annotation.
         """
         from opencontractserver.feedback.models import UserFeedback
 
         return Prefetch(
             "user_feedback",
-            queryset=cls.filter_visible(UserFeedback, user).annotate(
-                _can_read=Value(True)
-            ),
+            queryset=checked(cls.filter_visible(UserFeedback, user), user),
         )
 
     @classmethod

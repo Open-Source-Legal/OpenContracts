@@ -238,8 +238,12 @@ def _readable(model, user, field):
 
 
 def _document_open(user):
-    """READ on the document, or on the row's corpus while that has the document."""
-    return _readable(Document, user, "document") | covered_by_row_corpus(user)
+    """READ on the document, or on the row's corpus while that has the document.
+
+    The latter comes first. It takes a look at the index for each row, and the other one
+    a list of all documents that ``user`` can read.
+    """
+    return covered_by_row_corpus(user) | _readable(Document, user, "document")
 
 
 def _corpus_open(user):

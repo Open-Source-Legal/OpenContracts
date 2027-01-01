@@ -129,9 +129,14 @@ class BaseService:
         return allowed(rows, user, permission)
 
     @staticmethod
-    def rights(rows: Any, user: Any) -> dict[Any, frozenset[Any]]:
-        """Everything ``user`` may do with each of the loaded ``rows``, by ID."""
-        return rights(rows, user)
+    def rights(
+        rows: Any, user: Any, *, readable: bool = False
+    ) -> dict[Any, frozenset[Any]]:
+        """Everything ``user`` may do with each of the loaded ``rows``, by ID.
+
+        ``readable`` says that they come from a list of what ``user`` can read.
+        """
+        return rights(rows, user, readable=readable)
 
     @staticmethod
     def filter_retrievable(

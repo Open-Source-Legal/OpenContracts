@@ -204,9 +204,6 @@ condition. The expected behaviour of each surface is in
   notifications already sent, and anything a user saved elsewhere.
 - **A document that someone adds to another corpus.** That makes a copy without the wall,
   neither its own nor that of the corpus it comes from.
-- **The `myPermissions` field** reports stored grants. A walled object is not
-  returned in the first place, so this only matters to code that fetches an
-  object some other way.
 - **`user.has_perm()` for superusers.** Django answers `True` for an active
   superuser before any backend is asked. OpenContracts does not use that call
   for data access (superusers get no blanket data access), so walls bind

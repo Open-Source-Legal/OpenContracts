@@ -150,35 +150,6 @@ class ResolveMyPermissionsCoverageTestCase(TestCase):
                 field.base_resolver.wrapped_func(self.corpus, info), expected
             )
 
-    def test_precomputed_optimizer_flags_map_to_full_permission_set(self):
-        # An Annotation must belong to a document or a structural set.
-        doc = Document.objects.create(creator=self.owner, title="RMP Coverage Doc")
-        annotation = Annotation.objects.create(
-            document=doc, creator=self.owner, raw_text="", page=0, json={}
-        )
-        for flag in (
-            "_can_read",
-            "_can_create",
-            "_can_update",
-            "_can_delete",
-            "_can_comment",
-            "_can_publish",
-        ):
-            setattr(annotation, flag, True)
-
-        result = set(resolve_my_permissions(annotation, _Info(_Ctx(self.viewer))))
-        self.assertEqual(
-            result,
-            {
-                "read_annotation",
-                "create_annotation",
-                "update_annotation",
-                "remove_annotation",
-                "comment_annotation",
-                "publish_annotation",
-            },
-        )
-
     def test_guardianless_model_delegates_to_creator_based_helper(self):
         label = AnnotationLabel.objects.create(
             text="Guardianless", creator=self.owner, is_public=False

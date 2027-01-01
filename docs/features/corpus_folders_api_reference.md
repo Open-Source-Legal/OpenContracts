@@ -14,7 +14,7 @@ The corpus folders API provides hierarchical organization for documents within c
 type CorpusFolderType {
   # Standard fields from AnnotatePermissionsForReadMixin
   id: ID!
-  myPermissions: [String!]!       # ["create_corpus", "read_corpus", "update_corpus", etc.]
+  myPermissions: [String!]!       # ["create_corpusfolder", "read_corpusfolder", etc.]
   isPublished: Boolean!
   objectSharedWith: [UserType!]!
 
@@ -116,7 +116,7 @@ query GetCorpusFolders($corpusId: ID!) {
         "documentCount": 5,
         "descendantDocumentCount": 23,
         "parent": null,
-        "myPermissions": ["read_corpus", "update_corpus"],
+        "myPermissions": ["read_corpusfolder", "update_corpusfolder"],
         "isPublished": false
       },
       {
@@ -660,12 +660,11 @@ const [createFolder] = useMutation(CREATE_CORPUS_FOLDER, {
 ```typescript
 function canUserManageFolders(folder: CorpusFolder): boolean {
   const permissions = folder.myPermissions;
-  return permissions.includes('update_corpus') ||
-         permissions.includes('create_corpus');
+  return permissions.includes('update_corpusfolder');
 }
 
 function canUserDeleteFolder(folder: CorpusFolder): boolean {
-  return folder.myPermissions.includes('delete_corpus');
+  return folder.myPermissions.includes('remove_corpusfolder');
 }
 
 // In component

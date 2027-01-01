@@ -9,17 +9,15 @@ Phase 3 of the service-layer centralization roadmap — see
 Behaviour is preserved exactly — this is a relocation, not a rewrite.
 """
 
-from typing import TYPE_CHECKING, Optional
+from typing import Optional
 
 from django.db.models import QuerySet
 
+from opencontractserver.analyzer.models import Analysis
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization.sources import (
     analysis_details,
 )
-
-if TYPE_CHECKING:
-    from opencontractserver.analyzer.models import Analysis
 
 
 class AnalysisService(BaseService):
@@ -48,10 +46,7 @@ class AnalysisService(BaseService):
             user: The requesting user
             analysis_id: The analysis ID to check
         """
-        try:
-            row = analysis_details(user).filter(pk=analysis_id).first()
-        except (TypeError, ValueError, OverflowError):
-            return False, None
+        row = cls.get_or_none(Analysis, analysis_id, user)
         return row is not None, row
 
     @classmethod
