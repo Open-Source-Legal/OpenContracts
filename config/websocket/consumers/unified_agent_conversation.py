@@ -1679,7 +1679,7 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
         if self.agent is None:
             request = await self._find_request(llm_msg_id)
             waits = MessageState.AWAITING_APPROVAL
-            if request is None or request.data.get("state") != waits:
+            if request is None or (request.data or {}).get("state") != waits:
                 await self._report_closed_request(llm_msg_id)
                 return
             self.conversation_id = request.conversation_id

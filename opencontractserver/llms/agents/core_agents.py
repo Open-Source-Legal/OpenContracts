@@ -1790,7 +1790,7 @@ class CoreConversationManager:
         waits = MessageState.AWAITING_APPROVAL
         if not self.conversation:
             kept = await self.find_request(message.pk)
-            if kept is None or kept.data.get("state") != waits:
+            if kept is None or (kept.data or {}).get("state") != waits:
                 return False
             return self._ephemeral_update(message.pk, text, metadata=data)
         waiting = ChatMessage.objects.filter(pk=message.pk, data__state=waits)

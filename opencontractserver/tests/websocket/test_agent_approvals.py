@@ -256,10 +256,10 @@ class ApprovalsAfterReconnectingTests(AgentApprovalCase):
                     self.assertEqual(joined, chat is not None)
                     await self.assert_closed(socket, request)
                     await socket.disconnect(timeout=5)
-                    message = await ChatMessage.objects.aget(pk=request)
-                    self.assertEqual(
-                        message.data["state"], MessageState.AWAITING_APPROVAL
+                    waiting = ChatMessage.objects.filter(
+                        pk=request, data__state=MessageState.AWAITING_APPROVAL
                     )
+                    self.assertTrue(await waiting.aexists())
 
     @database_sync_to_async
     def other_corpus(self) -> Corpus:
@@ -268,7 +268,7 @@ class ApprovalsAfterReconnectingTests(AgentApprovalCase):
     @database_sync_to_async
     def change(self, request: int, **data) -> None:
         message = ChatMessage.objects.get(pk=request)
-        message.data.update(data)
+        message.data = {**(message.data or {}), **data}
         message.save()
 
     @database_sync_to_async
