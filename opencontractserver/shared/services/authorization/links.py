@@ -12,8 +12,9 @@ from opencontractserver.documents.models import Document, DocumentPath
 
 from .corpuses import covered_by_row_corpus, filed_documents
 from .ethical_walls import fence, walled_rows
+from .rules import Via, via_any
 from .sources import source_visible
-from .standard import authorized_rows, readable_rows
+from .standard import readable_rows
 
 
 def document_links(rows, user):
@@ -28,22 +29,8 @@ def document_links(rows, user):
     )
 
 
-def changeable_document_links(rows, user, action):
-    """The links whose documents and corpus all allow ``action`` to ``user``."""
-    documents = authorized_rows(Document, user, action)
-    return rows.filter(
-        Q(corpus__isnull=True) | Q(corpus__in=authorized_rows(Corpus, user, action)),
-        source_document__in=documents,
-        target_document__in=documents,
-    )
-
-
-def can_change_document_link(user, link, action):
-    """The same for one loaded link. Creating it gives its author no right to it."""
-    parents = (link.source_document, link.target_document, link.corpus)
-    return all(
-        parent.user_can(user, action) for parent in parents if parent is not None
-    )
+# Drawing a link gives its author no right to it.
+CHANGES = Via("source_document") & Via("target_document") & via_any("corpus")
 
 
 def _readable_rows(user):

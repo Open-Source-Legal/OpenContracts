@@ -10,7 +10,7 @@ PACKAGE = ROOT / "opencontractserver/shared/services/authorization"
 DOCS = ROOT / "docs/architecture/query_permission_patterns.md"
 
 # The modules about any model. The functions of the others are about something, and called
-# after it: ``can_change_note``.
+# after it: ``can_edit_message``.
 GENERAL = ("__init__", "lookups", "policies", "roles", "standard")
 
 # What else these have. None of it says what somebody may do with a row.

@@ -1,0 +1,2 @@
+- **Who may change a row is said once for each model** (`opencontractserver/shared/services/authorization/rules.py`). A rule is put together from parts such as "its author", "whoever may do the same to its corpus" or "no wall around its document", and answers both for a query and for a loaded row. What a page looks up at once follows from it as well. Before, each rule was a function for one row and another for many. Nobody's rights change.
+  - **If you have a policy of your own**, give `Policy.change` a `Rule`. `changeable`, `asks`, `alike` and `prepare` are gone.

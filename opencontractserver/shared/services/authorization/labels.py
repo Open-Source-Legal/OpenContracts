@@ -37,12 +37,13 @@ from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
 from opencontractserver.types.enums import LabelType
 from opencontractserver.types.enums import PermissionTypes as P
 
-from . import MALFORMED_KEY, may, refused, went_without
-from .annotation_rights import allowed_by_parents
+from . import MALFORMED_KEY, links, may, refused, went_without
+from .annotation_rights import MADE_BY_PEOPLE
 from .annotations import copies_outside
 from .checked import checked
 from .ethical_walls import fence, walled, walled_rows
-from .standard import authorized, authorized_rows, holds, readable
+from .rules import NOBODY, OWN_RIGHTS, For, Rule, Via
+from .standard import authorized_rows, holds, readable
 
 FOLLOWS_CORPUS = (P.READ, P.UPDATE, P.EDIT)
 
@@ -94,31 +95,26 @@ def without_walled_labels(user, analyzer):
     }
 
 
+class _InUse(Rule):
+    """A label set that the corpus it was made for still uses."""
+
+    def where(self, model, user, action):
+        return Q(corpus__label_set=F("pk"))
+
+    def allows(self, user, row, action):
+        return row.corpus is not None and row.corpus.label_set_id == row.pk
+
+    def facts(self):
+        return frozenset({"pk"})
+
+
+# What somebody may do with a label set, READ included.
+RIGHTS = OWN_RIGHTS | For(FOLLOWS_CORPUS, Via("corpus") & _InUse(), NOBODY)
+
+
 def label_sets(user, action):
     """The condition for the label sets on which ``user`` may do ``action``."""
-    allowed = authorized(LabelSet, user, action)
-    if action in FOLLOWS_CORPUS:
-        corpuses = authorized_rows(Corpus, user, action)
-        through_corpus = Q(corpus__in=corpuses, corpus__label_set=F("pk"))
-        allowed |= through_corpus & fence(LabelSet, user, action)
-    return allowed
-
-
-def changeable_label_sets(rows, user, action):
-    return rows.filter(label_sets(user, action))
-
-
-def can_change_label_set(user, label_set, action):
-    """The same for one loaded row, and any action but READ. A wall around the set itself
-    is up to ``policies``."""
-    if holds(user, label_set, action):
-        return True
-    return (
-        action in FOLLOWS_CORPUS
-        and label_set.corpus is not None
-        and label_set.corpus.label_set_id == label_set.pk
-        and label_set.corpus.user_can(user, action)
-    )
+    return RIGHTS.where(LabelSet, user, action) & fence(LabelSet, user, action)
 
 
 @deciding()
@@ -227,10 +223,8 @@ def label_reaches_beyond(user, label, action):
     documents = authorized_rows(Document, user, action)
     corpuses = authorized_rows(Corpus, user, action)
     in_corpus = Q(corpus__in=corpuses.without_tree_fields())
-    in_scope = in_corpus | Q(corpus__isnull=True)
-    own: Any = allowed_by_parents(user, action)
-    own_links = in_scope & Q(source_document__in=documents)
-    own_links &= Q(target_document__in=documents)
+    own: Any = MADE_BY_PEOPLE.where(Annotation, user, action)
+    own_links: Any = links.CHANGES.where(DocumentRelationship, user, action)
     if action == P.UPDATE:
         paths = DocumentPath.objects.filter(
             document_id=OuterRef("pk"), corpus__in=corpuses.without_tree_fields()
@@ -240,7 +234,7 @@ def label_reaches_beyond(user, label, action):
         own_links |= in_corpus
 
     def outside(model) -> Q:
-        # ``allowed_by_parents`` says nothing about walls around the rows themselves.
+        # These rules say nothing about walls around the rows themselves.
         return fence(model, user, action) if action == P.DELETE else Q()
 
     return any(
