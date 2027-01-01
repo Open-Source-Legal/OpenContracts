@@ -579,20 +579,18 @@ class CorpusService(BaseService):
         Covers both corpus-scoped annotations and the structural annotations
         that reach their document through a shared ``StructuralAnnotationSet``
         — authority corpora use the latter almost exclusively, so a query that
-        only followed ``document_id`` would see nearly nothing.
+        only followed ``document_id`` would see nearly nothing. For jobs: it asks
+        nobody's rights. ``AnnotationService.get_corpus_annotations`` does.
         """
-        from django.db.models import Q
-
         from opencontractserver.annotations.models import Annotation
-        from opencontractserver.documents.models import DocumentPath
-
-        document_ids = DocumentPath.objects.live(corpus=corpus).values_list(
-            "document_id", flat=True
+        from opencontractserver.documents.models import Document, DocumentPath
+        from opencontractserver.shared.services.authorization.annotations import (
+            on_documents,
         )
-        return Annotation.objects.filter(
-            Q(document_id__in=document_ids)
-            | Q(structural=True, structural_set__documents__in=document_ids)
-        ).distinct()
+
+        live = DocumentPath.objects.live(corpus=corpus)
+        documents = Document.objects.filter(pk__in=live.values("document"))
+        return Annotation.objects.filter(on_documents(documents)).distinct()
 
     @classmethod
     def annotation_embedding_status(
