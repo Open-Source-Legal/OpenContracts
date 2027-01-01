@@ -66,9 +66,10 @@ def mark_extract_complete(extract_id):
 
     extract = Extract.objects.get(pk=extract_id)
     extract.finished = timezone.now()
-    if extract.error == ExtractService.NOT_RUN:
-        extract.error = None  # That was about an earlier start.
-    extract.save(update_fields=["finished", "error", "modified"])
+    extract.save(update_fields=["finished", "modified"])
+    # That was about another start than the one that is done.
+    refused = Extract.objects.filter(pk=extract.pk, error=ExtractService.NOT_RUN)
+    refused.update(error=None)
 
     # Mark any related CorpusActionExecutions as completed
     # These were set to RUNNING when the extract tasks were queued

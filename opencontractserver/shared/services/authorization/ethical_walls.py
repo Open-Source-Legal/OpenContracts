@@ -26,7 +26,16 @@ from collections import defaultdict
 from collections.abc import Iterable
 from typing import Any
 
-from django.db.models import BigIntegerField, Case, CharField, Model, Q, QuerySet, When
+from django.db.models import (
+    BigIntegerField,
+    Case,
+    CharField,
+    F,
+    Model,
+    Q,
+    QuerySet,
+    When,
+)
 from django.db.models.functions import Cast
 from walls import barriers
 from walls.ctypes import get_content_type
@@ -43,6 +52,9 @@ from opencontractserver.shared.request_memo import current_scope, request_memo
 from opencontractserver.types.enums import PermissionTypes as P
 
 from .actions import VERBS, components
+
+# An ID as ``str`` writes it: "1", and not "01" or "x". PostgreSQL and SQLite read this alike.
+_A_NUMBER = r"\A[1-9][0-9]{0,17}\Z"
 
 
 def _codenames(model: type[Model], action: P) -> frozenset[str]:
@@ -240,8 +252,8 @@ def _rows_behind(
     if key not in memo:
         ctype = get_content_type(model)
         around = WallObject.objects.filter(wall__in=walls, content_type=ctype)
-        keys = around.values_list("object_pk", flat=True)[: MAX_WALLED_IDS + 1]
-        found = tuple(map(model._meta.pk.to_python, keys))
+        keys = _keys_in(around, model).values_list("key", flat=True)
+        found = tuple(keys[: MAX_WALLED_IDS + 1])
         if len(found) <= MAX_WALLED_IDS:
             closed = Q(pk__in=found)
         else:
@@ -260,14 +272,18 @@ def _rows_behind(
 
 
 def _keys_in(around: QuerySet, model: type[Model]) -> QuerySet:
-    """The ``model`` rows that these ``WallObject`` rows name, as a subquery. They hold the
-    IDs of every model as text, and the database may convert one before it looks at which
-    model it is for."""
+    """The IDs of the ``model`` rows that these ``WallObject`` rows name, as ``key``.
+
+    The column holds the IDs of every model as text, and what somebody has typed in. So a
+    number is read as one only if it is written like one (``_A_NUMBER``), and only after a
+    look at the model. Anything else names no row."""
     if isinstance(model._meta.pk, CharField):  # Such as an analyzer.
-        return around.values("object_pk")
+        return around.annotate(key=F("object_pk")).values("key")
     number = Cast("object_pk", BigIntegerField())
-    key = Case(When(content_type=get_content_type(model), then=number))
-    return around.annotate(key=key).values("key")
+    ctype = get_content_type(model)
+    written = When(content_type=ctype, object_pk__regex=_A_NUMBER, then=number)
+    numbers = around.annotate(key=Case(written, output_field=BigIntegerField()))
+    return numbers.filter(key__isnull=False).values("key")
 
 
 def _among(ids: tuple[Any, ...] | QuerySet, lookup: str = "pk") -> Q:
