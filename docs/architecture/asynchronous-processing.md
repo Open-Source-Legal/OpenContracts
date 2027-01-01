@@ -85,8 +85,11 @@ the workers:
 
 ```bash
 docker compose -f production.yml up -d redis
-docker compose -f production.yml exec redis redis-cli FLUSHALL
+docker compose -f production.yml exec redis redis-cli -e FLUSHALL
 ```
+
+Go on only when it answers `OK`. While Redis is still reading its data it answers
+`LOADING` and keeps the jobs, so run it again.
 
 #### Known non-idempotent tasks
 

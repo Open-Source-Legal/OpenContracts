@@ -179,7 +179,7 @@ jobs:
           $compose exec -T redis redis-cli RPUSH volume-check job
           $compose rm --stop --force redis
           $compose up -d --no-deps redis
-          timeout 30 sh -c "until $compose exec -T redis redis-cli PING; do sleep 1; done"
+          timeout 30 sh -c "until $compose exec -T redis redis-cli -e PING; do sleep 1; done"
           test "$($compose exec -T redis redis-cli LLEN volume-check)" = 1
 
       - name: Capture Logs on Failure
