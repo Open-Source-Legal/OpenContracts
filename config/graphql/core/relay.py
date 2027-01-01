@@ -469,7 +469,7 @@ def _in_fixed_order(rows: QuerySet) -> QuerySet:
     if query.combinator or query.extra_order_by:
         return rows
     options = query.get_meta()
-    keys = tuple(query.order_by or options.ordering)
+    keys = tuple(query.order_by or options.ordering or ())
     unique = {"pk", "-pk", options.pk.name, f"-{options.pk.name}"}
     return rows if unique.intersection(map(str, keys)) else rows.order_by(*keys, "pk")
 
