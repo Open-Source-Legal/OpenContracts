@@ -178,17 +178,17 @@ def test_scan_forbidden_detects_attribute_access() -> None:
 
 
 def test_scan_forbidden_detects_bare_name_access() -> None:
-    """``user_has_permission_for_obj(...)`` called as a bare Name."""
+    """``user_can(...)`` called as a bare Name."""
     source = (
         "def resolve(self, info):\n"
-        "    if user_has_permission_for_obj(info.context.user, self.obj, 'READ'):\n"
+        "    if user_can(info.context.user, self.obj, 'READ'):\n"
         "        return self.obj\n"
         "    return None\n"
     )
 
     hits = scan_forbidden(source)
 
-    assert "user_has_permission_for_obj" in {name for _, name in hits}, hits
+    assert "user_can" in {name for _, name in hits}, hits
 
 
 def test_scan_forbidden_detects_import_from_alias() -> None:

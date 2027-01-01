@@ -6,14 +6,16 @@ for people to read, so nothing may be decided with them.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Any
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from typing import Any, NamedTuple
 
 from django.db.models import Exists, OuterRef
 from walls import barriers
 
+from opencontractserver.conversations.models import ChatMessage, Conversation
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.documents.models import Document
+from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.grant_cache import grant_table
 from opencontractserver.shared.user_can_mixin import (
     is_deactivated,
@@ -22,7 +24,14 @@ from opencontractserver.shared.user_can_mixin import (
 from opencontractserver.types.enums import PermissionTypes as P
 
 from .actions import ALL, CRUD, VERBS
-from .corpuses import covered_paths
+from .corpus_actions import can_manage
+from .corpuses import (
+    can_change_memory,
+    can_replace_document,
+    can_view_moderators,
+    covered_paths,
+)
+from .discussions import can_edit_message, can_moderate, can_remove, postable
 from .policies import can, policy_for
 from .standard import is_shown_by_public_corpus, readable_rows
 
@@ -36,6 +45,7 @@ class Explanation:
     rule: str
     reasons: tuple[str, ...] = ()
     parents: tuple[tuple[str, Explanation], ...] = ()
+    besides: tuple[str, ...] = ()
 
     def lines(self, label: str = "", depth: int = 0) -> list[str]:
         pad = "  " * depth
@@ -46,10 +56,72 @@ class Explanation:
         found += [f"{pad}  {reason}" for reason in self.reasons]
         for name, parent in self.parents:
             found += parent.lines(name, depth + 1)
-        return found
+        return found + [f"{pad}  besides: {other}" for other in self.besides]
 
     def __str__(self) -> str:
         return "\n".join(self.lines())
+
+
+class OtherRule(NamedTuple):
+    """What someone may do to a row by a rule that is not among ``POLICIES``."""
+
+    what: str
+    decided_by: str
+    holds: Callable[[Any, Any], bool]
+
+
+def _replaces(user, document) -> bool:
+    """In one of its corpuses. That takes UPDATE there as well."""
+    paths = DocumentPath.objects.live(document=document).select_related("corpus")
+    return any(
+        can(user, path.corpus, P.UPDATE)
+        and can_replace_document(user, path, attempt=False)
+        for path in paths
+    )
+
+
+def _writes_in(user, thread) -> bool:
+    return postable(Conversation.objects.filter(pk=thread.pk), user).exists()
+
+
+OTHER_RULES: dict[Any, tuple[OtherRule, ...]] = {
+    Document: (
+        OtherRule("replace it", "corpuses.py::can_replace_document", _replaces),
+    ),
+    Corpus: (
+        OtherRule("run its actions", "corpus_actions.py::can_manage", can_manage),
+        OtherRule(
+            "change its memory", "corpuses.py::can_change_memory", can_change_memory
+        ),
+        OtherRule(
+            "see its moderators",
+            "corpuses.py::can_view_moderators",
+            can_view_moderators,
+        ),
+    ),
+    Conversation: (
+        OtherRule("write in it", "discussions.py::postable", _writes_in),
+        OtherRule(
+            "moderate it",
+            "discussions.py::can_moderate",
+            lambda user, thread: can_moderate(thread, user),
+        ),
+        OtherRule("delete it", "discussions.py::can_remove", can_remove),
+    ),
+    ChatMessage: (
+        OtherRule("edit it", "discussions.py::can_edit_message", can_edit_message),
+        OtherRule("delete it", "discussions.py::can_remove", can_remove),
+    ),
+}
+
+
+def _besides(user, row) -> list[str]:
+    """What ``OTHER_RULES`` say about ``user``, whichever action was asked about."""
+    return [
+        f"{'may' if rule.holds(user, row) else 'may not'} {rule.what} "
+        f"({rule.decided_by})"
+        for rule in OTHER_RULES.get(type(row), ())
+    ]
 
 
 def _needed(action):
@@ -139,7 +211,19 @@ def _shown_by_corpuses(user, document) -> list[str]:
 
 
 def explain_access(user: Any, row: Any, action: P) -> Explanation:
-    """Whether ``user`` may do ``action`` to ``row``, and which rule says so."""
+    """Whether ``user`` may do ``action`` to ``row``, and which rule says so.
+
+    ``besides`` has what they may do to it by a rule of its own.
+    """
+    actor = resolve_user_for_user_can(user)
+    answer = _explain(user, row, action)
+    if actor is None or is_deactivated(actor):
+        return answer
+    return replace(answer, besides=tuple(_besides(actor, row)))
+
+
+def _explain(user, row, action) -> Explanation:
+    """``explain_access`` for a row or one of its parents."""
     policy = policy_for(type(row))
     actor = resolve_user_for_user_can(user)
     who = "nobody" if actor is None else actor.get_username() or "a visitor"
@@ -156,7 +240,7 @@ def explain_access(user: Any, row: Any, action: P) -> Explanation:
         _own_rights(actor, row, action) if policy.own_rights else ([], True)
     )
     parents = [
-        (name, explain_access(actor, parent, action))
+        (name, _explain(actor, parent, action))
         for name in policy.parents
         if (parent := getattr(row, name, None)) is not None
     ]

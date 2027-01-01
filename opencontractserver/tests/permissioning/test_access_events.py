@@ -4,6 +4,7 @@ They change who can open what as much as a grant or a wall does, and neither say
 """
 
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from typing import Any
 from unittest import skipUnless
 from unittest.mock import patch
@@ -15,6 +16,8 @@ from django.test import RequestFactory, TransactionTestCase
 from django.urls import reverse
 from walls.models import AuditEvent
 
+from opencontractserver.agents.models import AgentConfiguration
+from opencontractserver.agents.services import AgentConfigurationService
 from opencontractserver.analyzer.models import Analysis, Analyzer
 from opencontractserver.constants.permissioning import (
     ACCOUNT_CHANGED,
@@ -25,6 +28,8 @@ from opencontractserver.constants.permissioning import (
     MADE_PUBLIC,
 )
 from opencontractserver.corpuses.models import Corpus
+from opencontractserver.document_imports.services import import_document_for_user
+from opencontractserver.documents.document_service import DocumentService
 from opencontractserver.shared.audit_actor import acting_as
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tests.helpers import wait_for_a_blocked_query
@@ -119,6 +124,112 @@ class PublicationTests(AccessEventCase):
             corpus.save()
         corpus.save()
         self.assertTrue(Corpus.objects.get(title="Open").is_public)
+        self.assertEqual(self.events("action"), [(MADE_PUBLIC,)])
+
+    def upload(self, title, text="Rent is due monthly.", **options):
+        """As the upload form does. The entry is about the document in the corpus."""
+        result = import_document_for_user(
+            user=self.owner,
+            file_bytes=text.encode(),
+            filename=f"{title}.txt",
+            title=title,
+            description="",
+            add_to_corpus_id=self.gid(self.corpus),
+            **options,
+        )
+        self.assertIsNone(result.error)
+        return result.document
+
+    def test_a_document_that_is_uploaded_as_public(self):
+        self.upload("Internal")
+        self.assertEqual(self.events("action"), [])
+        opened = self.upload("Notice", make_public=True)
+        self.assertTrue(opened.is_public)
+        self.assertEqual(
+            self.events("action", "content_type__model", "object_pk"),
+            [(MADE_PUBLIC, "document", str(opened.pk))],
+        )
+
+    def test_each_version_that_is_uploaded_as_public(self):
+        """A new version starts out private, so opening it is a decision of its own."""
+        put = partial(self.corpus.import_content, user=self.owner, path="/notice.txt")
+        first, _, _ = put(content=b"Draft", is_public=True)
+        second, _, _ = put(content=b"Final", is_public=True)
+        put(content=b"Internal")
+        self.assertEqual(
+            self.events("action", "object_pk"),
+            [(MADE_PUBLIC, str(first.pk)), (MADE_PUBLIC, str(second.pk))],
+        )
+
+    def test_a_document_that_is_opened_without_new_content(self):
+        put = partial(
+            self.corpus.import_content,
+            user=self.owner,
+            path="/notice.txt",
+            content=b"Final",
+            skip_if_unchanged=True,
+        )
+        document, _, _ = put()
+        self.assertEqual(self.events("action"), [])
+        for _ in range(2):
+            put(is_public=True)
+        self.assertEqual(
+            self.events("action", "object_pk"), [(MADE_PUBLIC, str(document.pk))]
+        )
+
+    def test_a_document_outside_a_corpus(self):
+        create = partial(
+            DocumentService.create_document, self.owner, b"Rent", "a.txt", "Notice"
+        )
+        create()
+        self.assertEqual(self.events("action"), [])
+        document, _ = create(is_public=True)
+        assert document is not None
+        self.assertEqual(
+            self.events("action", "object_pk"), [(MADE_PUBLIC, str(document.pk))]
+        )
+
+    def test_a_public_corpus_speaks_for_its_documents(self):
+        self.assertTrue(self.show(self.owner, True))
+        self.clear()
+        self.assertTrue(self.upload("Notice", make_public=True).is_public)
+        self.assertEqual(self.events("action"), [])
+
+    def test_an_agent(self):
+        write = AgentConfigurationService
+        agent = write.create_agent(
+            self.admin,
+            name="Helper",
+            description="",
+            system_instructions="Answer.",
+            scope="GLOBAL",
+            is_public=True,
+        ).value
+        assert agent is not None
+        for is_public in (True, False, None, True):
+            write.update_agent(self.admin, agent, is_public=is_public)
+        about = ("agentconfiguration", str(agent.pk))
+        self.assertEqual(
+            self.events("action", "content_type__model", "object_pk"),
+            [(action, *about) for action in (MADE_PUBLIC, MADE_PRIVATE, MADE_PUBLIC)],
+        )
+
+    def test_an_agent_that_somebody_else_has_just_opened(self):
+        """An older copy does not close it again."""
+        agent = AgentConfiguration.objects.create(
+            name="Helper",
+            system_instructions="Answer.",
+            scope="GLOBAL",
+            is_public=False,
+            creator=self.admin,
+        )
+        older = AgentConfiguration.objects.get(pk=agent.pk)
+        write = AgentConfigurationService
+        self.assertTrue(write.update_agent(self.admin, agent, is_public=True).ok)
+        self.assertTrue(write.update_agent(self.admin, older, name="Guide").ok)
+        self.assertTrue(write.update_agent(self.admin, older, is_public=True).ok)
+        agent.refresh_from_db()
+        self.assertEqual((agent.name, agent.is_public), ("Guide", True))
         self.assertEqual(self.events("action"), [(MADE_PUBLIC,)])
 
     def test_an_analysis(self):

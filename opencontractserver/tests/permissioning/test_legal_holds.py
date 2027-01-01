@@ -151,6 +151,26 @@ class CreatorOnlyActionTests(NamesTestCase):
         hold.delete()
         self.assertTrue(delete())
 
+    def test_the_description_of_a_corpus(self):
+        def write():
+            query = """
+                mutation ($id: ID!) {
+                    updateCorpusDescription(corpusId: $id, newContent: "# Lease") { ok }
+                }
+            """
+            result = execute_as(self.owner, query, id=self.gid(self.corpus))
+            return result["updateCorpusDescription"]["ok"]
+
+        hold = self.hold("corpuses.update_corpus")
+        self.assertFalse(write())
+        self.assertFalse(
+            CorpusDocumentService.get_corpus_caml_articles(
+                self.owner, self.corpus
+            ).exists()
+        )
+        hold.delete()
+        self.assertTrue(write())
+
     def test_the_article_of_a_corpus(self):
         """The corpus may change, and the article may not."""
 

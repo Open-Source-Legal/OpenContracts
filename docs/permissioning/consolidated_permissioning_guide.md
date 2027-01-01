@@ -55,8 +55,10 @@ The account is a username, a user ID, or `anonymous` for a visitor. The answer n
 wall in the way, the creator, the public flag and the grants, and does the same for the
 corpus and documents behind the object. It says so when the rule asks for more than that,
 or opens the object without it. For a document it also names the corpuses that show it to
-the person when READ on the document itself is refused. It names walls and groups, so
-treat it as confidential.
+the person when READ on the document itself is refused. The lines that start with `besides`
+answer for rules that are not in the policy table, such as who may replace a document or
+moderate a thread (`explain.py::OTHER_RULES`). It names walls and groups, so treat it as
+confidential.
 
 Most refused changes are logged at INFO with IDs that fit the command:
 `Access denied: user=7 action=UPDATE object=corpuses.Corpus:12`. They are also in the

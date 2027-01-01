@@ -20,6 +20,7 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import close_old_connections, connection
 from django.test import TransactionTestCase, override_settings
+from walls import barriers
 
 from opencontractserver.annotations.models import (
     AuthorityPackActivation,
@@ -344,6 +345,25 @@ for line in sys.stdin:
         self.assertEqual(
             AuthorityPackService.activation_status(self.admin)[0]["status"], "failed"
         )
+
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_a_document_that_has_to_stay_keeps_the_whole_pack_on_its_version(self):
+        self.install()
+        document = Document.objects.get(custom_meta__canonical_key="managed-pack:1")
+        hold = barriers.hold("Defect", [document], ["documents.update_document"])
+
+        self.write_pack("v2")
+        with self.assertRaisesRegex(CommandError, "managed-pack:1"):
+            self.install()
+        activation = AuthorityPackActivation.objects.get(pack_id="managed_pack")
+        assert activation.active_artifact is not None
+        self.assertEqual(activation.active_artifact.version, "v1")
+        self.assertIn("managed-pack:1", activation.last_error)
+        document.refresh_from_db()
+        self.assertEqual(document.title, "Heading v1")
+
+        hold.delete()
+        self.assertEqual(self.install().pack.active_version, "v2")
 
     def test_concurrent_installs_serialize_database_content_and_active_artifact(self):
         barrier = Barrier(2)

@@ -96,23 +96,24 @@ def _without_grants(user, action):
 
 
 def authorized(model, user, action):
-    """Match creator or explicit grants for one action. Only READ can be public.
+    """Match creator or explicit grants for ``action``. Only READ can be public.
 
-    Nobody changes what they cannot read, so any other action takes READ as well.
+    A bundle such as CRUD takes all that is in it, as in ``can_access``. Nobody changes
+    what they cannot read, so any action takes READ as well.
     A public corpus also shows its label set (``shown_by_public_corpus``).
     An ethical wall overrides all of them (see ``ethical_walls.fence``), and a
     deactivated account has none.
     """
     if is_deactivated(user):
         return Q(pk__in=[])
-    allowed = _own_rights(model, user, action)
-    if action != P.READ:
-        allowed &= _own_rights(model, user, P.READ)
+    allowed = Q()
+    for needed in sorted(components(action) | {P.READ}):
+        allowed &= _own_rights(model, user, needed)
     return allowed & ethical_walls.fence(model, user, action)
 
 
 def _own_rights(model, user, action):
-    """What ``authorized`` says about one action, before walls."""
+    """What ``authorized`` says about a single action, before walls."""
     allowed = _without_grants(user, action)
     if user is not None and not user.is_anonymous:
         allowed |= Q(pk__in=grant_ids(model, user, action=action))
@@ -135,12 +136,8 @@ def readable_but_for_walls(model, user):
 
 
 def authorized_rows(model, user, action):
-    """Rows of ``model`` that allow ``action``, in no order. Usually a subquery.
-
-    A bundle such as CRUD takes all that is in it, as in ``can_access``.
-    """
-    needed = [authorized(model, user, each) for each in components(action)]
-    return without_tree_walk(model.objects.filter(*needed))
+    """Rows of ``model`` that allow ``action``, in no order. Usually a subquery."""
+    return without_tree_walk(model.objects.filter(authorized(model, user, action)))
 
 
 def readable_rows(model, user):

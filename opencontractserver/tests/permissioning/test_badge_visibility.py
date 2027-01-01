@@ -19,7 +19,9 @@ from django.test import TestCase
 from opencontractserver.badges.models import Badge, UserBadge
 from opencontractserver.badges.services import BadgeService
 from opencontractserver.corpuses.models import Corpus
+from opencontractserver.tests.helpers import execute_as
 from opencontractserver.types.enums import PermissionTypes
+from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 User = get_user_model()
@@ -485,3 +487,32 @@ class TestSuperuserBadgeVisibility(TestCase):
             visible_badges,
             "Superuser should see a public-profile user's global badge",
         )
+
+
+class TestBadgeFilterByCorpus(TestCase):
+    """The badges of a corpus are listed for whoever can read it."""
+
+    def test_the_filter_lists_only_badges_of_a_readable_corpus(self):
+        owner = User.objects.create_user("badge-corpus-owner")
+        reader = User.objects.create_user("badge-corpus-reader")
+        corpus = Corpus.objects.create(title="Matter", creator=owner)
+        Badge.objects.create(
+            name="Closer",
+            description="Closed the deal",
+            icon="Star",
+            corpus=corpus,
+            badge_type="CORPUS",
+            is_public=True,
+            creator=owner,
+        )
+        set_permissions_for_obj_to_user(reader, corpus, [PermissionTypes.READ])
+        query = """
+            query ($corpus: String) {
+                badges(corpusId: $corpus) { edges { node { name description } } }
+            }
+        """
+        corpus_id = to_global_id("CorpusType", corpus.pk)
+        for viewer, expected in ((AnonymousUser(), 0), (reader, 1), (owner, 1)):
+            with self.subTest(viewer=viewer.get_username()):
+                found = execute_as(viewer, query, corpus=corpus_id)["badges"]["edges"]
+                self.assertEqual(len(found), expected)

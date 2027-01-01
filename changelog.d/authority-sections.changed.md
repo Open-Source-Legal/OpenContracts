@@ -1,0 +1,6 @@
+- **An authority import replaces a document under the same rule as any other import**: the person importing needs UPDATE on it, or added its first version (`opencontractserver/enrichment/authorities.py::AuthorityCorpusBootstrapper._find`). Until now UPDATE on the corpus was enough.
+  - A section that is found by its key, has changed and is not theirs to replace stays as it is. So do its metadata and its relationships. The import goes on, and the result has its key in `refused_keys`. `bootstrap_authority` prints those keys, and the report of a worker batch has them. No second document is filed, because citations of the key would still lead to the older one.
+  - A new heading alone is a change as well, and becomes the title of the document. Until now the title stayed as it was until the text changed.
+  - A section that only shares its title or path with such a document is filed next to it.
+  - An authority pack is still installed as a whole or not at all. If one of its documents cannot be replaced, for example because of a legal hold, the install is rolled back and the error names the key.
+  - **If several people refresh one authority corpus**, give them UPDATE on its documents, or import with the account that added them. Administrators can refresh all of them.

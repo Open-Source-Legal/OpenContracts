@@ -21,15 +21,20 @@ from opencontractserver.shared.services.authorization.discussions import (
     can_edit_message,
     can_remove,
     can_undo,
+    changed_by,
     conversations,
     postable,
     readers,
 )
-from opencontractserver.shared.services.authorization.roles import is_creator
+from opencontractserver.shared.services.authorization.roles import (
+    is_creator,
+    owned_rows,
+)
 from opencontractserver.shared.services.authorization.standard import (
     readable_but_for_walls,
     shared_beyond,
 )
+from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.mention_parser import (
     link_message_to_resources,
@@ -314,7 +319,7 @@ class ConversationService(BaseService):
             if conversation is None:
                 return ServiceResult.failure(cls.NOT_FOUND)
             if not conversation.can_moderate(user, action):
-                refused(user, conversation, PermissionTypes.UPDATE)
+                refused(user, conversation, changed_by(action))
                 return ServiceResult.failure(cls.NOT_FOUND)
             # Asked of ``all_objects`` so a removed or restored thread still counts.
             readable = conversations(
@@ -427,12 +432,11 @@ class ConversationService(BaseService):
             ConversationTypeChoices,
         )
 
-        chat = Conversation.objects.filter(
-            pk=conversation_id,
-            creator_id=user_id,
-            conversation_type=ConversationTypeChoices.CHAT,
-            is_public=False,
-        ).first()
+        chats = Conversation.objects.filter(
+            conversation_type=ConversationTypeChoices.CHAT, is_public=False
+        )
+        own = owned_rows(chats, resolve_user_for_user_can(user_id))
+        chat = own.filter(pk=conversation_id).first()
         return chat is not None and not shared_beyond(chat, user_id)
 
     @staticmethod

@@ -16,13 +16,7 @@ from opencontractserver.constants.corpus_branding import (
     CORPUS_BRANDING_SOFT_TIME_LIMIT_SECONDS,
 )
 from opencontractserver.constants.extraction import EXTRACT_SCOPE_SKIP_REASON
-from opencontractserver.conversations.models import (
-    ChatMessage,
-    Conversation,
-    ConversationTypeChoices,
-    MessageVote,
-    VoteType,
-)
+from opencontractserver.conversations.models import MessageVote, VoteType
 from opencontractserver.corpuses.models import (
     Corpus,
     CorpusAction,
@@ -37,6 +31,9 @@ from opencontractserver.shared.services.authorization.corpus_actions import (
     triggered_actions,
 )
 from opencontractserver.shared.services.authorization.corpuses import active_paths
+from opencontractserver.shared.services.authorization.discussions import (
+    open_to_every_reader,
+)
 from opencontractserver.tasks.analyzer_tasks import (
     mark_analysis_complete,
     start_analysis,
@@ -540,24 +537,13 @@ def update_corpus_engagement_metrics(corpus_id: int | str):
         seven_days_ago = now - timedelta(days=7)
         thirty_days_ago = now - timedelta(days=30)
 
-        # Get all threads for this corpus (excluding soft-deleted)
-        threads = Conversation.objects.filter(
-            chat_with_corpus=corpus,
-            conversation_type=ConversationTypeChoices.THREAD,
-            deleted_at__isnull=True,
-        )
+        # Every reader of the corpus sees the same numbers, so they count what all of
+        # them can open.
+        threads, messages = open_to_every_reader(corpus)
 
         # Calculate thread counts
         total_threads = threads.count()
         active_threads = threads.filter(is_locked=False).count()
-
-        # Get all messages in corpus threads (excluding soft-deleted messages and messages in soft-deleted threads)
-        messages = ChatMessage.objects.filter(
-            conversation__chat_with_corpus=corpus,
-            conversation__conversation_type=ConversationTypeChoices.THREAD,
-            deleted_at__isnull=True,
-            conversation__deleted_at__isnull=True,  # Also exclude messages in deleted threads
-        )
 
         # Calculate message counts
         total_messages = messages.count()
@@ -575,9 +561,7 @@ def update_corpus_engagement_metrics(corpus_id: int | str):
 
         # Calculate total upvotes
         total_upvotes = MessageVote.objects.filter(
-            message__conversation__chat_with_corpus=corpus,
-            message__conversation__conversation_type=ConversationTypeChoices.THREAD,
-            vote_type=VoteType.UPVOTE,
+            message__in=messages, vote_type=VoteType.UPVOTE
         ).count()
 
         # Calculate average messages per thread

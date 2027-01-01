@@ -5,6 +5,7 @@ built here cover all of them, so a new policy without a row fails
 ``test_every_policy_has_a_row``.
 """
 
+from importlib import import_module
 from io import StringIO
 from typing import Any, ClassVar
 from unittest.mock import patch
@@ -17,6 +18,7 @@ from django.core.management import CommandError, call_command
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from walls import barriers
+from walls.models import AuditEvent
 from walls.shortcuts import assign_perm
 
 from opencontractserver.agents.models import AgentActionResult, AgentConfiguration
@@ -36,6 +38,7 @@ from opencontractserver.annotations.models import (
     StructuralAnnotationSet,
 )
 from opencontractserver.badges.models import Badge, UserBadge
+from opencontractserver.constants.permissioning import READ_REFUSED, WRITE_REFUSED
 from opencontractserver.conversations.models import (
     ChatMessage,
     Conversation,
@@ -72,12 +75,16 @@ from opencontractserver.feedback.models import UserFeedback
 from opencontractserver.notifications.models import Notification
 from opencontractserver.research.models import ResearchReport
 from opencontractserver.shared.request_memo import deciding
+from opencontractserver.shared.services import authorization
 from opencontractserver.shared.services.authorization.actions import CRUD, VERBS, allows
 from opencontractserver.shared.services.authorization.discussions import can_moderate
 from opencontractserver.shared.services.authorization.ethical_walls import (
     _ABOUT_A_MATTER,
 )
-from opencontractserver.shared.services.authorization.explain import explain_access
+from opencontractserver.shared.services.authorization.explain import (
+    OTHER_RULES,
+    explain_access,
+)
 from opencontractserver.shared.services.authorization.policies import (
     POLICIES,
     STANDARD,
@@ -1048,6 +1055,48 @@ class ExplainAccessTests(PolicyCase):
             self.reasons(AnonymousUser(), self.corpus),
         )
         self.assertEqual("no such account", self.reasons(None, self.corpus))
+
+    def test_it_also_answers_for_rules_outside_the_table(self):
+        """Whoever imported a document may replace it, without a grant on the version."""
+        document = Document.objects.create(title="Memo", creator=self.owner)
+        copy, _, _ = self.corpus.add_document(document=document, user=self.owner)
+        thread = Conversation.objects.create(
+            title="Rent",
+            creator=self.colleague,
+            chat_with_corpus=self.corpus,
+            conversation_type="thread",
+        )
+
+        def besides(user, row):
+            return " / ".join(explain_access(user, row, P.READ).besides)
+
+        replaces = "replace it (corpuses.py::can_replace_document)"
+        self.assertIn(f"may {replaces}", besides(self.owner, copy))
+        self.assertIn(f"may not {replaces}", besides(self.colleague, copy))
+        moderates = "moderate it (discussions.py::can_moderate)"
+        self.assertIn(f"may {moderates}", besides(self.colleague, thread))
+        self.assertIn(f"may not {moderates}", besides(self.member, thread))
+        self.assertIn("may write in it", besides(self.member, thread))
+        self.assertIn("may not write in it", besides(AnonymousUser(), thread))
+        self.assertEqual("", besides(None, thread))
+        printed = str(explain_access(self.owner, copy, P.READ)).splitlines()
+        self.assertEqual(f"  besides: may {replaces}", printed[-1])
+
+    def test_the_rules_outside_the_table_exist(self):
+        for rule in (rule for rules in OTHER_RULES.values() for rule in rules):
+            with self.subTest(rule=rule.what):
+                file, _, name = rule.decided_by.partition("::")
+                module = import_module(f"{authorization.__name__}.{file[:-3]}")
+                self.assertTrue(callable(getattr(module, name)))
+
+    def test_asking_leaves_no_refusal_in_the_audit_trail(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            for row in self.rows.values():
+                for user in self.users().values():
+                    explain_access(user, row, P.READ)
+        self.assertFalse(
+            AuditEvent.objects.filter(action__in=(READ_REFUSED, WRITE_REFUSED)).exists()
+        )
 
     def test_a_public_corpus_explains_itself_and_its_label_set(self):
         labels = LabelSet.objects.create(title="Labels", creator=self.owner)

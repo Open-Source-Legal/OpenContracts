@@ -17,14 +17,14 @@ service catalogue) lives in the doc each invariant links to.
 
 **Rule.** GraphQL resolvers / mutations / types in `config/graphql/`
 must reach models through `opencontractserver/<app>/services/` —
-never inline `visible_to_user`, `user_can`, or
-`user_has_permission_for_obj`.
+never inline `visible_to_user` or `user_can`.
 
 **Scope.** The system check and its pytest twin scan `config/graphql/`, including
 subpackages. `opencontractserver/tests/architecture/test_authorization_consumers.py`
 applies the same rule to the sockets and to everything in `opencontractserver/`, services
-included. Only `shared/`, where the answer comes from, the models, the admin site and
-management commands are left out. A service writes `cls.filter_visible(Model, user)`,
+included. Left out are `shared/`, where the answer comes from, the models, the admin site
+and management commands. Those of them that name a permission primitive are listed in
+`HOLDS_PRIMITIVES`, so a new one is noticed. A service writes `cls.filter_visible(Model, user)`,
 not `Model.objects.visible_to_user(user)`.
 
 **Why.** Phase 6 of the Service Layer Centralization initiative (issue
@@ -202,7 +202,8 @@ The rules are `retrieval.py` and `discussions.py` in
 **Scope.** Everything in `config/graphql/`, `config/websocket/`, MCP and REST views. In
 tasks, agent tools and `utils/`, the functions that take a user (`user`, `user_id`,
 `creator_id`, …), because ids that jobs hand to each other are nobody's request.
-Services are left out: checking a row they have looked up is their work.
+Everything else on the server follows the rule for tasks: services, the pipeline, models
+and commands.
 
 Use `BaseService.get_or_none`, `roles.py::owned_rows` for what stays with the
 author, or a named policy. `CHECKED_AFTER_LOOKUP` and `CHECKED_FOR_THE_USER`
@@ -222,6 +223,22 @@ in review:
   ids by parameter name, and
   `opencontractserver/tests/permissioning/test_tool_target_ids.py` lists the parameters
   it does not know.
+
+### A write says what it leaves out (tests only)
+
+Some code works just as well when a question about access was forgotten.
+`opencontractserver/tests/architecture/test_access_writes.py` lists each place where it is
+left out on purpose, with the reason. It covers all of `config/` and `opencontractserver/`.
+
+| Found | Do this instead |
+|---|---|
+| `require_update` or `whoever_wrote_it` with a value that may waive the check in `corpuses.py::can_replace_document` | Leave the argument out |
+| `is_public` set by hand: an assignment, `create`, `update`, `get_or_create`, `bulk_update`, a constructor | `access_events.py::set_public`. Where that does not fit: `record_publication` after the write and in its transaction. The write then goes into `SETS_THE_FLAG` with who may do it |
+| A `Datacell` query that does not mention `extract` | Filter on the extract, or on `extract__isnull=True` for metadata |
+
+The scanners are in `opencontractserver/shared/access_write_audit.py`. They read one
+expression at a time, so look at these in review: a dictionary put together beforehand, an
+attribute whose name is a variable, and a filter added in a later statement.
 
 ### One function says who administers the installation (tests only)
 
@@ -263,7 +280,7 @@ is not a copy.
 The Phase-6 invariant is the pattern. To add another:
 
 1. **Write the scanner** in `opencontractserver/shared/`
-   (`architecture_audit.py`, `log_redaction_audit.py`,
+   (`architecture_audit.py`, `access_write_audit.py`, `log_redaction_audit.py`,
    `package_boundary_audit.py` and `first_party_pins_audit.py` today). Pure Python — no Django imports — so it can run from
    `AppConfig.ready()`, a pre-commit hook or a management command, and the
    test module only *runs* it.

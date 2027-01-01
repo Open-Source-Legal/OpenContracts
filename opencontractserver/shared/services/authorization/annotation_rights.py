@@ -18,7 +18,7 @@ from opencontractserver.types.enums import PermissionTypes as P
 from . import ethical_walls, not_found
 from .actions import INHERITED, allows, components
 from .corpuses import active_paths, covered_paths
-from .roles import site_admin
+from .roles import is_creator, site_admin
 from .sources import source_visible
 from .standard import authorized_rows, readable_rows
 
@@ -323,7 +323,7 @@ def can_change_row(user, row, action):
     if row.structural:
         return repairs_structure(user, row, action)
     # As in ``source_visible``, an author has a say in the results of an analysis only.
-    analysis = None if row.creator_id == user.pk else row.created_by_analysis
+    analysis = None if is_creator(user, row) else row.created_by_analysis
     for source in (analysis, row.created_by_extract):
         if source and not all(source.user_can(user, x) for x in wanted):
             return False

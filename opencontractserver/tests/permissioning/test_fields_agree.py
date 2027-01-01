@@ -2,6 +2,7 @@
 
 from unittest.mock import patch
 
+from django.contrib.auth.models import AnonymousUser
 from django.test import override_settings
 from walls import barriers
 
@@ -23,13 +24,15 @@ from opencontractserver.conversations.models import (
     ModerationAction,
 )
 from opencontractserver.corpuses.models import (
+    Corpus,
     CorpusAction,
     CorpusActionTemplate,
     CorpusActionTrigger,
 )
 from opencontractserver.corpuses.services import CorpusIntelligenceSetupService
-from opencontractserver.documents.models import Document
-from opencontractserver.extracts.models import Extract, Fieldset
+from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
+from opencontractserver.extracts.services import MetadataService
 from opencontractserver.tests.helpers import execute_as
 from opencontractserver.tests.permissioning.test_private_names import NamesTestCase
 from opencontractserver.types.enums import PermissionTypes as P
@@ -280,6 +283,64 @@ class FieldsAgreeTests(NamesTestCase):
         for schema in schemas:
             grant(self.colleague, schema, [P.READ])
         self.assertEqual(axis(self.colleague), "FIELDSET")
+
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_the_metadata_of_a_document(self):
+        """For one document, for several, as a share of the fields, and in a list."""
+        schema = Fieldset.objects.create(
+            name="House schema", corpus=self.corpus, creator=self.owner
+        )
+        column = Column.objects.create(
+            name="Counterparty",
+            fieldset=schema,
+            data_type="STRING",
+            output_type="str",
+            is_manual_entry=True,
+            creator=self.owner,
+        )
+        cell = Datacell.objects.create(
+            column=column,
+            document=self.document,
+            data={"value": "Falcon"},
+            data_definition="str",
+            creator=self.owner,
+        )
+        both, neither = (User.objects.create_user(name) for name in ("both", "neither"))
+        for user in (self.colleague, both):
+            grant(user, self.corpus, [P.READ])
+        grant(both, self.document, [P.READ])
+        users = (self.owner, self.colleague, both, neither, AnonymousUser())
+
+        def shown():
+            """How many of ``users`` see the value, which all four have to agree on."""
+            count = 0
+            document, corpus = self.document.pk, self.corpus.pk
+            for user in users:
+                read = MetadataService
+                one = read.get_document_metadata(user, document, corpus)
+                several = read.get_documents_metadata_batch(user, [document], corpus)
+                share = read.get_metadata_completion_status(user, document, corpus)
+                listed = Datacell.objects.visible_to_user(user)
+                seen = len(one)
+                with self.subTest(user=user.get_username()):
+                    self.assertEqual(len(several.get(document, [])), seen)
+                    self.assertEqual((share or {}).get("filled_fields", 0), seen)
+                    self.assertEqual(listed.count(), seen)
+                    self.assertEqual(share is not None, document in several)
+                count += seen
+            return count
+
+        self.assertEqual(shown(), 3)
+        for around in (self.corpus, self.document, column, cell):
+            with self.subTest(wall=type(around).__name__):
+                wall = barriers.screen("Conflict", [self.colleague], [around])
+                self.assertEqual(shown(), 2)
+                wall.delete()
+        Corpus.objects.filter(pk=self.corpus.pk).update(is_public=True)
+        self.assertEqual(shown(), 5)
+        # Taken out of the corpus, it takes READ on the document itself.
+        DocumentPath.objects.filter(document=self.document).update(is_deleted=True)
+        self.assertEqual(shown(), 2)
 
     def test_filters_that_name_another_row(self):
         analyzer = Analyzer.objects.create(

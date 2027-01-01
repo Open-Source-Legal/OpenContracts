@@ -98,11 +98,6 @@ message. `user_has` is for resolvers that need a `True/False` to feed a
 UI-state GraphQL field. Don't reach for `not BaseService.require_permission(...)`
 when you can use `BaseService.user_has(...)` directly.
 
-### Recipe 3 — `user_has_permission_for_obj`
-
-Same as `user_can`. Use `BaseService.require_permission(...)` for a
-gate or `BaseService.user_has(...)` for a boolean.
-
 ### Per-row fields in a list
 
 A resolver runs once per row, so a permission check inside one costs a query
