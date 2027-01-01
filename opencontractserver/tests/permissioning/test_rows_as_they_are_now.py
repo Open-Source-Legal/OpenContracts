@@ -257,9 +257,19 @@ class OtherChangesTests(NamesTestCase):
             "annotated_docs": {},
             "doc_labels": {},
             "text_labels": {},
-            "label_set": {},
+            "label_set": {
+                "id": "1",
+                "title": "Found",
+                "description": "",
+                "icon_data": None,
+                "icon_name": None,
+                "creator": self.owner.username,
+            },
         }
-        for body, status in (({"wrong": 1}, JobStatus.FAILED), (results, None)):
+        for body, code, status in (
+            ({"wrong": 1}, 400, JobStatus.FAILED),
+            (results, 200, JobStatus.COMPLETED),
+        ):
             Analysis.objects.filter(pk=self.analysis.pk).update(is_public=True)
             with (
                 self.subTest(status=status),
@@ -269,10 +279,12 @@ class OtherChangesTests(NamesTestCase):
                 request = APIRequestFactory().post(
                     "/", body, format="json", HTTP_CALLBACK_TOKEN=token
                 )
-                AnalysisCallbackView.as_view()(request, analysis_id=self.analysis.pk)
-            stored = self.assert_closed(self.analysis)
-            self.assertIsNotNone(stored.analysis_completed)
-            if status is not None:
+                answer = AnalysisCallbackView.as_view()(
+                    request, analysis_id=self.analysis.pk
+                )
+                self.assertEqual(answer.status_code, code)
+                stored = self.assert_closed(self.analysis)
+                self.assertIsNotNone(stored.analysis_completed)
                 self.assertEqual(stored.status, status.value)
 
     def test_an_analysis_that_could_not_be_deleted(self):

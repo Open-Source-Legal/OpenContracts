@@ -522,6 +522,8 @@ def _mutate_ReEmbedCorpus(payload_cls, root, info, corpus_id, new_embedder):
     if corpus is None or not CorpusService.creator_may_change(user, corpus):
         return payload_cls(ok=False, message="Corpus not found")
 
+    if not new_embedder:
+        return payload_cls(ok=False, message="Name the new embedder.")
     if error := CorpusService.embedder_error(new_embedder):
         return payload_cls(ok=False, message=error)
 

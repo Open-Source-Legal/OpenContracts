@@ -91,6 +91,8 @@ class DocumentReadinessView(APIView):
             request_repair(document, corpus, user=request.user)
         except PermissionError:
             raise NotFound() from None
+        # As they are by now. The repair may have waited for its lock.
+        document, corpus = self._context(request, document_id)
         result = assess_document(document, corpus, viewer=request.user)
         return Response(result, status=202)
 

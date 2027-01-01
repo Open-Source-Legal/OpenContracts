@@ -30,6 +30,7 @@ from opencontractserver.corpuses.models import Corpus, TemporaryFileHandle
 from opencontractserver.document_imports.services import import_documents_zip_for_user
 from opencontractserver.documents.models import (
     Document,
+    DocumentProcessingStatus,
     DocumentRelationship,
     PipelineSettings,
 )
@@ -396,6 +397,8 @@ class EmbedderChoiceTests(NamesTestCase):
                 for name, answer in self.choose(path).items():
                     with self.subTest(name, path=path, enabled=len(enabled)):
                         self.assertFalse(answer["ok"])
+        # Elsewhere no name means the default, and here there is nothing to change to.
+        self.assertFalse(self.choose("")["reEmbedCorpus"]["ok"])
 
     def test_an_archive_names_one(self):
         """The corpus gets the default of this installation instead of one it lacks."""
@@ -535,3 +538,24 @@ class ReadinessForViewerTests(ReadinessFixtures, NamesTestCase):
                         answer["coverage"]["annotations"]["eligible"], eligible
                     )
                     self.assertEqual(answer["state"], state)
+
+    def test_a_document_that_was_parsed_meanwhile(self):
+        """The repair waits for its lock, and the answer is about what it found."""
+        Document.objects.filter(pk=self.doc.pk).update(
+            processing_status=DocumentProcessingStatus.PROCESSING
+        )
+
+        def repair(*args, **kwargs):
+            Document.objects.filter(pk=self.doc.pk).update(
+                processing_status=DocumentProcessingStatus.COMPLETED
+            )
+
+        self.embed(self.doc)
+        self.embed(self.annotation)
+        client = APIClient()
+        client.force_authenticate(self.user)
+        with patch(
+            "opencontractserver.documents.readiness_views.request_repair", repair
+        ):
+            answer = client.post(f"/api/readiness/documents/{self.doc.pk}/")
+        self.assertEqual((answer.status_code, answer.json()["state"]), (202, "ready"))
