@@ -597,9 +597,10 @@ A creator is also granted rights when a corpus is made. When the creator of a co
 changes, in the admin site or by any other `save()`, the former one loses every grant of
 their own on it (`CorpusService.withdraw_creator_permissions`), because nothing tells those
 that came with the role from others. Grants to groups stay. Corpus actions they set up stop
-running unless a group still gives them UPDATE, and upload tokens they issued stop working
-unless they are a superuser. Share the corpus with them again if they should keep access. A
-bare `QuerySet.update(creator=…)` takes no grants back.
+running unless a group still gives them READ and UPDATE. Upload tokens they issued stop
+working unless they are a superuser, but one without a recorded issuer goes on, so revoke it.
+Share the corpus with them again if they should keep access. A bare
+`QuerySet.update(creator=…)` takes no grants back.
 
 Grants are remembered for the HTTP request being answered. See
 [caching](../architecture/query_permission_patterns.md#grants-on-single-objects).

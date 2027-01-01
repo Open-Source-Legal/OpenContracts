@@ -7,9 +7,11 @@
   (`CorpusService.withdraw_creator_permissions`), and the audit trail records it.
   Grants to groups stay. The new owner needs no grants.
   - Corpus actions that the former owner set up stop running unless a group still
-    gives that person UPDATE, because they run on that person's rights. The admin
-    form warns about it next to the field. Share the corpus with them again, with
-    UPDATE, to keep the actions going.
+    gives that person READ and UPDATE, because they run on that person's rights. The
+    admin form warns about it next to the field. Share the corpus with them again,
+    with READ and UPDATE, to keep the actions going.
+  - Upload tokens that the former owner issued already stopped working. Older ones
+    that record no issuer keep working, so revoke those by hand.
   - Corpuses that changed hands before this release are not repaired, because
     nothing recorded who owned them. To review who else can manage a corpus:
     `CorpusUserObjectPermission.objects.filter(permission__codename="permission_corpus").exclude(user=F("content_object__creator"))`.
