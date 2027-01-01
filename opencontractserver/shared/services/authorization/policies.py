@@ -22,7 +22,7 @@ from typing import Any, NamedTuple
 from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
 from django.db import transaction
-from django.db.models import Prefetch, prefetch_related_objects
+from django.db.models import Prefetch, Q, prefetch_related_objects
 
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.shared.db_utils import without_tree_walk
@@ -52,7 +52,7 @@ from . import (
 )
 from .actions import INHERITED, VERBS
 from .ethical_walls import applies, fence, look_up_walls, walled
-from .roles import is_authority_admin, is_creator, owns, site_admin
+from .roles import is_authority_admin, is_creator, owned_rows, owns, site_admin
 from .standard import authorized, authorized_rows, holds, readable
 
 
@@ -81,8 +81,8 @@ class Policy(NamedTuple):
     # (user, row) -> READ on a loaded row, where that takes no look at the list.
     read: Callable[..., bool] | None = None
     # (rows, user, action) -> ``change`` for all ``rows`` that the user can read, as a
-    # query. Without it they are loaded and checked one after the other.
-    changeable: Callable[..., Any] | None = None
+    # query. A policy has both or neither.
+    changeable: Callable[..., Any] = lambda rows, user, action: rows.none()
     # (row) -> everything in the row that ``change`` goes by. It gives one answer for all
     # rows with the same, so a page of them asks once.
     alike: Callable[[Any], Any] = lambda row: row.pk
@@ -159,46 +159,65 @@ _OWN_RIGHTS: dict[str, Any] = {
 }
 
 
-def _whoever_reads_it(user, row, action):
-    return True
+# Whoever reads it.
+_READERS: dict[str, Any] = {
+    "change": lambda user, row, action: True,
+    "changeable": lambda rows, user, action: rows,
+}
+
+# The corpus decides about what is in it.
+_WITH_ITS_CORPUS: dict[str, Any] = {
+    "change": lambda user, row, action: row.corpus.user_can(user, action),
+    "changeable": lambda rows, user, action: rows.filter(
+        corpus__in=authorized_rows(Corpus, user, action)
+    ),
+}
 
 
-def _corpus_decides(user, row, action):
-    return row.corpus.user_can(user, action)
+def _run_by_its_corpus(right: P) -> dict[str, Any]:
+    """Any change takes ``right`` on the corpus of the row.
 
-
-def _changeable_with_corpus(rows, user, action):
-    return rows.filter(corpus__in=authorized_rows(Corpus, user, action))
-
-
-def _agent_change(user, agent, action):
-    """An agent answers for its corpus, so changing it takes CRUD there.
-
-    A global agent has no corpus and works for everyone, so it is administered. Having
-    made it gives no right to it, or a former administrator would keep it.
+    One without a corpus works for everyone, so it is administered. Having made it gives no
+    right to it, or a former administrator would keep it.
     """
-    if agent.corpus is not None:
-        return agent.corpus.user_can(user, P.CRUD)
-    return site_admin(user)
+
+    def change(user, row, action):
+        if row.corpus is not None:
+            return row.corpus.user_can(user, right)
+        return site_admin(user)
+
+    def changeable(rows, user, action):
+        runs_it = Q(corpus__in=authorized_rows(Corpus, user, right))
+        return rows.filter(
+            runs_it | Q(corpus__isnull=True) if site_admin(user) else runs_it
+        )
+
+    return {"change": change, "changeable": changeable}
 
 
 def _poster_change(user, poster, action):
     return is_creator(user, poster) or site_admin(user)
 
 
-def _badge_change(user, badge, action):
-    """UPDATE on its corpus is enough for anything. Global ones are administered."""
-    if badge.corpus is not None:
-        return badge.corpus.user_can(user, P.UPDATE)
-    return site_admin(user)
+def _changeable_posters(rows, user, action):
+    return rows if site_admin(user) else rows.filter(creator_id=user.pk)
 
 
 def _appointment(user, moderator, action):
-    return owns(user, moderator.corpus, P.PERMISSION)
+    return owns(user, moderator.corpus, P.PERMISSION, attempt=False)
 
 
-def _administered(user, row, action):
-    return site_admin(user)
+def _appointments(rows, user, action):
+    corpuses = owned_rows(without_tree_walk(Corpus.objects.all()), user, P.PERMISSION)
+    return rows.filter(corpus__in=corpuses)
+
+
+_ADMINISTERED: dict[str, Any] = {
+    "change": lambda user, row, action: site_admin(user),
+    "changeable": lambda rows, user, action: (
+        rows if site_admin(user) else rows.none()
+    ),
+}
 
 
 def _authority_registry(rows, user):
@@ -264,7 +283,7 @@ POLICIES: dict[str, Policy] = {
         "corpus. Changing it takes CRUD on that corpus, or a superuser if it has none. "
         "While it is switched off, only those who may change it see it.",
         discovery.agents_shown,
-        change=_agent_change,
+        **_run_by_its_corpus(P.CRUD),
         parents=("corpus",),
         own_rights=True,
     ),
@@ -301,8 +320,9 @@ POLICIES: dict[str, Policy] = {
         f"{_INHERITED} Its author keeps every right to it. Grants on the note "
         "itself do not count.",
         lambda rows, user: rows.filter(notes.readable_notes(user)),
-        change=notes.can_access_note,
-        read=lambda user, row: notes.can_access_note(user, row, P.READ),
+        change=notes.can_change_note,
+        changeable=notes.changeable_notes,
+        read=notes.can_read_note,
         parents=("document", "corpus"),
         own_rights=True,
     ),
@@ -326,14 +346,14 @@ POLICIES: dict[str, Policy] = {
         Policy(
             "Part of the registry of authorities: for authority administrators.",
             _authority_registry,
-            change=_whoever_reads_it,
+            **_READERS,
         ),
     ),
     "badges.badge": Policy(
         "Its own rights, and READ also needs its corpus. Changing it takes UPDATE on "
         "that corpus, or a superuser if it has none.",
         _in_readable_corpus,
-        change=_badge_change,
+        **_run_by_its_corpus(P.UPDATE),
         parents=("corpus",),
         own_rights=True,
     ),
@@ -358,7 +378,8 @@ POLICIES: dict[str, Policy] = {
         "it was shared with. The public flag opens a chat only to people who are signed "
         "in. A deleted one is closed to everyone.",
         discussions.conversations,
-        change=discussions.can_change,
+        change=discussions.can_change_conversation,
+        changeable=discussions.changeable_conversations,
         parents=("chat_with_corpus", "chat_with_document"),
         asks=(),
         own_rights=True,
@@ -367,6 +388,7 @@ POLICIES: dict[str, Policy] = {
         "Read by the owner of the corpus and by the moderator. The owner appoints.",
         discussions.moderators,
         change=_appointment,
+        changeable=_appointments,
         parents=("corpus",),
     ),
     "conversations.moderationaction": Policy(
@@ -386,6 +408,7 @@ POLICIES: dict[str, Policy] = {
         "it and by superusers, while they can read the corpus.",
         discovery.parts_of_a_corpus,
         change=_poster_change,
+        changeable=_changeable_posters,
         parents=("corpus",),
         asks=(),
         own_rights=True,
@@ -396,6 +419,7 @@ POLICIES: dict[str, Policy] = {
         "can delete it.",
         corpus_actions.actions_shown,
         change=corpus_actions.can_change_action,
+        changeable=corpus_actions.changeable_actions,
         parents=("corpus",),
         own_rights=True,
     ),
@@ -413,13 +437,12 @@ POLICIES: dict[str, Policy] = {
     "corpuses.corpuscategory": Policy(
         "A catalog for everyone. Superusers manage it.",
         lambda rows, user: rows,
-        change=_administered,
+        **_ADMINISTERED,
     ),
     "corpuses.corpusfolder": Policy(
         "The corpus decides. A folder has no rights of its own.",
         discovery.parts_of_a_corpus,
-        change=_corpus_decides,
-        changeable=_changeable_with_corpus,
+        **_WITH_ITS_CORPUS,
         parents=("corpus",),
     ),
     "documents.documentanalysisrow": Policy(
@@ -453,6 +476,7 @@ POLICIES: dict[str, Policy] = {
         "or the corpus. Only its author deletes a column of an extraction schema.",
         sources.columns,
         change=sources.can_change_column,
+        changeable=sources.changeable_columns,
         parents=("fieldset",),
         own_rights=True,
     ),
@@ -493,14 +517,14 @@ POLICIES: dict[str, Policy] = {
     "notifications.notification": Policy(
         "Its recipient alone.",
         discovery.for_recipient,
-        change=_whoever_reads_it,
+        **_READERS,
         parents=("recipient",),
         asks=(),
     ),
     "research.researchreport": Policy(
         "Its creator alone, for as long as they can read everything it quotes.",
         discovery.personal_reports,
-        change=_whoever_reads_it,
+        **_READERS,
         parents=("corpus",),
         asks=(),
     ),
@@ -628,13 +652,15 @@ def visible(rows, user):
     return shown if policy is STANDARD else shown.filter(fence(rows.model, actor))
 
 
-def can(user, row, action) -> bool:
+def can(user, row, action, *, readable: bool = False) -> bool:
     """Whether ``user`` may do ``action`` to ``row``.
 
     An unknown user may do nothing, and neither may a deactivated account.
 
     Nobody changes what they cannot read. A policy says who may change a row, and
-    the row may have closed since, with its corpus or its document.
+    the row may have closed since, with its corpus or its document. ``readable`` says
+    that somebody has just found it among the readable ones, as in ``rights``, and is for
+    any action but READ.
     """
     policy = policy_for(type(row))
     actor = resolve_user_for_user_can(user)
@@ -645,23 +671,9 @@ def can(user, row, action) -> bool:
             return False
         if action != P.READ and not policy.change(actor, row, action):
             return False
+        if readable:
+            return True
         return policy.read(actor, row) if policy.read else _is_listed(actor, row)
-
-
-@deciding()
-def can_change(user, row, action) -> bool:
-    """``can`` for any action but READ, on a row just found among the readable ones."""
-    actor = resolve_user_for_user_can(user)
-    if actor is None or is_deactivated(actor):
-        return False
-    return _rule_allows(actor, row, action)
-
-
-def _rule_allows(user, row, action) -> bool:
-    """What the rule says, unless a wall is around the row itself."""
-    if walled(user, row, action):
-        return False
-    return policy_for(type(row)).change(user, row, action)
 
 
 @deciding()
@@ -675,14 +687,9 @@ def allowed(rows, user, action):
     policy = policy_for(rows.model)
     # The standard rule asks for READ along with any other action.
     listed = rows if policy is STANDARD else visible(rows, actor)
-    if policy.changeable is not None:
-        return policy.changeable(listed, actor, action).filter(
-            fence(rows.model, actor, action)
-        )
-    loaded = list(listed)
-    load_for_checks(loaded, actor, [action])
-    held = [row.pk for row in loaded if _rule_allows(actor, row, action)]
-    return rows.filter(pk__in=held)
+    return policy.changeable(listed, actor, action).filter(
+        fence(rows.model, actor, action)
+    )
 
 
 @deciding()
@@ -710,7 +717,7 @@ def rights(
         return held | dict.fromkeys(listed, frozenset((P.READ,)))
     changes = [action for action in VERBS if action != P.READ]
     load_for_checks(shown, actor, changes)
-    # As in ``_rule_allows``. Most people are behind no wall, and most rows are alike.
+    # As in ``can``. Most people are behind no wall, and most rows are alike.
     walls = [action for action in changes if applies(actor, model, action)]
     policy = policy_for(model)
     answers: dict[Any, frozenset[P]] = {}

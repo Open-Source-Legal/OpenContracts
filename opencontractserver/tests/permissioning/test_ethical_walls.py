@@ -2,7 +2,7 @@
 
 The Django-Walls repository tests the library. These tests cover the
 integration with OpenContracts: the choke points in
-``shared/services/authorization`` (``authorized`` and ``can_access``), the
+``shared/services/authorization`` (``authorized`` and ``holds``), the
 corpus-to-document cascade, the surfaces built on them (managers, services,
 mentions, search, GraphQL), and the ``WALLS_ENFORCE_WALLS`` switch that keeps
 all of it dormant by default.

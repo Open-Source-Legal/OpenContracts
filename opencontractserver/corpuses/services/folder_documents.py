@@ -26,8 +26,9 @@ from opencontractserver.corpuses.services.corpus_documents import (
 )
 from opencontractserver.corpuses.services.paths import CorpusPathService
 from opencontractserver.shared.services.authorization import corpuses as access
-from opencontractserver.shared.services.authorization import went_without
+from opencontractserver.shared.services.authorization import may, went_without
 from opencontractserver.shared.services.base import BaseService
+from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
     from opencontractserver.corpuses.models import Corpus, CorpusFolder
@@ -85,7 +86,7 @@ class FolderDocumentService(BaseService):
         from opencontractserver.documents.models import DocumentPath
 
         # Permission check
-        if not access.can_change_contents(user, corpus):
+        if not may(user, corpus, PermissionTypes.UPDATE):
             return (
                 False,
                 "Permission denied: You do not have write access to this corpus",
@@ -232,7 +233,7 @@ class FolderDocumentService(BaseService):
         from opencontractserver.shared.utils import sanitize_corpus_filename
 
         # Permission check
-        if not access.can_change_contents(user, corpus):
+        if not may(user, corpus, PermissionTypes.UPDATE):
             return (
                 False,
                 "Permission denied: You do not have write access to this corpus",
@@ -374,7 +375,7 @@ class FolderDocumentService(BaseService):
         from opencontractserver.documents.models import Document, DocumentPath
 
         # Permission check
-        if not access.can_change_contents(user, corpus):
+        if not may(user, corpus, PermissionTypes.UPDATE):
             return 0, "Permission denied: You do not have write access to this corpus"
 
         # Validate folder belongs to corpus
@@ -556,7 +557,7 @@ class FolderDocumentService(BaseService):
         from opencontractserver.corpuses.models import CorpusFolder
         from opencontractserver.documents.models import DocumentPath
 
-        if not access.can_read_contents(user, corpus):
+        if not may(user, corpus, PermissionTypes.READ):
             return None
 
         # Use ``.first()`` rather than ``.get()``: no DB constraint guarantees a

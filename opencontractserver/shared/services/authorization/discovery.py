@@ -68,7 +68,7 @@ def personal_reports(rows, user):
 
 def agents_shown(rows, user):
     """Active agents to whoever may use them, and one that is switched off to whoever may
-    change it (``policies.py::_agent_change``), or nobody could switch it on again.
+    change it (``policies.py::_run_by_its_corpus``), or nobody could switch it on again.
 
     To use an agent, ask for ``is_active`` as well.
     """

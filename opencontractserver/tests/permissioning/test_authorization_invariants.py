@@ -498,7 +498,7 @@ class CorpusAuthorizationInvariantsTestCase(TestCase):
     def test_creator_passes_compound_perms_without_explicit_grants(self):
         """Corpus creator passes CRUD and ALL via the creator short-circuit.
 
-        The ``creator_id == user.id`` early-return in ``can_access``
+        The ``creator_id == user.id`` early-return in ``holds``
         fires BEFORE the compound-permission branches, so the corpus creator
         never needs explicit guardian CREATE/UPDATE/DELETE/COMMENT/PUBLISH/
         PERMISSION grants to satisfy ``CRUD`` or ``ALL``. This mirrors the
@@ -518,7 +518,7 @@ class CorpusAuthorizationInvariantsTestCase(TestCase):
     def test_edit_is_alias_for_update(self):
         """``PermissionTypes.EDIT`` is treated identically to ``UPDATE``.
 
-        ``can_access`` routes EDIT through the ``update_<model>``
+        ``holds`` routes EDIT through the ``update_<model>``
         guardian codename. Pinning this prevents a silent divergence if the
         alias is ever dropped.
         """
@@ -834,7 +834,7 @@ class DocumentAuthorizationInvariantsTestCase(_UserCanInvariantsMixin, TestCase)
         """Filter/check equivalence for a group-granted READ on ``Document``.
 
         ``DocumentManager.user_can`` honours group object-permissions
-        (``can_access`` asks for both). Issue #1714 closed the gap where
+        (``holds`` asks for both). Issue #1714 closed the gap where
         ``DocumentQuerySet.visible_to_user`` consulted only the *user*
         object-permission table — it now also joins
         ``documentgroupobjectpermission``. A user whose only READ grant is via

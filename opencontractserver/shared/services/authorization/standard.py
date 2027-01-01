@@ -109,7 +109,7 @@ def _without_grants(user, action):
 def authorized(model, user, action):
     """Match creator or explicit grants for ``action``. Only READ can be public.
 
-    A bundle such as CRUD takes all that is in it, as in ``can_access``. Nobody changes
+    A bundle such as CRUD takes all that is in it, as in ``holds``. Nobody changes
     what they cannot read, so any action takes READ as well.
     A public corpus also shows its label set (``shown_by_public_corpus``).
     An ethical wall overrides all of them (see ``ethical_walls.fence``), and a
@@ -155,27 +155,21 @@ def readable_rows(model, user):
     return authorized_rows(model, user, P.READ)
 
 
-def can_access(
+def holds(
     user_val: int | str | UserModel | AnonymousUser | None,
     instance: Model,
     permission: P,
 ) -> bool:
-    """``authorized`` for a loaded row."""
+    """``authorized`` for a loaded row: authorship, a grant or the public flag.
+
+    The creator and the public flag take no query where no wall applies.
+    """
     user = resolve_user_for_user_can(user_val)
     if user is None or is_deactivated(user):
         return False
     # A wall beats the public flag, authorship and every grant.
     if ethical_walls.walled(user, instance, permission):
         return False
-    return holds(user, instance, permission)
-
-
-def holds(user, instance, permission: P) -> bool:
-    """What the row itself gives to ``user``: authorship, a grant, the public flag.
-
-    ``can_access`` without the walls, for ``policies``, which has asked about them. The
-    creator and the public flag take no query.
-    """
     public = getattr(instance, "is_public", False)
     if permission == P.READ and public:
         return True

@@ -10,6 +10,7 @@ import opencontractserver
 from opencontractserver.shared.services.authorization.policies import (
     DECIDED_ELSEWHERE,
     POLICIES,
+    Policy,
     policy_for,
 )
 
@@ -44,6 +45,16 @@ def test_the_places_named_in_the_register_exist():
     for label, where in DECIDED_ELSEWHERE.items():
         for path in re.findall(r"[\w/]+/[\w/.]+", where):
             assert (ROOT / path.rstrip(".")).exists(), f"{label}: {path}"
+
+
+def test_who_changes_a_row_is_a_check_and_a_query():
+    """``can`` asks the first, ``allowed`` the second. They are compared for each model in
+    ``tests/permissioning/test_rights_of_lists.py``."""
+    defaults = Policy._field_defaults
+    for label, policy in POLICIES.items():
+        has_check = policy.change is not defaults["change"]
+        has_query = policy.changeable is not defaults["changeable"]
+        assert has_check == has_query, label
 
 
 def test_a_model_decided_elsewhere_refuses_and_says_where():

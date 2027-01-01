@@ -42,7 +42,7 @@ from .annotation_rights import allowed_by_parents
 from .annotations import copies_outside
 from .checked import checked
 from .ethical_walls import fence, walled, walled_rows
-from .standard import authorized, authorized_rows, can_access, holds, readable
+from .standard import authorized, authorized_rows, holds, readable
 
 FOLLOWS_CORPUS = (P.READ, P.UPDATE, P.EDIT)
 
@@ -144,7 +144,7 @@ def can_show(user, corpus, label_set):
         label_set is None
         or label_set.is_public
         or label_set.corpus_id == corpus.pk
-        or can_access(user, label_set, P.UPDATE)
+        or holds(user, label_set, P.UPDATE)
     )
 
 

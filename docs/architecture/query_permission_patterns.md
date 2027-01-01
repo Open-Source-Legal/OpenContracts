@@ -159,16 +159,22 @@ GraphQL type then does not filter them again by the rule for rows of any corpus.
 
 ### Names inside the authorization package
 
-Each rule is a query for many rows and a check for a loaded one.
+Each question has one name for many rows and one for a loaded row.
 `tests/permissioning/test_rights_of_lists.py` compares the two for every model.
 
-| Query | One row | What it says |
-|-------|---------|--------------|
-| `visible` | `can` | The whole rule of the model (`policies.py`) |
-| `Policy.changeable`, `changeable_…` | `Policy.change`, `can_change_…` | Who changes a row that they can read |
-| `authorized`, `authorized_rows`, `readable_rows` | `can_access`, and `holds` without the walls | Rights of the row itself: author, grants, public flag (`standard.py`) |
+| Question | Many rows | One row |
+|----------|-----------|---------|
+| May they do this? The whole rule of the model (`policies.py`) | `visible`, `allowed`, and `rights` for every action | `can` |
+| Does the row itself give it to them: author, grants, public flag (`standard.py`)? | `authorized`, `authorized_rows` (`readable`, `readable_rows` for READ) | `holds` |
+| Is it theirs, for what stays with an author (`roles.py`)? | `owned_rows` | `owns`, and `own_row` by ID |
+| Do they run this installation (`roles.py`)? | | `site_admin`, and `administers` before a write |
 
-`may` is the gate behind `require_permission` and `user_has`.
+`may` is `can` for what somebody attempts: it leaves a record of a refusal, and is behind
+`require_permission` and `user_has`. With `attempt=False` it only asks, and so does `owns`.
+
+The part of a rule that is about one model is called after that model: `can_change_…` for a
+row, `changeable_…` for many. A policy has both or neither
+(`tests/architecture/test_policy_register.py`, `test_authorization_names.py`).
 
 ## Tier-0 primitives (internal foundation)
 

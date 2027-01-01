@@ -97,7 +97,7 @@ from opencontractserver.shared.services.authorization.roles import (
     site_admin,
 )
 from opencontractserver.shared.services.authorization.standard import (
-    can_access,
+    holds,
     readable_rows,
 )
 from opencontractserver.shared.services.authorization.wall_cover import (
@@ -1023,7 +1023,7 @@ class AccountTests(PolicyCase):
             (self.owner, lambda user: owned_rows(Corpus.objects.all(), user).exists()),
             (self.owner, lambda user: can_moderate(thread, user)),
             (self.owner, lambda user: readable_rows(Corpus, user).exists()),
-            (self.owner, lambda user: can_access(user, self.corpus, P.READ)),
+            (self.owner, lambda user: holds(user, self.corpus, P.READ)),
         ):
             with self.subTest(user=user.username, role=role):
                 self.assertTrue(role(user))

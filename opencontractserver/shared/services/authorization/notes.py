@@ -3,6 +3,7 @@
 from django.db.models import Exists, OuterRef, Q
 
 from opencontractserver.annotations.models import Annotation, Note
+from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.types.enums import PermissionTypes as P
 
@@ -10,7 +11,7 @@ from . import ethical_walls
 from .annotation_rights import PARENTS
 from .annotations import copies_outside, readable_parents
 from .roles import is_creator
-from .standard import readable, readable_rows
+from .standard import authorized_rows, readable, readable_rows
 
 
 def readable_notes(user):
@@ -27,15 +28,41 @@ def note_revisions(rows, user):
     return rows.filter(note__in=Note.objects.filter(readable_notes(user)))
 
 
-def can_access_note(user, note, action):
-    """A wall around the note itself is up to ``policies``."""
-    if user.is_authenticated and is_creator(user, note):
-        # A legal hold on the document or corpus leaves READ, and nothing else.
-        return not ethical_walls.scope_walled(user, note, action, **PARENTS)
-    if action == P.READ:
-        return type(note).objects.filter(readable_notes(user), pk=note.pk).exists()
+def can_read_note(user, note):
+    """``readable_notes`` for one loaded note, which its author keeps (``_keeps``)."""
+    if _keeps(user, note, P.READ):
+        return True
+    return type(note).objects.filter(readable_notes(user), pk=note.pk).exists()
+
+
+def _keeps(user, note, action):
+    """Authors keep their notes. A legal hold on the document or corpus leaves READ, and
+    nothing else. A wall around the note itself is up to ``policies``."""
+    return (
+        user.is_authenticated
+        and is_creator(user, note)
+        and not ethical_walls.scope_walled(user, note, action, **PARENTS)
+    )
+
+
+def changeable_notes(rows, user, action):
+    """``can_change_note`` for ``rows`` that ``user`` can read, as a query."""
+    if not user.is_authenticated:
+        return rows.none()
+    mine = Q(creator=user) & ethical_walls.scope_fence(user, action, **PARENTS)
+    parents = Q(document__in=authorized_rows(Document, user, action)) & (
+        Q(corpus__isnull=True) | Q(corpus__in=authorized_rows(Corpus, user, action))
+    )
+    return rows.filter(mine | parents)
+
+
+def can_change_note(user, note, action):
+    """Any action but READ. Authors keep their notes (``_keeps``). For others the document
+    and the corpus decide."""
     if not user.is_authenticated:
         return False
+    if is_creator(user, note):
+        return _keeps(user, note, action)
     # Note writes deliberately do not inherit the corpus open-comment option.
     if note.document_id is None:
         return False

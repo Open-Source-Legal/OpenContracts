@@ -1,6 +1,6 @@
 """What only the creator may do is a change all the same, so a legal hold stops it.
 
-A hold is a wall that leaves READ. ``roles.py::owned_rows`` and ``authored`` ask for it.
+A hold is a wall that leaves READ. ``roles.py::owned_rows`` and ``owns`` ask for it.
 The last class is about two ways past a wall that forbids reading.
 """
 

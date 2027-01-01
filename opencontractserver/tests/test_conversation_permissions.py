@@ -690,7 +690,7 @@ class TestConversationGroupGrants(TestCase):
     ``ChatMessageQuerySet`` consulted only USER object-permission tables.
     Because ``user_can(READ)`` routes through ``visible_to_user`` for these
     models, a group-only READ grant was both invisible in lists AND denied by
-    ``user_can(READ)`` — even though non-READ writes (``can_access``)
+    ``user_can(READ)`` — even though non-READ writes (``holds``)
     honour the same group grant. The fix joins the group tables so filter and
     check agree (the same gap PR #1985 closed for annotations / relationships /
     extracts).

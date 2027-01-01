@@ -28,6 +28,7 @@ from django.db.models import QuerySet
 from opencontractserver.corpuses.services.paths import CorpusPathService
 from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.shared.services.authorization import corpuses as access
+from opencontractserver.shared.services.authorization import may
 from opencontractserver.shared.services.authorization.ethical_walls import walled_rows
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
@@ -322,7 +323,7 @@ class FolderCRUDService(BaseService):
         from opencontractserver.corpuses.models import CorpusFolder
 
         # Permission check
-        if not access.can_change_contents(user, corpus):
+        if not may(user, corpus, PermissionTypes.UPDATE):
             return None, WRITE_DENIED
 
         # Validate parent belongs to same corpus
@@ -823,7 +824,7 @@ class FolderCRUDService(BaseService):
         """The folder at ``path``, made with its parents if need be, and an error or ""."""
         from opencontractserver.corpuses.models import CorpusFolder
 
-        if not access.can_change_contents(user, corpus):
+        if not may(user, corpus, PermissionTypes.UPDATE):
             return None, WRITE_DENIED
         folder = None
         with transaction.atomic():
@@ -887,7 +888,7 @@ class FolderCRUDService(BaseService):
         from opencontractserver.corpuses.models import CorpusFolder
 
         # Permission check
-        if not access.can_change_contents(user, corpus):
+        if not may(user, corpus, PermissionTypes.UPDATE):
             return {}, 0, 0, WRITE_DENIED
 
         if not folder_paths:
