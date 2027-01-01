@@ -79,7 +79,7 @@ starting the new one. The old release cannot delete users or annotations once th
 it expects are gone.
 
 ```bash
-docker compose -f production.yml down
+docker compose -f production.yml stop
 docker compose -f production.yml --profile migrate up migrate
 ```
 
