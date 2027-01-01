@@ -572,6 +572,7 @@ def takes_grants(model) -> bool:
     Only a model whose rule counts grants has the tables that hold them
     (``tests/permissioning/test_unread_grants.py``).
     """
+    policy_for(model)  # Refuses a model that nobody decided on.
     return grant_table(model) is not None
 
 

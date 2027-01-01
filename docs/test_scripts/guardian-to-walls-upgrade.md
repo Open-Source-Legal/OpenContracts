@@ -52,7 +52,10 @@ automated version, on tables made by hand, is
        transaction.set_rollback(True)
    print('bob can be deleted')"
    ```
-4. Roll back, and delete with the old code (undo it, as in step 3):
+4. Run the `migrate` commands under "To 4.0.0" in
+   [`django_walls.md`](../permissioning/django_walls.md#to-400), which bring back tables
+   that the old code needs. Then roll back, and delete with the old code (undo it, as in
+   step 3):
    ```bash
    python manage.py migrate walls zero
    ```

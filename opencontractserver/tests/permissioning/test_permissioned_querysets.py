@@ -952,16 +952,13 @@ class GrantsOfAPageTest(TestCase):
         self.assertEqual(small, large)
 
     def test_the_order_of_the_flags_does_not_matter(self):
-        """A note takes no grants of its own any more. Old ones are still listed."""
-        note = Note.objects.create(title="N", document=self.docs[0], creator=self.owner)
-        assign_perm("read_note", self.viewer, note)
         answers = []
         for flags in (
             "myPermissions objectSharedWith",
             "objectSharedWith myPermissions",
         ):
-            data, _ = self.ask("{ notes { edges { node { %s } } } }" % flags)
-            answers.append(data["notes"]["edges"][0]["node"])
+            data, _ = self.ask("{ documents { edges { node { %s } } } }" % flags)
+            answers.append(data["documents"]["edges"][0]["node"])
         self.assertEqual(answers[0], answers[1])
         self.assertTrue(answers[0]["objectSharedWith"])
 

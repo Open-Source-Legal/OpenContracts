@@ -23,7 +23,11 @@ from opencontractserver.annotations.models import (
 from opencontractserver.shared.admin import GuardedModelAdmin
 from opencontractserver.shared.services.authorization.actions import VERBS
 from opencontractserver.shared.services.authorization.explain import explain_access
-from opencontractserver.shared.services.authorization.policies import can, takes_grants
+from opencontractserver.shared.services.authorization.policies import (
+    POLICIES,
+    can,
+    takes_grants,
+)
 from opencontractserver.shared.services.authorization.standard import grant_table
 from opencontractserver.tests.helpers import execute_as
 from opencontractserver.tests.permissioning.test_policies import PolicyCase
@@ -81,6 +85,12 @@ class UnreadGrantTests(PolicyCase):
             label for label, row in self.rows.items() if takes_grants(type(row))
         }
         self.assertEqual(counting, expected)
+
+    def test_only_models_with_a_rule_have_grant_tables(self):
+        """``test_the_table_says_which_grants_count`` looks at no others."""
+        for model in apps.get_models():
+            if grant_table(model) is not None:
+                self.assertIn(model._meta.label_lower, POLICIES)
 
     def test_the_admin_site_offers_grants_only_where_they_count(self):
         for model, page in admin.site._registry.items():
