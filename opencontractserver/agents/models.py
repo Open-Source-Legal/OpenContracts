@@ -208,18 +208,6 @@ class AgentConfiguration(BaseOCModel):
         super().save(*args, **kwargs)
 
 
-class AgentConfigurationUserObjectPermission(UserObjectPermissionBase):
-    """Permissions for AgentConfiguration objects at the user level."""
-
-    content_object = models.ForeignKey("AgentConfiguration", on_delete=models.CASCADE)
-
-
-class AgentConfigurationGroupObjectPermission(GroupObjectPermissionBase):
-    """Permissions for AgentConfiguration objects at the group level."""
-
-    content_object = models.ForeignKey("AgentConfiguration", on_delete=models.CASCADE)
-
-
 # --------------------------------------------------------------------------- #
 # AgentActionResult - Stores results from agent-based corpus actions
 # --------------------------------------------------------------------------- #

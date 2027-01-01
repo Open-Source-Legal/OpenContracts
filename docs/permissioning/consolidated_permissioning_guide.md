@@ -565,10 +565,10 @@ that a service has just returned for this user, or add `ethical_walls.py::scope_
 1. Base its manager on `BaseVisibilityManager` and the model on `InstanceUserCanMixin`
    (`BaseOCModel` has it). That gives it creator and public flag. Grants also need the
    two tables next to the model, as in `CorpusUserObjectPermission` and
-   `CorpusGroupObjectPermission`. Without them a grant has no effect.
-2. Add an entry to `POLICIES`, with `STANDARD` if that is the rule, and
-   `grants=False` if grants on the row itself give nothing. Without `change` nobody changes
-   its rows. Name in `asks` the fields whose rights that function asks about, so that a page
+   `CorpusGroupObjectPermission`. Without them a grant has no effect. Leave them out if the
+   rule of the model does not read grants.
+2. Add an entry to `POLICIES`, with `STANDARD` if that is the rule. Without `change` nobody
+   changes its rows. Name in `asks` the fields whose rights that function asks about, so that a page
    loads them at once. If a service decides instead,
    or nobody ever asks for a row, say so in `DECIDED_ELSEWHERE` next to it;
    `tests/architecture/test_policy_register.py` fails for a model in neither. Do not override
@@ -586,8 +586,9 @@ Write grants with `utils/permissioning.py::set_permissions_for_obj_to_user`. It
 **replaces** the grants of that user on that object, in one transaction, and discards
 what has been remembered. The admin forms and changes to group membership do the same.
 For a model whose rule reads no grants, such as an annotation or a label, it writes
-nothing (`policies.py::takes_grants`). `python manage.py remove_unread_grants` deletes
-what earlier versions wrote there.
+nothing (`policies.py::takes_grants`), because such a model has no grant tables.
+`python manage.py remove_unread_grants` deletes what earlier versions wrote to the generic
+tables.
 Make direct writes to the grant tables inside
 `shared/grant_cache.py::permission_grant_change`.
 After changing the creator or the public flag of a loaded row, load it again before you

@@ -528,22 +528,6 @@ class Assignment(django.db.models.Model):
         return super().save(*args, **kwargs)
 
 
-# Model for Django Walls permissions.
-class AssignmentUserObjectPermission(UserObjectPermissionBase):
-    content_object = django.db.models.ForeignKey(
-        "Assignment", on_delete=django.db.models.CASCADE
-    )
-    # enabled = False
-
-
-# Model for Django Walls permissions.
-class AssignmentGroupObjectPermission(GroupObjectPermissionBase):
-    content_object = django.db.models.ForeignKey(
-        "Assignment", on_delete=django.db.models.CASCADE
-    )
-    # enabled = False
-
-
 # Can't use lambdas in migrations, sadly, so need to wrap underlying function
 def calculate_export_filename(instance: "UserExport", filename: str) -> str:
     return calc_oc_file_path(

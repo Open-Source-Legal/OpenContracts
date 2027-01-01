@@ -2125,22 +2125,6 @@ class CorpusFolder(InstanceUserCanMixin, TreeNode):
         return f"{self.corpus.title}/{self.get_path()}"
 
 
-class CorpusFolderUserObjectPermission(UserObjectPermissionBase):
-    """Walls permission model for per-user folder permissions."""
-
-    content_object = django.db.models.ForeignKey(
-        "CorpusFolder", on_delete=django.db.models.CASCADE
-    )
-
-
-class CorpusFolderGroupObjectPermission(GroupObjectPermissionBase):
-    """Walls permission model for per-group folder permissions."""
-
-    content_object = django.db.models.ForeignKey(
-        "CorpusFolder", on_delete=django.db.models.CASCADE
-    )
-
-
 # --------------------------------------------------------------------------- #
 # Corpus Action Execution Trail
 # --------------------------------------------------------------------------- #

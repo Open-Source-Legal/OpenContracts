@@ -1,32 +1,25 @@
 """Delete stored grants that no access rule reads.
 
-Imports used to write up to seven grants for each annotation, relationship and label.
-Those rows change nothing about access. The ones in the generic grant tables also
-stayed behind when their object was deleted.
+Access checks look in a model's own grant tables only, so a generic grant changes nothing.
+Imports used to write up to seven for each relationship and label, and those stayed behind
+when their object was deleted.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterator
 
-from django.apps import apps
 from django.contrib.contenttypes.models import ContentType
 from django.core.management.base import BaseCommand
 from django.db.models import QuerySet
 from walls.models import GroupObjectPermission, UserObjectPermission
 
 from opencontractserver.constants.permissioning import UNREAD_GRANT_BATCH_SIZE
-from opencontractserver.shared.grant_cache import grant_table
-from opencontractserver.shared.services.authorization.policies import (
-    POLICIES,
-    takes_grants,
-)
 
 
 def unread_grants() -> Iterator[tuple[str, QuerySet]]:
     """The grants that no rule reads, by model and table.
 
-    Access checks look in a model's own tables only, so a generic grant is never read.
     Those of other installed packages are left alone. Those of a model that no longer
     exists are not.
     """
@@ -36,14 +29,6 @@ def unread_grants() -> Iterator[tuple[str, QuerySet]]:
             for generic in (UserObjectPermission, GroupObjectPermission):
                 rows = generic.objects.filter(content_type=kind)
                 yield f"{kind.app_label}.{kind.model}", rows
-    for label in sorted(POLICIES):
-        model = apps.get_model(label)
-        if takes_grants(model):
-            continue
-        for groups in (False, True):
-            table = grant_table(model, groups=groups)
-            if table is not None:
-                yield label, table.objects.all()
 
 
 def delete_in_batches(rows: QuerySet) -> int:

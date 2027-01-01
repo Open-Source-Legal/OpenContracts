@@ -124,6 +124,8 @@ def persist_grounded_spans(
 # Reverse relations a grounding row owns: they go with it, so they do not
 # keep it alive. Any other reference (a chat or research citation, a note, a
 # relationship endpoint, a reference edge, a cell) means someone relies on it.
+# The grants exist only for ``annotations.0107``, which passes a model from before
+# ``annotations.0113`` dropped their tables.
 _GROUNDING_ROW_OWNED_RELATIONS = frozenset(
     {
         "annotationgroupobjectpermission",

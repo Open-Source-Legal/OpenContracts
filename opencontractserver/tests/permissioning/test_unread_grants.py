@@ -51,12 +51,8 @@ def grant_everything(user, row) -> None:
 
 
 def unread_rows() -> int:
-    tables = [UserObjectPermission, GroupObjectPermission]
-    for label in POLICIES:
-        model = apps.get_model(label)
-        if not takes_grants(model):
-            tables += [grant_table(model), grant_table(model, groups=True)]
-    return sum(table._default_manager.count() for table in tables if table is not None)
+    """Those in the generic tables. Only what takes grants has tables of its own."""
+    return UserObjectPermission.objects.count() + GroupObjectPermission.objects.count()
 
 
 class UnreadGrantTests(PolicyCase):
@@ -85,11 +81,16 @@ class UnreadGrantTests(PolicyCase):
                 if self.rights(label) != before:
                     counting.add(label)
                 transaction.set_rollback(True)
-        # An agent of a corpus answers for the corpus. One without a corpus is granted.
         expected = {
             label for label, row in self.rows.items() if takes_grants(type(row))
         }
-        self.assertEqual(counting, expected - {"agents.agentconfiguration"})
+        self.assertEqual(counting, expected)
+
+    def test_only_models_with_a_rule_have_grant_tables(self):
+        """``test_the_table_says_which_grants_count`` looks at no others."""
+        for model in apps.get_models():
+            if grant_table(model) is not None:
+                self.assertIn(model._meta.label_lower, POLICIES)
 
     def test_the_admin_site_offers_grants_only_where_they_count(self):
         for model, page in admin.site._registry.items():

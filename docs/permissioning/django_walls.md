@@ -48,7 +48,8 @@ Three things made it worth replacing:
   `django-walls` in place of django-guardian.
 - The 64 permission tables are untouched. The Walls base classes have the same
   fields and constraints as guardian's, so `makemigrations` reports nothing for
-  them.
+  them. The release after 4.0.0 drops the 18 that no access rule reads
+  (migrations `drop_unread_grant_tables` in six apps).
 - `walls.0001` creates the Walls tables. `walls.0002` copies any rows from
   guardian's two generic tables. No OpenContracts access rule reads these
   generic grants. `python manage.py remove_unread_grants` deletes the
@@ -73,9 +74,12 @@ Three things made it worth replacing:
 
 ## Upgrading an existing install
 
-Back up the database and run migrations before starting the new release.
+Back up the database, stop the old release with its workers, and run migrations before
+starting the new one. The old release cannot delete users or annotations once the tables
+it expects are gone.
 
 ```bash
+docker compose -f production.yml stop
 docker compose -f production.yml --profile migrate up migrate
 ```
 
@@ -100,11 +104,34 @@ screen asks for them.
 
 ### Rolling back
 
-#### To an earlier release that uses Walls
+#### To 4.0.0
 
-Redeploy the earlier release with the Walls tables in place. Leave
-`corpuses.0064` applied so deletes still work. **Do not run `migrate walls zero`.**
-It would delete the ethical walls that restrict access and their audit history.
+4.0.0 expects 18 grant tables that the next release drops, and does not know who issued an
+upload token. Left like that, it cannot delete users, groups, corpuses with documents,
+annotations, notes, folders or agents. Stop the application, back up the database, and run
+this with the newer release's image before you deploy 4.0.0:
+
+```bash
+docker compose -f production.yml run --rm django sh -ec '
+  python manage.py migrate worker_uploads 0009
+  python manage.py migrate users 0036
+  python manage.py migrate documents 0049
+  python manage.py migrate corpuses 0066
+  python manage.py migrate annotations 0112
+  python manage.py migrate conversations 0020
+  python manage.py migrate agents 0021
+'
+```
+
+- The numbers are for the release right after 4.0.0. From a later one these commands also
+  reverse whatever came on top, so read `python manage.py showmigrations` first.
+- The tables come back empty. That changes nobody's access: 4.0.0 only lists such grants in
+  `objectSharedWith`. Who issued an upload token is lost.
+- **Do not run `migrate walls zero`.** It would delete the ethical walls that restrict
+  access and their audit history. Leave `corpuses.0064` applied so deletes still work.
+
+3.1.1 cannot run on an upgraded database, so no procedure here leads back to it. Restore the
+backup instead ([release notes](../releases/v4.0.0.md#migrations-that-cannot-be-undone)).
 
 #### To a release that uses django-guardian
 
@@ -114,8 +141,10 @@ Walls audit trail.** Guardian cannot enforce those restrictions. Stop the
 application, back up the database, and ensure any required access restrictions
 will still be enforced before reopening access.
 
-Run the following command with the current Walls release's image before
-deploying the guardian release.
+First run the commands under [To 4.0.0](#to-400), because guardian releases need the same
+tables. In this order only: after `walls zero` they would migrate forward again. Then run
+the following command with the current Walls release's image before deploying the guardian
+release.
 
 ```bash
 docker compose -f production.yml run --rm django python manage.py migrate walls zero

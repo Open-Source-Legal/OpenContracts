@@ -1508,22 +1508,6 @@ class AnnotationVersionDecision(django.db.models.Model):
         ]
 
 
-# Model for Django Walls permissions.
-class AnnotationUserObjectPermission(UserObjectPermissionBase):
-    content_object = django.db.models.ForeignKey(
-        "Annotation", on_delete=django.db.models.CASCADE
-    )
-    # enabled = False
-
-
-# Model for Django Walls permissions.
-class AnnotationGroupObjectPermission(GroupObjectPermissionBase):
-    content_object = django.db.models.ForeignKey(
-        "Annotation", on_delete=django.db.models.CASCADE
-    )
-    # enabled = False
-
-
 def calculate_labelset_icon_path(instance: LabelSet, filename: str) -> str:
     return calc_oc_file_path(
         instance, filename, f"user_{instance.creator.id}/labelsets/icons/{uuid.uuid4()}"
@@ -1882,20 +1866,6 @@ class Note(BaseOCModel, HasEmbeddingMixin):
             ),
         ]
         ordering = ("created",)
-
-
-# Model for Django Walls permissions
-class NoteUserObjectPermission(UserObjectPermissionBase):
-    content_object = django.db.models.ForeignKey(
-        "Note", on_delete=django.db.models.CASCADE
-    )
-
-
-# Model for Django Walls permissions
-class NoteGroupObjectPermission(GroupObjectPermissionBase):
-    content_object = django.db.models.ForeignKey(
-        "Note", on_delete=django.db.models.CASCADE
-    )
 
 
 class NoteRevision(django.db.models.Model):
