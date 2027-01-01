@@ -110,11 +110,6 @@ CHANGES = (
         'removeRelationships(relationshipIds: ["{id}"])',
     ),
     Change(
-        "annotations.relationship",
-        P.UPDATE,
-        'updateRelationship(relationshipId: "{id}", addSourceIds: ["{annotation}"])',
-    ),
-    Change(
         "annotations.annotation",
         P.DELETE,
         'removeDocTypeAnnotation(annotationId: "{id}")',
@@ -258,6 +253,15 @@ CALLS = (
         f'addRelationship({_PLACE}, relationshipLabelId: "{{relationship_label}}", '
         'sourceIds: ["{annotation}"], targetIds: ["{annotation}"])',
         _MAY_WRITE,
+    ),
+    Call(
+        'updateRelationship(relationshipId: "{relationship}", '
+        'addSourceIds: ["{annotation}"])',
+        {
+            "relationship": (P.UPDATE,),
+            "corpus": (P.READ, P.UPDATE),
+            "document": (P.READ, P.UPDATE),
+        },
     ),
     Call(
         'updateRelationships(relationships: [{{id: "{relationship}", '
@@ -640,11 +644,7 @@ class MutationsFollowChecksTests(PolicyCase):
             row = rows[change.label]
             named = rows[change.names or change.label]
             kind = type(named).__name__.removesuffix("s")
-            annotation = self.rows["annotations.annotation"]
-            call = change.call.format(
-                id=to_global_id(f"{kind}Type", named.pk),
-                annotation=to_global_id("AnnotationType", annotation.pk),
-            )
+            call = change.call.format(id=to_global_id(f"{kind}Type", named.pk))
             permitted = permission(row, change.action)
             assert permitted, change
             with self.subTest(call=change.call):
