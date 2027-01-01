@@ -8,7 +8,8 @@ where users reach them that way, through GraphQL, MCP or a task.
 | To test | Start from |
 | --- | --- |
 | The rule of a model | `test_policies.py`. Add a row to `build_rows`; it is checked for every kind of user, public, private and behind a wall |
-| That a list and a check agree | `test_authorization_invariants.py` |
+| That a list and a check agree | `test_authorization_invariants.py`, and `test_random_worlds.py` for combinations that nobody wrote down. After changing a rule, run that with `RANDOM_WORLDS=200` |
+| What a delete or a copy does to other rows | `test_rows_that_go_along.py`, and `test_deletion.py` for legal holds |
 | A GraphQL answer for one user | `opencontractserver/tests/helpers.py::execute_as` |
 | A mutation | `test_mutations_follow_checks.py`. Add it to `CHANGES`, to `CALLS` with the rights that it takes, or to `RESERVED`. If it needs more around it, name the module that runs it as somebody who may and as somebody who may not in `TESTED_IN` |
 | A field of a model's type that has no resolver | `test_plain_fields.py` |

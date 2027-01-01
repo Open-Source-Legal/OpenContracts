@@ -277,7 +277,12 @@ class ReplaceTests(ReplacementCase):
         document = Document.objects.get(pk=result["document_ids"][0])
         self.assertEqual((document.custom_meta or {})["status"], "CURRENT")
 
+    def make_editor_an_authority_administrator(self):
+        """Only such a person changes links between authorities. It opens no documents."""
+        User.objects.filter(pk=self.editor.pk).update(is_superuser=True)
+
     def test_a_refused_section_keeps_its_relationships(self):
+        self.make_editor_an_authority_administrator()
         first, second = "dgcl:1", "dgcl:2"
         for user, text, targets, refused, kept in (
             (self.editor, "Old", [first], [], {first}),
@@ -296,6 +301,8 @@ class ReplaceTests(ReplacementCase):
         self.assertEqual(result["documents_skipped"], 1)
 
     def test_relationships_from_elsewhere_stay_with_what_is_unchanged(self):
+        self.make_editor_an_authority_administrator()
+
         def record(user, text):
             return self.import_record(user, 145, text)
 

@@ -119,6 +119,8 @@ def _clone_fieldset_for_iteration(
 
     ``column_overrides`` maps source-column global ids to a dict of fields
     to override on the cloned column (e.g. updated query/instructions/output_type).
+
+    The copy is the user's own, so it leaves out what a wall keeps them from reading.
     """
     new_fieldset = Fieldset.objects.create(
         name=f"{source_fieldset.name} (iteration)",
@@ -139,7 +141,8 @@ def _clone_fieldset_for_iteration(
                 # with un-overridden clones rather than 500.
                 continue
 
-    for column in source_fieldset.columns.all():
+    shown = BaseService.filter_visible(Column, user)
+    for column in shown.filter(fieldset=source_fieldset).order_by("pk"):
         overrides = overrides_by_pk.get(column.pk, {})
         clone = Column.objects.create(
             fieldset=new_fieldset,

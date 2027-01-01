@@ -232,6 +232,7 @@ public notes only. Writing one in a corpus takes what an annotation takes there,
 CREATE on the document without a corpus, in the app and through an agent
 (`NoteService.create_note`). In the app only the author edits a note. Deleting it, and
 changing it through an agent, also works with the right on the document and the corpus.
+The answers to a note stay when it is deleted, because they belong to whoever wrote them.
 
 Feedback can be read by whoever can read the annotation. Only its author, or a grant,
 changes it. All copies of a file share its parser output, and feedback on a
@@ -282,7 +283,7 @@ Labels that are later added to or removed from the default set don't change the 
 started from it. A label itself is shared, so a new name or color shows everywhere.
 
 Renaming or deleting a label is for its creator, and only if they may change every label
-set and row that carries it
+set and row that carries it. Deleting it also stops at a wall around one of these rows
 ([`label_service.py`](../../opencontractserver/annotations/services/label_service.py)).
 Nobody changes one that is read-only. `myPermissions` of a label says whose it is. Where it
 is in use is asked when it changes.
@@ -489,6 +490,12 @@ on every call, and an editor can add or remove only members they can see. See
 [Corpus groups](../features/corpus_groups.md).
 
 **Categories** are for everyone. Superusers manage them.
+
+**Links between authorities** (`AuthorityRelationship`) belong to the installation. Whoever
+imports the text of an authority may add some. Only an authority administrator
+(`roles.py::is_authority_admin`) changes or removes one, and that goes for the owner of a
+corpus that a worker pushes sections into as well
+(`authorities.py::AuthorityCorpusBootstrapper._sync_relationships`).
 
 ## Retrieval scope
 

@@ -79,6 +79,8 @@ class LabelService(BaseService):
                 if result.value is None:
                     return ServiceResult.failure(result.error)
                 labels.append(result.value)
+            if kept := cls.require_all_deletable(labels, user):
+                return ServiceResult.failure(kept)
             for label in labels:
                 cls.log_action("Deleted", label, user)
                 label.delete()

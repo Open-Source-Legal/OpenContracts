@@ -25,8 +25,8 @@ def _cascade(model, path=(), above=()):
     """``(child, lookup)`` for all models whose rows go with those of ``model``.
 
     ``lookup`` leads from the child to the row that is deleted. A model is not followed
-    into itself: a reply or a subfolder is about the same matter as its parent. The rows
-    that say which documents a run was given are among them.
+    into itself: what is below a row is about the same matter (``_with_those_above``). The
+    rows that say which documents a run was given are among them.
     """
     relation: Any
     for relation in get_candidate_relations_to_delete(model._meta):
@@ -42,6 +42,44 @@ def _cascade(model, path=(), above=()):
 _POINTERS = {
     "annotations.CorpusReference": {"target_document", "target_corpus"},
 }
+
+
+# Models whose rows go with others of the same model, and who looks after that.
+# ``_with_those_above`` does so for the rest.
+TREES_OF_A_SERVICE = {
+    "corpuses.CorpusFolder": "corpuses/services/folders.py and lifecycle.py ask about "
+    "each folder below (corpuses.py::folder_that_has_to_stay).",
+    "documents.Document": "Later versions. DocumentService.delete_documents asks about "
+    "each of them, and only the last one gets into the trash.",
+    "documents.DocumentPath": "The history of a path, which goes with its document.",
+}
+
+
+@lru_cache(maxsize=None)
+def _tree_field(label: str) -> str | None:
+    """The field that leads to the row above, if rows of this model go with that one."""
+    model = apps.get_model(label)
+    fields = [
+        field.name
+        for field in model._meta.concrete_fields
+        if field.related_model is model and field.remote_field.on_delete is CASCADE
+    ]
+    if not fields or label in TREES_OF_A_SERVICE:
+        return None
+    (name,) = fields
+    return name
+
+
+def _with_those_above(rows):
+    """The IDs of ``rows``, and of every row that takes one of them along because it is
+    further up in the same tree."""
+    model, field = rows.model, _tree_field(rows.model._meta.label)
+    found = new = set(rows.values_list("pk", flat=True))
+    while field and new:
+        above = model._base_manager.filter(pk__in=new, **{f"{field}__isnull": False})
+        new = set(above.values_list(f"{field}_id", flat=True)) - found
+        found = found | new
+    return found
 
 
 @lru_cache(maxsize=None)
@@ -71,25 +109,36 @@ def reaching_a_hold(user, rows):
     record of something that has to stay, or ``None``.
 
     That is anything about a document or a corpus that a wall keeps ``user`` from
-    deleting, and any row whose own deletion a wall names. A legal hold keeps everyone
-    from it. No query while walls do not apply, and no more of them for more rows.
+    deleting, and any row whose own deletion a wall names, also one below another. A legal
+    hold keeps everyone from it. No query while walls do not apply, and no more of them for
+    more rows.
     """
 
     def kept(child, matters):
         for field, matter in matters:
             if ethical_walls.applies(user, matter, P.DELETE):
-                yield field, ethical_walls.walled_rows(matter, user, P.DELETE)
+                closed = ethical_walls.walled_rows(matter, user, P.DELETE)
+                yield field, closed.values("pk")
         if ethical_walls.is_named(user, child, P.DELETE):
-            yield "pk", ethical_walls.walled_rows(child, user, P.DELETE)
+            yield "pk", named(child)
+
+    def named(model):
+        closed = ethical_walls.walled_rows(model, user, P.DELETE)
+        if _tree_field(model._meta.label):
+            return _with_those_above(closed)
+        return closed.values("pk")
 
     by_pk = {row.pk: row for row in rows}
     if not by_pk:
         return None
-    label = next(iter(by_pk.values()))._meta.label
-    for child, lookup, matters in cascade_of(label):
+    model = type(next(iter(by_pk.values())))
+    if _tree_field(model._meta.label) and ethical_walls.is_named(user, model, P.DELETE):
+        for pk in named(model) & by_pk.keys():
+            return by_pk[pk]
+    for child, lookup, matters in cascade_of(model._meta.label):
         for field, closed in kept(child, matters):
             records = child._base_manager.filter(
-                **{f"{lookup}__in": list(by_pk), f"{field}__in": closed.values("pk")}
+                **{f"{lookup}__in": list(by_pk), f"{field}__in": closed}
             )
             pk = records.values_list(lookup, flat=True).first()
             if pk is not None:

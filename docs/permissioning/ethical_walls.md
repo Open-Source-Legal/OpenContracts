@@ -117,6 +117,10 @@ document that is linked to it. The same goes for anyone whom a screen keeps from
 document. A citation belongs to the text that cites, so it keeps nothing. Deletions that
 the system makes by itself and those in the Django admin are not checked.
 
+A hold on a single annotation also keeps those above it, and a label that one of these
+carries: deleting either would delete it. A label stays as well while a screen keeps its
+author from a row that carries it (`labels.py::label_reaches_beyond`).
+
 People cannot trash, move or rename a document that they are walled off from. Emptying the
 corpus, or deleting a folder with its contents, still trashes it with the rest. It can
 be restored.
