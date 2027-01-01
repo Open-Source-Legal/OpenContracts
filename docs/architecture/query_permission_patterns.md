@@ -185,7 +185,7 @@ which gives the arguments. Refused reads are in the audit trail only.
 | `corpuses` | `services/folder_documents.py` (`FolderDocumentService`) | `move_document_to_folder`, `get_document_folder` |
 | `corpuses` | `services/lifecycle.py` (`DocumentLifecycleService`) | `get_deleted_documents`, `soft_delete_document`, `restore_document`, `permanently_delete_document`, `empty_trash` |
 | `corpuses` | `services/paths.py` (`CorpusPathService`) | `DocumentPath` disambiguation internals |
-| `documents` | `document_service.py` (`DocumentService`) | `create_document`, `check_user_upload_quota`, `validate_file_type` |
+| `documents` | `document_service.py` (`DocumentService`) | `create_document`, `change_creator`, `check_user_upload_quota`, `validate_file_type` |
 | `documents` | `services/actions.py` (`DocumentActionsService`) | `get_document_actions` |
 | `documents` | `services/addresses.py` (`DocumentAddressService`) | `resolve` (the one lookup by the slugs in a document's URL; never look a document up by its slug alone) |
 | `documents` | `services/relationships.py` (`DocumentRelationshipService`) | `get_visible_relationships`, `get_relationships_for_document`, `get_relationship_counts_by_document`, `user_has_permission` |

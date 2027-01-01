@@ -2,6 +2,7 @@ from django.contrib import admin
 from django.db.models import Count
 
 from opencontractserver.annotations.models import Embedding
+from opencontractserver.documents.document_service import DocumentService
 from opencontractserver.documents.models import (
     Document,
     DocumentAnalysisRow,
@@ -54,7 +55,24 @@ class DocumentAdmin(GuardedModelAdmin):
     list_filter = ("is_public", "created", "modified", "page_count")
     raw_id_fields = ("creator",)
     date_hierarchy = "created"
+    creator_help = (
+        "Changing this moves every version that belongs to the current creator, and "
+        "takes back what they were granted on any version. Copies in other corpuses "
+        "stay as they are."
+    )
     inlines = [DocumentEmbeddingInline]
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        """A document that is not processed yet has no dates for that, and can be saved."""
+        field = super().formfield_for_dbfield(db_field, request, **kwargs)
+        if field is not None and db_field.null:
+            field.required = False
+        return field
+
+    def save_model(self, request, obj, form, change):
+        if change and "creator" in form.changed_data:
+            DocumentService.change_creator(obj, obj.creator)
+        super().save_model(request, obj, form, change)
 
     def get_queryset(self, request):
         """
