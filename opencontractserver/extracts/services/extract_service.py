@@ -229,25 +229,18 @@ class ExtractService(BaseService):
         else:
             qs = qs.filter(document__in=extract.documents.values("pk"))
 
-        # Optimize query
-        qs = (
-            qs.annotate(
-                _column_visible=Exists(
-                    cls.filter_visible(Column, user).filter(pk=OuterRef("column_id"))
-                )
+        return qs.annotate(
+            _column_visible=Exists(
+                cls.filter_visible(Column, user).filter(pk=OuterRef("column_id"))
             )
-            .select_related(
-                "extract",
-                "column",
-                "column__fieldset",
-                "document",
-                "approved_by",
-                "rejected_by",
-            )
-            .distinct()
+        ).select_related(
+            "extract",
+            "column",
+            "column__fieldset",
+            "document",
+            "approved_by",
+            "rejected_by",
         )
-
-        return qs
 
     @classmethod
     def get_visible_documents(cls, extract: "Extract", user) -> QuerySet:

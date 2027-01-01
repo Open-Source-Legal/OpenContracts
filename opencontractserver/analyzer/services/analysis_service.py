@@ -70,13 +70,9 @@ class AnalysisService(BaseService):
             corpus_id: Optional corpus ID to scope the query
         """
         qs = analysis_details(user, corpus_id)
-        qs = (
-            qs.select_related("analyzer", "analyzed_corpus", "creator")
-            .prefetch_related("analyzed_documents")
-            .distinct()
-        )
-
-        return qs
+        return qs.select_related(
+            "analyzer", "analyzed_corpus", "creator"
+        ).prefetch_related("analyzed_documents")
 
     @classmethod
     def get_analysis_annotations(
@@ -103,11 +99,6 @@ class AnalysisService(BaseService):
             document__in=documents,
         )
 
-        # Optimize query
-        qs = (
-            qs.select_related("annotation_label", "document", "corpus", "creator")
-            .prefetch_related(UserFeedbackService.prefetch_visible(user))
-            .distinct()
-        )
-
-        return qs
+        return qs.select_related(
+            "annotation_label", "document", "corpus", "creator"
+        ).prefetch_related(UserFeedbackService.prefetch_visible(user))

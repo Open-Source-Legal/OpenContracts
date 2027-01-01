@@ -76,7 +76,8 @@ def labelled_from_set(user: Any, label_set_id: str) -> Q:
     named = BaseService.filter_visible(LabelSet, user).filter(
         pk=from_global_id(label_set_id)[1]
     )
-    return Q(annotation_label__included_in_labelset__in=named)
+    labels = AnnotationLabel.objects.filter(included_in_labelset__in=named)
+    return Q(annotation_label__in=labels)
 
 
 class TextInFilter(django_filters.BaseInFilter, django_filters.CharFilter):

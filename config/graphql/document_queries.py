@@ -511,7 +511,7 @@ def _resolve_Query_document_relationships(root, info, **kwargs):
             corpus_id=corpus_pk,
         )
 
-    return queryset.distinct().order_by("-created")
+    return queryset.order_by("-created")
 
 
 def q_document_relationships(
@@ -644,7 +644,7 @@ def _resolve_Query_bulk_doc_relationships(root, info, document_id, **kwargs):
     if relationship_type:
         queryset = queryset.filter(relationship_type=relationship_type)
 
-    return queryset.distinct().order_by("-created")
+    return queryset.order_by("-created")
 
 
 def q_bulk_doc_relationships(

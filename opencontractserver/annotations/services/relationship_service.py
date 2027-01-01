@@ -4,6 +4,8 @@ from typing import Optional
 
 from django.db.models import (
     Count,
+    Exists,
+    OuterRef,
     Prefetch,
     Q,
     QuerySet,
@@ -24,6 +26,16 @@ from opencontractserver.shared.services.authorization.sources import (
     extract_annotation_ids,
     source_visible,
 )
+
+
+def _links(field: str, annotations: QuerySet) -> Q:
+    """Relationships with one of ``annotations`` at this end, each of them once."""
+    from opencontractserver.annotations.models import Relationship
+
+    ends = getattr(Relationship, field).through.objects.filter(
+        relationship_id=OuterRef("pk"), annotation__in=annotations.values("pk")
+    )
+    return Q(Exists(ends))
 
 
 class RelationshipService(BaseService):
@@ -103,25 +115,19 @@ class RelationshipService(BaseService):
         if pages:
             on_pages = visible_annotations.filter(page__in=pages)
             qs = qs.filter(
-                Q(source_annotations__in=on_pages) | Q(target_annotations__in=on_pages)
-            ).distinct()
+                _links("source_annotations", on_pages)
+                | _links("target_annotations", on_pages)
+            )
 
         if extract_id is not None:
-            datacell_annotation_ids = visible_annotations.filter(
+            quoted = visible_annotations.filter(
                 pk__in=extract_annotation_ids(user, extract_id, document_id)
-            ).values("pk")
-            if strict_extract_mode:
-                # Both source and target must be in extract
-                qs = qs.filter(
-                    source_annotations__id__in=datacell_annotation_ids,
-                    target_annotations__id__in=datacell_annotation_ids,
-                )
-            else:
-                # Either source or target in extract
-                qs = qs.filter(
-                    Q(source_annotations__id__in=datacell_annotation_ids)
-                    | Q(target_annotations__id__in=datacell_annotation_ids)
-                )
+            )
+            at_source = _links("source_annotations", quoted)
+            at_target = _links("target_annotations", quoted)
+            qs = qs.filter(
+                at_source & at_target if strict_extract_mode else at_source | at_target
+            )
 
         endpoints = [
             Prefetch(field, queryset=visible_annotations)
@@ -140,7 +146,6 @@ class RelationshipService(BaseService):
                     model=Relationship,
                 )
             )
-            .distinct()
         )
 
         return qs
@@ -211,4 +216,4 @@ class RelationshipService(BaseService):
         return qs.prefetch_related(
             Prefetch("source_annotations", queryset=endpoints),
             Prefetch("target_annotations", queryset=endpoints),
-        ).distinct()
+        )
