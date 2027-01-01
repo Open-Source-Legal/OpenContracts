@@ -70,6 +70,7 @@ from opencontractserver.conversations.models import (
 )
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.notifications.models import Notification
+from opencontractserver.shared.services.authorization.ethical_walls import walls_for
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.utils.ids import from_global_id
 
@@ -1088,12 +1089,13 @@ def _resolve_Query_community_stats(root, info, corpus_id=None):
     corpus_key = f":corpus:{corpus_django_pk}" if corpus_django_pk else ""
     cache_key = f"community_stats:{user_key}{corpus_key}"
 
+    barred_by = walls_for(user)
     cached = cache.get(cache_key)
-    if cached is not None:
+    if cached is not None and cached.get("walls") == barred_by:
         # Reconstruct GraphQL types from cached primitives
         badge_distribution = []
         if cached.get("badge_distribution"):
-            # A grant can end, or a wall go up, while the numbers are cached.
+            # A grant can end while the numbers are cached.
             awards = BadgeService.get_visible_user_badges(user).filter(
                 badge_id__in=[b["badge_id"] for b in cached["badge_distribution"]]
             )
@@ -1202,6 +1204,7 @@ def _resolve_Query_community_stats(root, info, corpus_id=None):
     # Cache primitive data only — avoids pickling GraphQL ObjectTypes
     # and Django model instances, which is fragile with Redis/Memcached.
     cache_payload = {
+        "walls": barred_by,
         "total_users": total_users,
         "total_messages": total_messages,
         "total_threads": total_threads,

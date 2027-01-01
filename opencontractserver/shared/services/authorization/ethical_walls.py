@@ -94,6 +94,17 @@ def _person(user: Any) -> tuple[bool, Any]:
     return user is None, getattr(user, "pk", None)
 
 
+def walls_for(user: Any) -> list[int]:
+    """The IDs of the walls in the way of ``user``. Numbers that are kept longer than a
+    request hold for as long as these are the same."""
+    user = _whose(user)
+    if not barriers.enforced_for(user):
+        return []
+    return list(
+        barriers.applicable_walls(user).order_by("pk").values_list("pk", flat=True)
+    )
+
+
 def applies(user: Any, model: type[Model], action: P = P.READ) -> bool:
     """Whether a wall may keep ``user`` from doing this to some ``model`` row."""
     taken = _taken_away(user)

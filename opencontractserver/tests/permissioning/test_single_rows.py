@@ -362,6 +362,28 @@ class FolderTreeTests(TransactionTestCase):
             "Other", "Other/Top", "Other/Top/Middle", "Other/Top/Middle/Low"
         )
 
+    @skipUnless(connection.vendor == "postgresql", "SQLite has no row locks")
+    def test_documents_are_filed_while_a_folder_moves(self):
+        document = Document.objects.create(title="Lease", creator=self.owner)
+
+        def file_it():
+            try:
+                return DocumentPath.objects.create(
+                    document=document,
+                    corpus=self.corpus,
+                    creator=self.owner,
+                    path="/lease",
+                    version_number=1,
+                    is_current=True,
+                    is_deleted=False,
+                )
+            finally:
+                connection.close()
+
+        with ThreadPoolExecutor(1) as pool, transaction.atomic():
+            self.assertEqual(self.move(self.low, None), (True, ""))
+            self.assertIsNotNone(pool.submit(file_it).result(timeout=10).pk)
+
     def test_a_folder_that_has_moved_since_it_was_loaded(self):
         """Renaming it leaves it there, and deleting it leaves the others where it is."""
         loaded = CorpusFolder.objects.get(pk=self.middle.pk)
@@ -519,7 +541,11 @@ class CountTests(RowCase):
             self.assertEqual(entry["score"], stats["totalMessages"])
             return stats["totalMessages"], stats["activeUsersThisWeek"]
 
-        # Before anybody asks, because the numbers are cached for a while.
+        # The numbers are cached for a while, and counted again behind another wall.
+        self.addCleanup(cache.clear)
+        cache.clear()
+        for _ in range(2):
+            self.assertEqual(counted(self.colleague), (3, 1))
         self.screen(messages[0])
         self.assertEqual(counted(self.colleague), (2, 1))
         self.assertEqual(counted(self.owner), (3, 1))
