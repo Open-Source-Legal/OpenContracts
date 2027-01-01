@@ -210,6 +210,8 @@ If you need to rollback to v3.0.0.b2:
    # Example for PostgreSQL
    pg_restore -h localhost -U opencontracts -d opencontracts backup.dump
    ```
+   Then [empty Redis](../architecture/asynchronous-processing.md#where-queued-jobs-are-kept),
+   or jobs from after the backup run on the restored database.
 
 3. **Revert to previous images**
    Update your docker-compose file to use v3.0.0.b2 images and restart.

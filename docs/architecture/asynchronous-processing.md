@@ -71,6 +71,26 @@ death.
 Reference:
 [Redis broker visibility timeout](https://docs.celeryq.dev/en/stable/getting-started/backends-and-brokers/redis.html#visibility-timeout).
 
+#### Where queued jobs are kept
+
+In `production.yml` Redis saves to the volume `production_redis_data`, so queued jobs
+outlive its container, also after `docker compose down`. Redis saves when it is stopped. In
+between it saves after a minute to an hour, sooner the more has changed, so a crash loses
+the jobs queued since then. The Django cache is in the same Redis and is kept along with
+them.
+
+**Empty it whenever you restore a database backup.** Jobs that were queued later name rows
+that the backup does not have, and new rows can get the same IDs. Do it before you start
+the workers:
+
+```bash
+docker compose -f production.yml up -d redis
+docker compose -f production.yml exec redis redis-cli -e FLUSHALL
+```
+
+Go on only when it answers `OK`. While Redis is still reading its data it answers
+`LOADING` and keeps the jobs, so run it again.
+
 #### Known non-idempotent tasks
 
 The shift to at-least-once delivery exposes pre-existing tasks that create

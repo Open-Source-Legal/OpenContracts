@@ -73,6 +73,17 @@ class RoutingTests(SimpleTestCase):
         self.assertEqual(services["django-web"]["command"], "/start-web")
         self.assertEqual(services["django-web"]["image"], services["django"]["image"])
 
+    def test_what_redis_and_postgres_store_outlives_their_containers(self):
+        production = yaml.safe_load((ROOT / "production.yml").read_text())
+        for service, folder in (
+            ("redis", "/data"),
+            ("postgres", "/var/lib/postgresql/data"),
+        ):
+            with self.subTest(service=service):
+                mounts = production["services"][service].get("volumes", [])
+                sources = {m.split(":")[1]: m.split(":")[0] for m in mounts}
+                self.assertIn(sources.get(folder), production["volumes"])
+
     def test_the_frontend_is_reached_on_the_port_nginx_listens_on(self):
         conf = (ROOT / "frontend/conf/conf.d/default.conf").read_text()
         (port,) = re.findall(r"^\s*listen\s+(\d+);", conf, re.MULTILINE)

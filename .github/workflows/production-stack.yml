@@ -173,6 +173,15 @@ jobs:
         run: |
           ./scripts/test-ci-rate-limiting.sh --compose-files "production.yml compose/test-production-ci.yml"
 
+      - name: Check That Queued Jobs Survive a New Redis Container
+        run: |
+          compose="docker compose -f production.yml -f compose/test-production-ci.yml"
+          $compose exec -T redis redis-cli RPUSH volume-check job
+          $compose rm --stop --force redis
+          $compose up -d --no-deps redis
+          timeout 30 sh -c "until $compose exec -T redis redis-cli -e PING; do sleep 1; done"
+          test "$($compose exec -T redis redis-cli LLEN volume-check)" = 1
+
       - name: Capture Logs on Failure
         if: failure()
         run: |

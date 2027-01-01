@@ -131,7 +131,8 @@ docker compose -f production.yml run --rm django sh -ec '
   access and their audit history. Leave `corpuses.0064` applied so deletes still work.
 
 3.1.1 cannot run on an upgraded database, so no procedure here leads back to it. Restore the
-backup instead ([release notes](../releases/v4.0.0.md#migrations-that-cannot-be-undone)).
+backup instead ([release notes](../releases/v4.0.0.md#migrations-that-cannot-be-undone)),
+and [empty Redis](../architecture/asynchronous-processing.md#where-queued-jobs-are-kept).
 
 #### To a release that uses django-guardian
 

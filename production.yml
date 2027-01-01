@@ -2,6 +2,7 @@ volumes:
   production_postgres_data: {}
   production_postgres_data_backups: {}
   production_traefik: {}
+  production_redis_data: {}
 
 services:
   migrate:
@@ -138,6 +139,10 @@ services:
     extends:
       file: compose/compose.images.yml
       service: redis
+    # Queued jobs are here. The image declares no volume, so without this one they
+    # are gone as soon as the container is replaced.
+    volumes:
+      - production_redis_data:/data
 
   vector-embedder:
     extends:
