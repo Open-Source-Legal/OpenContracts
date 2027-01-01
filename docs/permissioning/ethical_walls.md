@@ -278,7 +278,7 @@ rollout.
 | 4 corpuses | 120 documents | 0.03 s | 0.11 s | 0.04 s |
 | 30 corpuses | 900 documents | 0.04 s | 0.13 s | 0.06 s |
 | 200 corpuses | 6,000 documents | 0.04 s | 0.13 s, as a subquery | 0.06 s, as a subquery |
-| each of 6,000 documents | 6,000 documents | 0.08 s | 0.23 s, as a subquery | 0.16 s, as a subquery |
+| each of 6,000 documents | 6,000 documents | 0.04 s | 0.16 s, as a subquery | 0.06 s, as a subquery |
 
 Lists of more than 1,000 IDs were no faster than the subquery, hence the limit.
 [The script](../test_scripts/ethical_wall_query_cost.md) fills a database and measures the

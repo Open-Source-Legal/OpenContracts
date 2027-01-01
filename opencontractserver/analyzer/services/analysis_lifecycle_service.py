@@ -252,12 +252,17 @@ class AnalysisLifecycleService(BaseService):
             if one_of(readable, document_pk, user, PermissionTypes.READ) is None:
                 return ServiceResult.failure(not_found_msg)
 
+        # ``None`` is everything in the corpus. So is an empty list for the task.
+        chosen = None if document_pks is None else {int(pk) for pk in document_pks}
+        if document_pk is not None:
+            chosen = {int(document_pk)}
+        if chosen is not None and not chosen:
+            return ServiceResult.failure("There are no documents to run on.")
+
         if corpus_pk is not None:
             corpus_obj = cls.runnable_corpus(user, corpus_pk)
             if corpus_obj is None:
                 return ServiceResult.failure(not_found_msg)
-            named = {document_pk} if document_pk is not None else set()
-            chosen = {int(pk) for pk in (*named, *(document_pks or ()))}
             there = documents_in_corpus(Document.objects.all(), user, corpus_obj.pk)
             if chosen and there.filter(pk__in=chosen).count() != len(chosen):
                 return ServiceResult.failure(not_found_msg)
@@ -271,14 +276,13 @@ class AnalysisLifecycleService(BaseService):
         except ValueError as denied:
             return ServiceResult.failure(str(denied))
 
-        documents = [document_pk] if document_pk else list(document_pks or ())
         # ``process_analyzer`` queues the run once this is committed.
         with transaction.atomic():
             analysis = process_analyzer(
                 user_id=user.id,
                 analyzer=analyzer,
                 corpus_id=corpus_pk,
-                document_ids=documents or None,
+                document_ids=None if chosen is None else sorted(chosen),
                 corpus_action=corpus_action,
                 analysis_input_data=run_input,
             )

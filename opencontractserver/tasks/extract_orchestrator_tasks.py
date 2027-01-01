@@ -155,12 +155,14 @@ def run_extract(extract_id: Optional[str | int], user_id: str | int):
         requesting_user = User.objects.get(pk=user_id, is_active=True)
     except User.DoesNotExist:
         logger.error(f"User {user_id} not found — aborting extract {extract_id}")
+        ExtractService.call_off(extract)
         return
 
     if ExtractService.startable(requesting_user, extract.pk) is None:
         logger.error(
             f"User {user_id} lacks permission for extract {extract_id} — aborting"
         )
+        ExtractService.call_off(extract)
         return
 
     logger.info(f"Setting started timestamp for extract {extract.id}")
