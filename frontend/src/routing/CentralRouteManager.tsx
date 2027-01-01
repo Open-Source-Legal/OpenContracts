@@ -548,6 +548,7 @@ export function CentralRouteManager() {
 
               openedCorpus(corpus);
               openedDocument(document);
+              openedExtract(null);
               routeLoading(false);
               return;
             }
@@ -650,6 +651,7 @@ export function CentralRouteManager() {
 
               openedCorpus(null);
               openedDocument(document);
+              openedExtract(null);
               routeLoading(false);
               return;
             }
@@ -724,6 +726,7 @@ export function CentralRouteManager() {
 
               openedCorpus(corpus);
               openedDocument(null);
+              openedExtract(null);
               routeLoading(false);
               return;
             }

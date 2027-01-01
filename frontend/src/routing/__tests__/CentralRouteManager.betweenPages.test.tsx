@@ -21,6 +21,7 @@ import {
   authToken,
   openedCorpus,
   openedDocument,
+  openedExtract,
 } from "../../graphql/cache";
 import { navigationCircuitBreaker } from "../../utils/navigationCircuitBreaker";
 import { CentralRouteManager } from "../CentralRouteManager";
@@ -45,13 +46,14 @@ function open(address: string) {
     cache: new InMemoryCache({ addTypename: false }),
     defaultOptions: { query: { fetchPolicy: "no-cache" } },
     link: new ApolloLink(
-      ({ variables: { corpusSlug, documentSlug } }) =>
+      ({ variables: { corpusSlug, documentSlug, extractId } }) =>
         new Observable((observer) => {
           // A later answer than the effects of the navigation, as from a server.
           const timer = setTimeout(() => {
             observer.next({
               data: {
                 corpusBySlugs: row(corpusSlug),
+                extract: row(extractId),
                 documentBySlugs: row(documentSlug),
                 documentInCorpusBySlugs: row(documentSlug),
               },
@@ -72,7 +74,11 @@ function open(address: string) {
   );
 }
 
-const opened = () => [openedCorpus()?.slug, openedDocument()?.slug];
+const opened = () => [
+  openedCorpus()?.slug,
+  openedDocument()?.slug,
+  openedExtract()?.id,
+];
 
 describe("CentralRouteManager between two pages that exist", () => {
   beforeEach(() => {
@@ -82,16 +88,19 @@ describe("CentralRouteManager between two pages that exist", () => {
     authInitCompleteVar(true);
     openedCorpus(null);
     openedDocument(null);
+    openedExtract(null);
   });
 
   const PAGES: Record<string, Array<string | undefined>> = {
-    "/c/alice/deals": ["deals", undefined],
-    "/c/alice/leases": ["leases", undefined],
-    "/d/alice/one": [undefined, "one"],
-    "/d/alice/two": [undefined, "two"],
-    "/d/alice/deals/one": ["deals", "one"],
-    "/d/alice/deals/two": ["deals", "two"],
-    "/d/alice/leases/two?v=2": ["leases", "two"],
+    "/c/alice/deals": ["deals", undefined, undefined],
+    "/c/alice/leases": ["leases", undefined, undefined],
+    "/d/alice/one": [undefined, "one", undefined],
+    "/d/alice/two": [undefined, "two", undefined],
+    "/d/alice/deals/one": ["deals", "one", undefined],
+    "/d/alice/deals/two": ["deals", "two", undefined],
+    "/d/alice/leases/two?v=2": ["leases", "two", undefined],
+    "/e/alice/rents": [undefined, undefined, "rents"],
+    "/e/alice/parties": [undefined, undefined, "parties"],
   };
   const links = Object.keys(PAGES).flatMap((from) =>
     Object.keys(PAGES)
@@ -118,7 +127,7 @@ describe("CentralRouteManager between two pages that exist", () => {
     ["/d/alice/old-name/two", "/d/alice/new-name/two"],
   ])("moves from %s to its current address", async (from, to) => {
     open("/d/alice/deals/one");
-    await waitFor(() => expect(opened()).toEqual(["deals", "one"]));
+    await waitFor(() => expect(opened()).toEqual(["deals", "one", undefined]));
     await act(async () => navigate(from));
     await waitFor(() => expect(location.pathname).toBe(to));
     expect(opened()).toContain("new-name");
@@ -126,7 +135,7 @@ describe("CentralRouteManager between two pages that exist", () => {
 
   it("follows a link to a page that the visitor may not open", async () => {
     open("/d/alice/deals/one");
-    await waitFor(() => expect(opened()).toEqual(["deals", "one"]));
+    await waitFor(() => expect(opened()).toEqual(["deals", "one", undefined]));
     await act(async () => navigate("/d/alice/deals/private"));
     await waitFor(() => expect(location.pathname).toBe("/404"));
     expect(location.state.returnTo).toContain("/d/alice/deals/private");
