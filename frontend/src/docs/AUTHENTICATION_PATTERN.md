@@ -7,8 +7,9 @@ logout. Use it as the authoritative implementation guide.
 - Use `useAuthenticated()` for signed-in UI controls and `backendUserObj` for
   identity, ownership, and backend privileges. UI gating does not replace server
   authorization.
-- Use `useAuthLogin()` to start Auth0 Universal Login in the same browser tab.
-  Audience and scopes come from the SDK provider configuration.
+- Use `useAuthLogin()` to start a sign-in: `doLogin` for Auth0 Universal Login in
+  the same browser tab, `openLoginPage` for the password form. Both return to the
+  page where they started. Audience and scopes come from the SDK provider configuration.
 - Let the SDK manage Auth0 tokens. Do not add popup fallbacks, custom credential
   forms, token decoding for authorization, or persistent SDK caches.
 - Use `clearAuthSession()` for invalidation. It clears both identities and prevents

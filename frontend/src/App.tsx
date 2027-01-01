@@ -48,6 +48,7 @@ import { Annotations } from "./views/Annotations";
 
 import { ThemeProvider } from "./theme/ThemeProvider";
 
+import { LOGIN_PATH, NOT_FOUND_PATH } from "./assets/configurations/constants";
 import { AppShell } from "./components/layout/AppShell";
 import { AppDocumentModals } from "./components/layout/AppDocumentModals";
 import "./App.css";
@@ -326,7 +327,7 @@ export const App = () => {
 
           {/* Auth */}
           <Route
-            path="/login"
+            path={LOGIN_PATH}
             element={
               REACT_APP_USE_AUTH0 ? <Navigate to="/" replace /> : <Login />
             }
@@ -397,7 +398,7 @@ export const App = () => {
           <Route path="/community/leaderboard" element={<LeaderboardRoute />} />
 
           {/* 404 explicit route and catch-all */}
-          <Route path="/404" element={<NotFound />} />
+          <Route path={NOT_FOUND_PATH} element={<NotFound />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
       </AuthGate>

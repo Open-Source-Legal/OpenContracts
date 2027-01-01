@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from "react";
 import styled from "styled-components";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useMutation } from "@apollo/client";
 import { userObj, authStatusVar, backendUserObj } from "../graphql/cache";
 import {
@@ -12,6 +12,7 @@ import { toast } from "react-toastify";
 import { User, Lock } from "lucide-react";
 import { CiteMark } from "../components/brand/CiteMark";
 import { CiteWordmark } from "../components/brand/CiteWordmark";
+import { safeReturnTo } from "../utils/authRedirect";
 import { saveLocalAuthSession } from "../utils/localAuthSession";
 import { beginAuthSession, getAuthSessionEpoch } from "../utils/authSession";
 import { useCacheManager } from "../hooks/useCacheManager";
@@ -122,6 +123,8 @@ export const Login = () => {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const navigate = useNavigate();
+  // Set by useAuthLogin. Absent when the visitor opened this page directly.
+  const returnTo = safeReturnTo(useLocation().state?.returnTo);
   const loginEpoch = useRef(getAuthSessionEpoch());
   const mounted = useRef(true);
   useEffect(() => {
@@ -162,7 +165,7 @@ export const Login = () => {
       userObj(data.tokenAuth.user);
       authStatusVar("AUTHENTICATED");
 
-      navigate("/");
+      navigate(returnTo);
     },
     onError: () =>
       toast.error(

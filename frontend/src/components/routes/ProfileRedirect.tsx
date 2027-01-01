@@ -7,7 +7,7 @@
  * and renders a React Router <Navigate> to the canonical profile URL,
  * which then triggers CentralRouteManager Phase 1 user resolution.
  *
- * Anonymous visitors are sent to /login.
+ * Anonymous visitors are sent to /login, which returns them here.
  */
 
 import React from "react";
@@ -18,6 +18,7 @@ import {
   authStatusVar,
   authInitCompleteVar,
 } from "../../graphql/cache";
+import { LOGIN_PATH } from "../../assets/configurations/constants";
 import { ModernLoadingDisplay } from "../widgets/ModernLoadingDisplay";
 
 export const ProfileRedirect: React.FC = () => {
@@ -34,7 +35,9 @@ export const ProfileRedirect: React.FC = () => {
   }
 
   if (!currentUser?.slug) {
-    return <Navigate to="/login" replace />;
+    return (
+      <Navigate to={LOGIN_PATH} replace state={{ returnTo: "/profile" }} />
+    );
   }
 
   return <Navigate to={`/users/${currentUser.slug}`} replace />;

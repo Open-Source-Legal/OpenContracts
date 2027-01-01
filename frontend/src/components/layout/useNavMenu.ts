@@ -23,7 +23,7 @@ export const useNavMenu = () => {
   const authStatus = useReactiveVar(authStatusVar);
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  const { doLogin, isLoggingIn } = useAuthLogin();
+  const { doLogin, openLoginPage, isLoggingIn } = useAuthLogin();
   const user = authStatus === "AUTHENTICATED" ? backendUser : null;
   // Backend validation has a timeout and retry UI; identity absence never
   // latches the navigation into a permanent loading state.
@@ -90,6 +90,7 @@ export const useNavMenu = () => {
     isActive,
     requestLogout,
     doLogin,
+    openLoginPage,
 
     // Navigation
     navigate,

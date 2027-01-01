@@ -103,7 +103,11 @@ identity validation, and gated content wait for all asynchronous cleanup handler
 to settle, including overlapping invalidations. Document modals live inside
 `AuthGate` so their initial queries cannot be canceled by the startup cache reset.
 
-Login return paths preserve application queries and fragments. They must resolve
+Every sign-in starts in `useAuthLogin` and returns to the page it started from.
+Auth0 carries the path in its `appState`, the password form in the navigation
+state of `/login`. A page that a signed-out visitor may not open leads to `/404`;
+`CentralRouteManager` keeps its address in `notFoundPath`, and a sign-in there
+returns to it. Login return paths preserve application queries and fragments. They must resolve
 to this origin, cannot contain backslashes/control characters, and exclude OAuth
 callback parameters. Successful and failed callbacks replace the callback URL in
 history.

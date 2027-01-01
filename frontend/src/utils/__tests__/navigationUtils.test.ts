@@ -11,6 +11,7 @@ import {
   parseQueryParam,
   buildCanonicalPath,
   QueryParams,
+  updateAnnotationDisplayParams,
   updateTabParam,
   updateThreadParam,
   updateMessageParam,
@@ -1056,6 +1057,20 @@ describe("clearThreadSelection()", () => {
     expect(mockNavigate).toHaveBeenCalledWith(
       { search: "" },
       { replace: true }
+    );
+  });
+});
+
+describe("updateAnnotationDisplayParams()", () => {
+  it("keeps the state of the visit, such as where a login returns to", () => {
+    const navigate = vi.fn();
+    const state = { returnTo: "/documents" };
+    updateAnnotationDisplayParams({ search: "", state }, navigate, {
+      labelDisplay: "ALWAYS",
+    });
+    expect(navigate).toHaveBeenCalledWith(
+      { search: "labels=ALWAYS" },
+      { replace: true, state }
     );
   });
 });

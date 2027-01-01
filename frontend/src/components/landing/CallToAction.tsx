@@ -1,6 +1,6 @@
 import React from "react";
 import styled from "styled-components";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { useAuthLogin } from "../../hooks/useAuthLogin";
 import {
   OS_LEGAL_COLORS,
@@ -140,18 +140,11 @@ const SecondaryLink = styled(Link)`
 export const CallToAction: React.FC<CallToActionProps> = ({
   isAuthenticated,
 }) => {
-  const navigate = useNavigate();
   const { REACT_APP_USE_AUTH0 } = useEnv();
-  const { doLogin } = useAuthLogin();
+  const { doLogin, openLoginPage } = useAuthLogin();
   const { callToAction } = useLandingContent();
 
-  const handleGetStarted = () => {
-    if (REACT_APP_USE_AUTH0) {
-      void doLogin();
-    } else {
-      navigate("/login");
-    }
-  };
+  const handleGetStarted = REACT_APP_USE_AUTH0 ? doLogin : openLoginPage;
 
   // Anonymous visitors get the sign-in/browse pair. Authenticated users
   // already have the product surface; rendering the tail block for them

@@ -14,8 +14,14 @@ import { useEffect, useRef, useCallback, useLayoutEffect } from "react";
 import { authSessionEpochVar } from "../utils/authSession";
 import { unstable_batchedUpdates } from "react-dom";
 import { useLazyQuery, useApolloClient } from "@apollo/client";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import {
+  createPath,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from "react-router-dom";
 import { useReactiveVar } from "@apollo/client";
+import { NOT_FOUND_PATH } from "../assets/configurations/constants";
 import { arraysEqualOrdered } from "../utils/arrayUtils";
 import {
   openedCorpus,
@@ -44,6 +50,7 @@ import {
   routeError,
   authStatusVar,
   authInitCompleteVar,
+  notFoundPath,
   showStructuralAnnotations,
   showSelectedAnnotationOnly,
   showAnnotationBoundingBoxes,
@@ -148,8 +155,17 @@ export function CentralRouteManager() {
         return;
       }
 
+      if (to === NOT_FOUND_PATH) notFoundPath(createPath(location));
+
+      // Another query is still the same visit, whose state must survive: on the
+      // login page it says where to return to.
+      const isSameVisit = typeof to !== "string" && Boolean(location.state);
+
       // Execute navigation
-      baseNavigate(to, options);
+      baseNavigate(
+        to,
+        isSameVisit ? { ...options, state: location.state } : options
+      );
     },
     [baseNavigate, location]
   );
@@ -528,7 +544,7 @@ export function CentralRouteManager() {
 
             // Not found
             console.warn("[RouteManager] Document in corpus not found");
-            navigate("/404", { replace: true });
+            navigate(NOT_FOUND_PATH, { replace: true });
             return;
           }
 
@@ -620,7 +636,7 @@ export function CentralRouteManager() {
             }
 
             console.warn("[RouteManager] Document not found");
-            navigate("/404", { replace: true });
+            navigate(NOT_FOUND_PATH, { replace: true });
             return;
           }
 
@@ -699,7 +715,7 @@ export function CentralRouteManager() {
             }
 
             console.warn("[RouteManager] Corpus not found");
-            navigate("/404", { replace: true });
+            navigate(NOT_FOUND_PATH, { replace: true });
             return;
           }
 
@@ -752,7 +768,7 @@ export function CentralRouteManager() {
             }
 
             console.warn("[RouteManager] Extract not found");
-            navigate("/404", { replace: true });
+            navigate(NOT_FOUND_PATH, { replace: true });
             return;
           }
 
@@ -777,7 +793,7 @@ export function CentralRouteManager() {
               );
               // Clear loading before redirecting so /404 doesn't inherit it.
               routeLoading(false);
-              navigate("/404", { replace: true });
+              navigate(NOT_FOUND_PATH, { replace: true });
               return;
             }
 
@@ -785,7 +801,7 @@ export function CentralRouteManager() {
               console.warn("[RouteManager] ⚠️  research report is null");
               // Clear loading before redirecting so /404 doesn't inherit it.
               routeLoading(false);
-              navigate("/404", { replace: true });
+              navigate(NOT_FOUND_PATH, { replace: true });
               return;
             }
 
@@ -879,7 +895,7 @@ export function CentralRouteManager() {
             }
 
             console.warn("[RouteManager] Thread or corpus not found");
-            navigate("/404", { replace: true });
+            navigate(NOT_FOUND_PATH, { replace: true });
             return;
           }
 
@@ -932,7 +948,7 @@ export function CentralRouteManager() {
             }
 
             console.warn("[RouteManager] Labelset not found");
-            navigate("/404", { replace: true });
+            navigate(NOT_FOUND_PATH, { replace: true });
             return;
           }
 
@@ -1002,7 +1018,7 @@ export function CentralRouteManager() {
 
           // Invalid route configuration
           console.warn("[RouteManager] Invalid route configuration:", route);
-          navigate("/404", { replace: true });
+          navigate(NOT_FOUND_PATH, { replace: true });
         });
 
         performanceMonitor.endMetric(metricKey, { success: true });

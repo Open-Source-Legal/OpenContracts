@@ -71,7 +71,7 @@ export interface QueryParams {
  * Minimal location shape needed by update*Param utilities.
  * Accepts React Router's Location or any object with a search string.
  */
-type LocationLike = { search: string };
+type LocationLike = { search: string; state?: unknown };
 
 /**
  * Minimal navigate shape needed by update*Param utilities.
@@ -79,7 +79,7 @@ type LocationLike = { search: string };
  */
 type NavigateFn = (
   to: { search: string },
-  options?: { replace?: boolean }
+  options?: { replace?: boolean; state?: unknown }
 ) => void;
 
 /**
@@ -701,7 +701,12 @@ export function updateAnnotationDisplayParams(
     }
   }
 
-  navigate({ search: searchParams.toString() }, { replace: true });
+  // The app also does this by itself on a phone, where the login page must not
+  // forget where to return to.
+  navigate(
+    { search: searchParams.toString() },
+    { replace: true, ...(location.state ? { state: location.state } : {}) }
+  );
 }
 
 /**
