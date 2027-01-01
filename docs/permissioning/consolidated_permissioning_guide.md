@@ -652,6 +652,7 @@ Grants are remembered for the HTTP request being answered. See
 
 `opencontractserver/tests/permissioning/` holds the rules as tests. Start with
 `test_policies.py` (every model against every kind of user) and
-`test_authorization_invariants.py`. A mutation that changes or deletes a row goes into the
-table of `test_mutations_follow_checks.py`, which runs it once while the check says yes and
-once while it says no. See [testing permissions](testing_permissions.md).
+`test_authorization_invariants.py`. Every mutation goes into a table of
+`test_mutations_follow_checks.py`, which runs it with its rights and without each of them. A
+field that returns another row or JSON without a resolver goes into `test_plain_fields.py`.
+See [testing permissions](testing_permissions.md).

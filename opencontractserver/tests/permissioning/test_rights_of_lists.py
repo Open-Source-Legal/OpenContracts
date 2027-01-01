@@ -408,12 +408,15 @@ class PagesTests(PolicyCase):
                 fullAnnotationList {{ myPermissions }} }} }}""",
         }
 
+        analysis.analyzed_documents.add(self.documents[0])
+
         def cost(query):
+            """The number of queries, and of rows that say what the owner may do."""
             for _ in range(2):  # The first one fills caches of the process.
                 user = User.objects.get(pk=self.owner.pk)
                 with CaptureQueriesContext(connection) as captured:
-                    execute_as(user, query)
-            return len(captured)
+                    answer = execute_as(user, query)
+            return len(captured), str(answer).count("myPermissions")
 
         def grow(count):
             for number in range(count):
@@ -438,7 +441,11 @@ class PagesTests(PolicyCase):
         grow(1)
         few = {name: cost(query) for name, query in queries.items()}
         grow(6)
-        self.assertEqual({name: cost(q) for name, q in queries.items()}, few)
+        for name, query in queries.items():
+            with self.subTest(name):
+                asked, rows = cost(query)
+                self.assertEqual(asked, few[name][0])
+                self.assertGreaterEqual(rows, few[name][1] + 6)
 
 
 class CompiledOnceTests(PolicyCase):
