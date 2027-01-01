@@ -1204,10 +1204,11 @@ class AuthorityCorpusBootstrapper:
         ``user`` may put a new version of it.
 
         Some corpuses have several documents with one key. A new version of another one
-        would not reach the citations. A Markdown document that has a key is a source
-        like any other.
+        would not reach the citations. These only lead to what ``user`` can open outside
+        of the corpus too, so any other document counts only if there is none of those.
+        A Markdown document that has a key is a source like any other.
         """
-        document = (
+        with_key = (
             CorpusDocumentService.get_corpus_documents(user, corpus, include_caml=True)
             .filter(
                 is_live("path_records__"),
@@ -1215,8 +1216,9 @@ class AuthorityCorpusBootstrapper:
                 custom_meta__canonical_key=key,
             )
             .order_by(*_order_of_preference(user, key))
-            .first()
         )
+        citable = BaseService.filter_visible(Document, user).values("pk")
+        document = with_key.filter(pk__in=citable).first() or with_key.first()
         if document is None:
             return None, False
         return document, cls._is_replaceable(user, corpus, document)

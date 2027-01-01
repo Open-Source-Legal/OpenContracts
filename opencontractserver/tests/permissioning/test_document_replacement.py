@@ -334,7 +334,10 @@ class ReplaceTests(ReplacementCase):
     def test_new_text_is_a_change_whatever_hash_a_curator_keeps(self):
         (pk,) = self.import_record(self.editor, 145, "Law")["document_ids"]
         document = Document.objects.get(pk=pk)
-        document.custom_meta["authority_curator_fields"] = ["content_hash"]
+        document.custom_meta = {
+            **(document.custom_meta or {}),
+            "authority_curator_fields": ["content_hash"],
+        }
         document.save()
         for text, refused in (("Law", []), ("New law", ["dgcl:145"])):
             with self.subTest(text=text):
@@ -342,17 +345,7 @@ class ReplaceTests(ReplacementCase):
                 self.assertEqual(result["refused_keys"], refused)
 
     def test_of_two_documents_with_a_key_the_one_that_is_cited_decides(self):
-        AuthorityNamespace.objects.update_or_create(
-            prefix="dgcl",
-            defaults={"authority_corpus": self.corpus, "is_global": False},
-        )
-        cited = self.write(self.editor, "Law", "/documents/cited.txt")[0]
-        other = self.write(self.owner, "Law", "/documents/other.txt")[0]
-        key = {"canonical_key": "dgcl:145"}
-        for document in (cited, other):
-            Document.objects.filter(pk=document.pk).update(
-                custom_meta=key, is_public=True
-            )
+        cited, _ = self.write_two_with_one_key()
         self.assertEqual(find_authority_target("dgcl:145", self.owner), cited)
         for bring_in in (self.import_section, self.import_record_145):
             with self.subTest(bring_in=bring_in.__name__):
@@ -365,6 +358,38 @@ class ReplaceTests(ReplacementCase):
         assert target is not None
         self.assertEqual(result["document_ids"], [target.pk])
         self.assertEqual(target.txt_extract_file.read(), b"New law")
+
+    def test_a_document_that_the_importer_cannot_cite_does_not_decide(self):
+        for bring_in in (self.import_section, self.import_record_145):
+            with self.subTest(bring_in=bring_in.__name__):
+                hidden, other = self.write_two_with_one_key(hide_first=True)
+                self.assertEqual(find_authority_target("dgcl:145", self.owner), other)
+                result = bring_in(self.owner, "New law")
+                self.assertEqual(result["refused_keys"], [])
+                target = find_authority_target("dgcl:145", self.owner)
+                assert target is not None
+                self.assertEqual(result["document_ids"], [target.pk])
+                self.assertEqual(target.version_tree_id, other.version_tree_id)
+                hidden.refresh_from_db()
+                self.assertTrue(hidden.is_current)
+                for document in (hidden, target):
+                    Document.objects.filter(pk=document.pk).update(custom_meta={})
+
+    def write_two_with_one_key(self, hide_first=False):
+        """The older one is the editor's, the newer one the owner's."""
+        AuthorityNamespace.objects.update_or_create(
+            prefix="dgcl",
+            defaults={"authority_corpus": self.corpus, "is_global": False},
+        )
+        pair = []
+        for user, hidden in ((self.editor, hide_first), (self.owner, False)):
+            path = f"/documents/{Document.objects.count()}.txt"
+            document = self.write(user, "Law", path)[0]
+            document.custom_meta = {"canonical_key": "dgcl:145"}
+            document.is_public = not hidden
+            document.save()
+            pair.append(document)
+        return pair
 
     def import_record_145(self, user, text):
         return self.import_record(user, 145, text)
