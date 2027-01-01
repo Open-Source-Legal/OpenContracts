@@ -26,7 +26,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 from typing import Any
 
-from django.db.models import BigIntegerField, Case, Model, Q, QuerySet, When
+from django.db.models import BigIntegerField, Case, CharField, Model, Q, QuerySet, When
 from django.db.models.functions import Cast
 from walls import barriers
 from walls.ctypes import get_content_type
@@ -43,8 +43,6 @@ from opencontractserver.shared.request_memo import current_scope, request_memo
 from opencontractserver.types.enums import PermissionTypes as P
 
 from .actions import VERBS, components
-
-_KEY = BigIntegerField()  # Of every model that a wall can be around.
 
 
 def _codenames(model: type[Model], action: P) -> frozenset[str]:
@@ -247,10 +245,7 @@ def _rows_behind(
         if len(found) <= MAX_WALLED_IDS:
             closed = Q(pk__in=found)
         else:
-            # The column holds keys of every kind, and the database may convert one
-            # before it looks at the type.
-            as_key = Case(When(content_type=ctype, then=Cast("object_pk", _KEY)))
-            closed = Q(pk__in=around.annotate(key=as_key).values("key"))
+            closed = Q(pk__in=_keys_in(around, model))
         through_parents = False
         for parent, via in barriers.cascades_for(model) if walls else ():
             pks = _rows_behind(walls, parent)
@@ -262,6 +257,17 @@ def _rows_behind(
             found = tuple(rows.values_list("pk", flat=True)[: MAX_WALLED_IDS + 1])
         memo[key] = found if len(found) <= MAX_WALLED_IDS else rows.values("pk")
     return memo[key]
+
+
+def _keys_in(around: QuerySet, model: type[Model]) -> QuerySet:
+    """The ``model`` rows that these ``WallObject`` rows name, as a subquery. They hold the
+    IDs of every model as text, and the database may convert one before it looks at which
+    model it is for."""
+    if isinstance(model._meta.pk, CharField):  # Such as an analyzer.
+        return around.values("object_pk")
+    number = Cast("object_pk", BigIntegerField())
+    key = Case(When(content_type=get_content_type(model), then=number))
+    return around.annotate(key=key).values("key")
 
 
 def _among(ids: tuple[Any, ...] | QuerySet, lookup: str = "pk") -> Q:
