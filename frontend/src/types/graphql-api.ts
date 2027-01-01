@@ -1016,6 +1016,7 @@ export type UserType = Node & {
   // ``config/graphql/user_types.py``.
   isUsageCapped?: Maybe<Scalars["Boolean"]>;
   canImportCorpus?: Maybe<Scalars["Boolean"]>;
+  cookieConsentAccepted?: Scalars["Boolean"];
   isSuperuser?: Scalars["Boolean"];
   username?: Scalars["String"];
   email: Scalars["String"];

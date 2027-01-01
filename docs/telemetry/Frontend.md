@@ -65,7 +65,7 @@ When disabled:
 
 Even when analytics is configured, users have control:
 
-1. **Cookie consent** — Users must accept cookies to enable analytics
+1. **Cookie consent** — Users must accept cookies to enable analytics, in each browser. An acceptance that is saved on their account closes the dialog elsewhere, but does not enable analytics there
 2. **Browser DNT** — Do Not Track browser setting is respected
 3. **Opt-out** — Users can clear consent via browser localStorage
 

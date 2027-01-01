@@ -473,14 +473,24 @@ const Disclaimer = styled.p`
   }
 `;
 
+const ACCEPTED_KEY = "oc_cookieAccepted";
+
+export const isAcceptanceRemembered = () =>
+  localStorage.getItem(ACCEPTED_KEY) === "true";
+
 /**
- * Close the dialog and remember the answer in this browser. `App.tsx` reads the
- * key on load, so every way of accepting has to set it or the dialog returns.
+ * Close the dialog and remember the answer in this browser. Every way of
+ * accepting has to do this or the dialog returns (`CookieConsentPrompt`).
  */
-const rememberAcceptance = () => {
-  localStorage.setItem("oc_cookieAccepted", "true");
-  setAnalyticsConsent(true);
+export const rememberAcceptance = () => {
+  localStorage.setItem(ACCEPTED_KEY, "true");
   showCookieAcceptModal(false);
+};
+
+/** The dialog also asks for analytics, so its button consents to both. */
+const acceptInDialog = () => {
+  setAnalyticsConsent(true);
+  rememberAcceptance();
 };
 
 /** What a visitor of the hosted demo agrees to. */
@@ -614,7 +624,12 @@ const LocalInstallNotice = ({
   </>
 );
 
-export const CookieConsentDialog = () => {
+interface CookieConsentDialogProps {
+  /** Lets a visitor whose account has accepted sign in instead of accepting. */
+  onSignIn?: () => void;
+}
+
+export const CookieConsentDialog = ({ onSignIn }: CookieConsentDialogProps) => {
   const { REACT_APP_LOCAL_INSTALL, REACT_APP_USAGE_STATISTICS } = useEnv();
   const currentUser = useReactiveVar(userObj);
   // Use userObj for auth check - consistent with NavMenu pattern
@@ -634,11 +649,11 @@ export const CookieConsentDialog = () => {
       } else {
         toast.error("Failed to record consent");
       }
-      rememberAcceptance();
+      acceptInDialog();
     },
     onError: (error) => {
       toast.error(`Error recording consent: ${error.message}`);
-      rememberAcceptance();
+      acceptInDialog();
     },
   });
 
@@ -649,7 +664,7 @@ export const CookieConsentDialog = () => {
     } else {
       // Anonymous users have no account to record it on, and a local install
       // asks for no consent
-      rememberAcceptance();
+      acceptInDialog();
     }
   };
 
@@ -730,6 +745,11 @@ export const CookieConsentDialog = () => {
           </DisclaimerBlock>
         </ModalBody>
         <ModalFooter>
+          {onSignIn && (
+            <Button variant="ghost" onClick={onSignIn}>
+              Sign in
+            </Button>
+          )}
           <Button
             variant="primary"
             loading={loading}

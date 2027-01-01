@@ -33,6 +33,9 @@ the next request; public access and other valid credentials are unaffected.
 5. `authInitCompleteVar` signals that initialization has settled, allowing routing
    and subscriptions to proceed. Navigation and protected actions use the
    validated identity, including extracts, label sets, analyses, and power mode.
+6. `CookieConsentPrompt` waits for the same result before it asks for consent. It
+   skips accounts that have accepted, and stays off the login page so that they can
+   sign in on a new device first.
 
 A successful response with `me: null` invalidates the session. A missing response,
 network failure, or server error is not evidence of revocation: initial validation
