@@ -39,7 +39,6 @@ Testing any of these yields disproportionate coverage gain. Each line here is cu
 | 9 | `components/documents/DocumentRelationshipModal.tsx` | 860 | 21.2% | **678** |
 | 10 | `components/admin/SystemSettings.tsx` | 772 | 17.9% | **634** |
 | 11 | `components/corpuses/CorpusAgentManagement.tsx` | 779 | 19.0% | **631** |
-| 12 | `hooks/useAgentChat.ts` | 691 | 11.0% | **615** |
 | 13 | `components/extracts/datagrid/DataGrid.tsx` | 888 | 32.5% | **599** |
 | 14 | `components/documents/ModernDocumentItem.tsx` | 848 | 32.5% | **572** |
 | 15 | `views/ExtractDetail.tsx` | 580 | 7.1% | **539** |
@@ -91,4 +90,5 @@ Entire files with zero hits — prime candidates because the first test unlocks 
 - Data source: Codecov project-level API (merged across all three frontend flags)
 - "Uncovered" = lines - hits, per Codecov merged report
 - Ranking ignores files with <50 lines (noise)
+- Rank 12 is missing because its file was deleted after this snapshot
 - Numbers change on every merge; regenerate via the ranking script in this PR

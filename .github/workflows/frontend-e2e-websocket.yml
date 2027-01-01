@@ -46,7 +46,6 @@ on:
       - "frontend/src/utils/websocketAuth.ts"
       - "frontend/src/hooks/useWebSocketAuth.ts"
       - "frontend/src/hooks/useNotificationWebSocket.ts"
-      - "frontend/src/hooks/useAgentChat.ts"
       - "frontend/src/components/chat/get_websockets.ts"
       - "frontend/tests/e2e/websocket-auth.spec.ts"
       - "frontend/tests/e2e/helpers.ts"

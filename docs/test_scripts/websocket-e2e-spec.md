@@ -102,8 +102,7 @@ fails loudly.
 - The LLM-gated test passes when `OC_LLM_VCR_MODE=replay` AND the
   cassette is present. It is skipped otherwise.
 - Coverage for `config/websocket/**`, `frontend/src/utils/websocketAuth.ts`,
-  `frontend/src/hooks/useWebSocketAuth.ts`, `frontend/src/hooks/useNotificationWebSocket.ts`,
-  `frontend/src/hooks/useAgentChat.ts`, and
+  `frontend/src/hooks/useWebSocketAuth.ts`, `frontend/src/hooks/useNotificationWebSocket.ts`, and
   `frontend/src/components/chat/get_websockets.ts` is uploaded to Codecov
   under flags `frontend-e2e,frontend,websocket` and `backend-e2e,websocket`.
 

@@ -156,6 +156,20 @@ describe("get_websockets — env var resolution + base URL normalisation", () =>
     expect(url).toContain("conversation_id=v");
     expect(url).not.toContain("token");
   });
+
+  it("getUnifiedAgentWebSocket encodes the context fields", async () => {
+    vi.stubGlobal("window", {
+      location: { protocol: "https:", host: "example.com" },
+    });
+    vi.stubGlobal("import.meta", { env: {} });
+    const { getUnifiedAgentWebSocket } = await RELOAD();
+    const url = getUnifiedAgentWebSocket({
+      corpusId: "corpus with spaces",
+      documentId: "doc/with/slashes",
+    });
+    expect(url).toContain("corpus_id=corpus%20with%20spaces");
+    expect(url).toContain("document_id=doc%2Fwith%2Fslashes");
+  });
 });
 
 describe("get_websockets — getWebSocketUrl wrapper (document utils)", () => {
