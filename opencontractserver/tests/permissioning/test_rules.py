@@ -95,7 +95,6 @@ class RuleTests(TestCase):
         return [len(self.found(rule, user, *args)) for user in self.people]
 
     def test_each_part(self):
-        owner, editor, admin, visitor = self.people
         corpus = self.corpuses[0]
         for name, rule, expected in (
             ("nobody", NOBODY, [0, 0, 0, 0]),
