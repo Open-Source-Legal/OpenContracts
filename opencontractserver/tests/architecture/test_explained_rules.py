@@ -127,6 +127,7 @@ PART_OF_ANOTHER = {
     "documents/services/pipeline_settings.py::for_change": _ADMINISTRATORS,
     "documents/services/relationships.py::_type_error": _INPUT,
     "enrichment/services/": _AUTHORITIES,
+    "extracts/services/extract_service.py::_deletes_column": "delete_column, to explain it.",
     "extracts/services/extract_service.py::_editable": _CONDITION,
     "extracts/services/extract_service.py::lock_editable": _ASKS_THE_POLICY,
     "feedback/services/user_feedback_service.py::_set_feedback": "COMMENT in the policy "

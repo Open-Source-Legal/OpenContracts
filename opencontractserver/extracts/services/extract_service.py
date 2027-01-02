@@ -24,7 +24,7 @@ from opencontractserver.shared.services.authorization.deletion import (
     column_reaches_beyond,
 )
 from opencontractserver.shared.services.authorization.other_rules import also_decides
-from opencontractserver.shared.services.authorization.roles import own_row
+from opencontractserver.shared.services.authorization.roles import own_row, owns
 from opencontractserver.shared.services.authorization.sources import (
     editable_columns,
     editable_fieldsets,
@@ -852,8 +852,8 @@ also_decides(
 
 def _deletes_column(user, column) -> bool:
     return (
-        column.fieldset.corpus_id is None
-        and ExtractService.user_has(column, user, PermissionTypes.DELETE)
+        owns(user, column, PermissionTypes.DELETE, attempt=False)
+        and editable_fieldsets(user).filter(pk=column.fieldset_id).exists()
         and not column_reaches_beyond(user, column)
         and not ExtractService.require_deletable(column, user)
     )

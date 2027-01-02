@@ -13,9 +13,11 @@ from django.test import TestCase, override_settings
 from walls import barriers
 from walls.models import AuditEvent
 
+from config.graphql.annotation_serializers import AnnotationLabelSerializer
 from opencontractserver.analyzer.models import Analysis, Analyzer
 from opencontractserver.annotations.models import AnnotationLabel, LabelSet, Note
 from opencontractserver.annotations.services import NoteService
+from opencontractserver.annotations.services.label_service import LabelService
 from opencontractserver.badges.models import Badge, UserBadge
 from opencontractserver.badges.services import BadgeService
 from opencontractserver.conversations.services import ModeratorService
@@ -31,7 +33,6 @@ from opencontractserver.corpuses.services import (
     DocumentLifecycleService,
     FolderCRUDService,
 )
-from opencontractserver.corpuses.services.labels import CorpusLabelService
 from opencontractserver.document_imports.services import (
     ImportRefused,
     _import_target,
@@ -44,7 +45,7 @@ from opencontractserver.documents.services import (
 )
 from opencontractserver.documents.versioning import add_version
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
-from opencontractserver.extracts.services import MetadataService
+from opencontractserver.extracts.services import ExtractService, MetadataService
 from opencontractserver.research.models import ResearchReport
 from opencontractserver.research.services.research_reports import (
     ResearchReportService,
@@ -88,7 +89,7 @@ EXPECTED: dict[str, dict[str, set[str]]] = {
     "documents.Document": {
         "put an earlier version back": {"owner", "editor"},
         # It is in a corpus, and not in the trash.
-        "delete it for good, with its later versions": set(),
+        "delete it for good, while no corpus has it": set(),
         "get it back from the trash of a corpus": set(),
     },
     "documents.IngestionSource": {"upload from it, change it and delete it": {"owner"}},
@@ -369,7 +370,7 @@ class SituationTests(TestCase):
         self.assertFalse(self.check(self.owner, top, what, delete))
 
     def test_deleting_a_document(self):
-        what = "delete it for good, with its later versions"
+        what = "delete it for good, while no corpus has it"
         alone = Document.objects.create(title="Draft", creator=self.owner)
         later = Document.objects.create(title="2", creator=self.owner, parent=alone)
 
@@ -473,16 +474,57 @@ class SituationTests(TestCase):
         DocumentLifecycleService.soft_delete_document(self.owner, document, self.corpus)
         self.assertTrue(self.check(self.owner, document, what, restore))
 
-    def test_labels_of_a_corpus_that_is_closed(self):
+    def test_labels_are_up_to_whoever_may_change_the_set(self):
+        """The corpus can be closed to them, and its editor may have no say in the set."""
         labels = LabelSet.objects.create(title="Mine", creator=self.other)
         Corpus.objects.filter(pk=self.corpus.pk).update(label_set=labels)
-        says = self.check(
-            self.other,
-            self.corpus,
-            "add labels to its label set",
-            lambda: CorpusLabelService.list_offered(self.other, self.corpus.pk).ok,
+
+        def add():
+            data = {
+                "text": "Rent",
+                "label_type": "TOKEN_LABEL",
+                "creator_id": person.pk,
+            }
+            new = AnnotationLabelSerializer(data=data)
+            return LabelService.add_to_set(person, labels.pk, new).ok
+
+        what = "add labels to its label set"
+        for person, expected in ((self.other, True), (self.editor, False)):
+            self.assertIs(self.check(person, self.corpus, what, add), expected)
+
+    def test_deleting_a_column_under_a_hold_on_changes(self):
+        column = Column.objects.create(
+            name="Rent",
+            query="Rent?",
+            output_type="str",
+            fieldset=Fieldset.objects.create(name="Terms", creator=self.owner),
+            creator=self.owner,
         )
-        self.assertFalse(says)
+        what = "delete it from an extraction schema, with its values"
+
+        def delete():
+            return ExtractService.delete_column(self.owner, column.pk).ok
+
+        self.assertTrue(self.check(self.owner, column, what, delete))
+        barriers.hold("Hold", [column], ["extracts.update_column"])
+        self.assertFalse(self.check(self.owner, column, what, delete))
+
+    def test_an_earlier_version_that_is_closed_to_the_editor(self):
+        first = self.file()
+        path = first.path_records.get(is_current=True)
+        now, _ = add_version(path, self.owner, title="Lease", file_type="text/plain")
+        grant(self.editor, now, [P.CRUD])
+        for version, expected in ((first, False), (now, True)):
+            says = self.check(
+                self.editor,
+                version,
+                "put an earlier version back",
+                lambda: DocumentVersionService.can_restore(
+                    self.editor, version, self.corpus.pk
+                )
+                and BaseService.get_or_none(Document, version.pk, self.editor),
+            )
+            self.assertIs(says, expected)
 
     def test_an_action_that_is_switched_off(self):
         action = CorpusAction.objects.create(

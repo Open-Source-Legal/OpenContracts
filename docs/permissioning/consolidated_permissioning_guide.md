@@ -61,8 +61,9 @@ moderate a thread or run an analyzer on a corpus. Those of the authorization pac
 `explain.py::OTHER_RULES`, and an app service adds its own next to the rule with
 `also_decides` (`tests/architecture/test_explained_rules.py`). Asked about DELETE, it also
 says whether something that has to stay would go along. Corpuses, folders and documents have
-a line of their own for what their service deletes. It names walls and groups, so treat
-it as confidential.
+a line of their own for what their service deletes. Records that refer to a row and keep it,
+such as the ingestion runs of a corpus, are no question of rights and not in the answer. It
+names walls and groups, so treat it as confidential.
 
 Most refused changes are logged at INFO with IDs that fit the command:
 `Access denied: user=7 action=UPDATE object=corpuses.Corpus:12`. They are also in the

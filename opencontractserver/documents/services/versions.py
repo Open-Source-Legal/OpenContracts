@@ -203,6 +203,8 @@ def _restores(user, document) -> bool:
     """In one of the corpuses that have some version of it."""
     from opencontractserver.documents.models import DocumentPath
 
+    if not DocumentVersionService.user_has(document, user, PermissionTypes.READ):
+        return False
     paths = DocumentPath.objects.live(
         document__version_tree_id=document.version_tree_id
     )
