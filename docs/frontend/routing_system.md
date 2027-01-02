@@ -490,70 +490,15 @@ useEffect(() => {
 
 ### GraphQL Queries
 
-**Corpus Resolution** (`src/graphql/queries.ts:RESOLVE_CORPUS_BY_SLUGS_FULL`):
-```graphql
-query ResolveCorpusBySlugsFull($userSlug: String!, $corpusSlug: String!) {
-  corpusBySlugs(userSlug: $userSlug, corpusSlug: $corpusSlug) {
-    id
-    slug
-    title
-    description
-    creator { id username slug }
-    labelSet { id title }
-    myPermissions
-    isPublic
-  }
-}
-```
+`src/graphql/queries.ts` has one query for each kind of page:
 
-**Document Resolution** (`src/graphql/queries.ts:RESOLVE_DOCUMENT_BY_SLUGS_FULL`):
-```graphql
-query ResolveDocumentBySlugsFull($userSlug: String!, $documentSlug: String!) {
-  documentBySlugs(userSlug: $userSlug, documentSlug: $documentSlug) {
-    id
-    slug
-    title
-    description
-    creator { id username slug }
-    corpus { id slug title creator { id slug } }
-    pdfFile { id url }
-  }
-}
-```
-
-**Extract Resolution** (`src/graphql/queries.ts:RESOLVE_EXTRACT_BY_ID`):
-```graphql
-query ResolveExtractById($extractId: ID!) {
-  extract(id: $extractId) {
-    id
-    name
-    created
-    started
-    finished
-    error
-    myPermissions
-    creator { id username slug }
-    corpus { id slug title creator { id slug } }
-    fieldset { id name description }
-  }
-}
-```
-
-**Document in Corpus** (`src/graphql/queries.ts:RESOLVE_DOCUMENT_IN_CORPUS_BY_SLUGS_FULL`):
-```graphql
-query ResolveDocumentInCorpusBySlugsFull(
-  $userSlug: String!
-  $corpusSlug: String!
-  $documentSlug: String!
-) {
-  corpusBySlugs(userSlug: $userSlug, corpusSlug: $corpusSlug) { ... }
-  documentInCorpusBySlugs(
-    userSlug: $userSlug
-    corpusSlug: $corpusSlug
-    documentSlug: $documentSlug
-  ) { ... }
-}
-```
+| Query | Resolves |
+|-------|----------|
+| `RESOLVE_CORPUS_BY_SLUGS_FULL` | A corpus, by the slugs of its creator and itself |
+| `RESOLVE_DOCUMENT_BY_SLUGS_FULL` | A document on its own, by the same |
+| `RESOLVE_DOCUMENT_IN_CORPUS_BY_SLUGS_FULL` | A corpus and a document in it, in one request. `?v=` selects a version |
+| `RESOLVE_EXTRACT_BY_ID` | An extract. Extracts have no slug |
+| `RESOLVE_RESEARCH_REPORT_BY_SLUG` | A research report |
 
 ### Performance Optimizations
 

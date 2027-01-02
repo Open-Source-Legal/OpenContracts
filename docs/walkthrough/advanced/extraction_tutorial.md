@@ -10,7 +10,7 @@ document retrieval and structured data extraction. For technical implementation 
 
 - OpenContracts instance running with Celery workers
 - Documents uploaded to a corpus
-- Admin or appropriate permissions for creating fieldsets
+- UPDATE on that corpus, which it takes to run an extract there
 
 ## Step 1: Create a Fieldset
 
@@ -34,43 +34,36 @@ mutation CreateContractFieldset {
         description: "Extract key terms from contracts"
     ) {
         ok
-        objId
         message
+        obj {
+            id
+        }
     }
 }
 ```
 
 ## Step 2: Define Columns
 
-Columns specify individual fields to extract.
-
-### Example: Extract Multiple Contract Fields
-
-Let's create columns for common contract data points:
-
-#### Party Names Column
+Columns specify individual fields to extract. Each needs a `query`, or a `matchText` in its place.
+Next to a query, `matchText` can list example values, separated by `|||`. This request creates
+four columns:
 
 ```graphql
-mutation CreatePartiesColumn {
-    createColumn(
-        fieldsetId: "your-fieldset-id"
+mutation CreateContractColumns($fieldsetId: ID!) {
+    parties: createColumn(
+        fieldsetId: $fieldsetId
         name: "Parties"
         query: "Who are the contracting parties in this agreement?"
         outputType: "list[str]"
-        mustContainText: "PARTIES"
     ) {
         ok
-        objId
+        message
+        obj {
+            id
+        }
     }
-}
-```
-
-#### Effective Date Column
-
-```graphql
-mutation CreateDateColumn {
-    createColumn(
-        fieldsetId: "your-fieldset-id"
+    effectiveDate: createColumn(
+        fieldsetId: $fieldsetId
         name: "Effective Date"
         query: "What is the effective date of this contract?"
         outputType: "str"
@@ -78,44 +71,61 @@ mutation CreateDateColumn {
         limitToLabel: "date-clause"
     ) {
         ok
-        objId
+        message
+        obj {
+            id
+        }
     }
-}
-```
-
-#### Payment Terms Column
-
-```graphql
-mutation CreatePaymentColumn {
-    createColumn(
-        fieldsetId: "your-fieldset-id"
+    paymentTerms: createColumn(
+        fieldsetId: $fieldsetId
         name: "Payment Terms"
         query: "What are the payment terms and amounts?"
         outputType: "str"
         mustContainText: "PAYMENT"
     ) {
         ok
-        objId
+        message
+        obj {
+            id
+        }
     }
-}
-```
-
-#### Termination Conditions Column
-
-```graphql
-mutation CreateTerminationColumn {
-    createColumn(
-        fieldsetId: "your-fieldset-id"
+    termination: createColumn(
+        fieldsetId: $fieldsetId
         name: "Termination Conditions"
         query: "Under what conditions can this contract be terminated?"
-        outputType: "list[str]"
+        outputType: "str"
         extractIsList: true
     ) {
         ok
-        objId
+        message
+        obj {
+            id
+        }
     }
 }
 ```
+
+### Output Types
+
+`outputType` is one of these:
+
+- A primitive: `str`, `int`, `float` or `bool`
+- A list of them, such as `list[str]`
+- A record with one `name: type` field per line
+
+`extractIsList` makes a list of any of them, which is how to get several records. An invalid type
+is noticed when the extract runs, and the cells of that column fail.
+
+### Constraints
+
+- `instructions` tells the agent how to answer, for example "Numeric value only, no currency
+  symbols".
+- `mustContainText` narrows the search to the sections that have this text. If a document does not
+  have it, nothing is found there.
+- `limitToLabel` narrows it to what is annotated with this label. It has no effect on a document
+  without such annotations.
+
+[Tabula Razer](../../extract_and_retrieval/standalone_extraction.md) applies all of these.
 
 ## Step 3: Create an Extract
 
@@ -135,15 +145,31 @@ An extract links your fieldset to specific documents.
 ### Via GraphQL
 
 ```graphql
-mutation CreateExtract {
+mutation CreateExtract($fieldsetId: ID!, $corpusId: ID) {
     createExtract(
         name: "Q4 Contract Analysis"
-        fieldsetId: "your-fieldset-id"
-        corpusId: "your-corpus-id"
-        documentIds: ["doc1", "doc2", "doc3"]
+        fieldsetId: $fieldsetId
+        corpusId: $corpusId
     ) {
         ok
-        objId
+        msg
+        obj {
+            id
+            documentCount
+        }
+    }
+}
+```
+
+With a `corpusId`, the extract starts out with all documents of the corpus that you have READ on
+yourself. Take out the ones you don't want with `removeDocsFromExtract`. Without a `corpusId` it
+has none, and you add them:
+
+```graphql
+mutation ChooseDocuments($extractId: ID!, $documentIds: [ID]!) {
+    addDocsToExtract(extractId: $extractId, documentIds: $documentIds) {
+        ok
+        message
     }
 }
 ```
@@ -166,46 +192,43 @@ mutation RunExtraction {
 ### Via Python Script
 
 ```python
-from opencontractserver.tasks.extract_orchestrator_tasks import run_extract
-from opencontractserver.extracts.models import Extract
+from opencontractserver.extracts.services import ExtractService
 
-# Get the extract
-extract = Extract.objects.get(id="your-extract-id")
-
-# Start extraction
-run_extract.delay(extract.id, user.id)
+extract = ExtractService.start(user, extract_id)
 ```
+
+`extract` is `None` if `user` may not run it. To run several extracts, start each of them. The
+cells of all extracts share the Celery workers.
 
 ## Step 5: Monitor Progress
 
 ### Check Extract Status
 
 ```graphql
-query ExtractStatus {
-    extract(id: "your-extract-id") {
+query ExtractStatus($extractId: ID!) {
+    extract(id: $extractId) {
         name
         started
         finished
         error
-        datacells {
-            edges {
-                node {
-                    id
-                    column {
-                        name
-                    }
-                    document {
-                        title
-                    }
-                    started
-                    completed
-                    failed
-                }
+        fullDatacellList {
+            id
+            column {
+                name
             }
+            document {
+                title
+            }
+            started
+            completed
+            failed
         }
     }
 }
 ```
+
+`finished` is set when the last cell has ended, whether or not it found something. The creator of
+the extract also gets a notification.
 
 ### Monitor via Django Admin
 
@@ -220,173 +243,56 @@ Once extraction completes, retrieve the structured data.
 ### Query All Results
 
 ```graphql
-query GetExtractResults {
-    extract(id: "your-extract-id") {
-        datacells {
-            edges {
-                node {
-                    document {
-                        title
-                    }
-                    column {
-                        name
-                    }
-                    data
-                    completed
-                }
+query GetExtractResults($extractId: ID!) {
+    extract(id: $extractId) {
+        fullDatacellList {
+            document {
+                title
             }
+            column {
+                name
+            }
+            data
+            correctedData
+            completed
         }
     }
 }
 ```
 
+`data` is an object with the value in it, as in `{"data": "2024-01-15"}`. `correctedData` is what a
+reviewer has entered instead, if anything. A large extract can be read in pages with
+`extractedDatacells(first:, after:)`.
+
 ### Export to CSV
+
+Open the extract in the app and choose **Export CSV**. In a Django shell:
 
 ```python
 import csv
+
 from opencontractserver.extracts.models import Extract
 
-extract = Extract.objects.get(id="your-extract-id")
+extract = Extract.objects.get(pk=extract_id)
+columns = list(extract.fieldset.columns.all())
+values = {
+    (cell.document_id, cell.column_id): (cell.data or {}).get("data")
+    for cell in extract.extracted_datacells.all()
+}
 
-with open('extract_results.csv', 'w', newline='') as csvfile:
-    writer = csv.writer(csvfile)
-
-    # Write header
-    columns = extract.fieldset.columns.all()
-    header = ['Document'] + [col.name for col in columns]
-    writer.writerow(header)
-
-    # Write data rows
+with open("extract_results.csv", "w", newline="", encoding="utf-8") as file:
+    writer = csv.writer(file)
+    writer.writerow(["Document", *(column.name for column in columns)])
     for document in extract.documents.all():
-        row = [document.title]
-        for column in columns:
-            datacell = extract.extracted_datacells.filter(
-                document=document,
-                column=column
-            ).first()
-            row.append(datacell.data if datacell else '')
-        writer.writerow(row)
+        row = [values.get((document.pk, column.pk)) for column in columns]
+        writer.writerow([document.title, *row])
 ```
 
-## Advanced Examples
+## Asking Questions Instead
 
-### Using Custom Output Types
-
-Extract structured data with specific types:
-
-```python
-# Boolean extraction
-column = Column.objects.create(
-    fieldset=fieldset,
-    name="Is Confidential",
-    query="Does this contract contain confidentiality clauses?",
-    output_type="bool"
-)
-
-# Integer extraction
-column = Column.objects.create(
-    fieldset=fieldset,
-    name="Contract Value",
-    query="What is the total contract value in dollars?",
-    output_type="int",
-    instructions="Extract numeric value only, no currency symbols"
-)
-
-# List extraction
-column = Column.objects.create(
-    fieldset=fieldset,
-    name="Deliverables",
-    query="List all deliverables mentioned in the contract",
-    output_type="str",
-    extract_is_list=True
-)
-```
-
-### Filtering with Constraints
-
-Use constraints to improve extraction accuracy:
-
-```python
-# Only extract from specific sections
-column = Column.objects.create(
-    fieldset=fieldset,
-    name="Warranty Period",
-    query="How long is the warranty period?",
-    output_type="str",
-    must_contain_text="WARRANTY",
-    limit_to_label="warranty-clause"
-)
-
-# Multiple constraints
-column = Column.objects.create(
-    fieldset=fieldset,
-    name="Arbitration Location",
-    query="Where will arbitration take place?",
-    output_type="str",
-    must_contain_text="ARBITRATION",
-    instructions="Extract city and state/country",
-    limit_to_label="dispute-resolution"
-)
-```
-
-### Batch Processing
-
-Process multiple extracts efficiently:
-
-```python
-from celery import group
-from opencontractserver.tasks.extract_orchestrator_tasks import run_extract
-
-# Create multiple extracts
-extracts = [
-    Extract.objects.create(
-        name=f"Batch {i}",
-        fieldset=fieldset,
-        corpus=corpus
-    ) for i in range(5)
-]
-
-# Add documents to each extract
-for i, extract in enumerate(extracts):
-    docs = documents[i*10:(i+1)*10]  # 10 docs per extract
-    extract.documents.set(docs)
-
-# Run all extracts in parallel
-job = group(
-    run_extract.si(extract.id, user.id)
-    for extract in extracts
-)
-result = job.apply_async()
-
-# Wait for completion
-result.get()
-```
-
-## Using WebSocket for Corpus Queries
-
-For interactive exploration, use the WebSocket API:
-
-```javascript
-// Connect to corpus WebSocket
-const ws = new WebSocket(`wss://your-server/ws/corpus/${corpusId}/`);
-
-ws.onopen = () => {
-    // Query about extracted data
-    ws.send(JSON.stringify({
-        query: "Summarize the payment terms across all contracts"
-    }));
-};
-
-ws.onmessage = (event) => {
-    const data = JSON.parse(event.data);
-
-    if (data.type === 'ASYNC_CONTENT') {
-        console.log('Response:', data.delta);
-    } else if (data.type === 'ASYNC_SOURCES') {
-        console.log('Sources:', data.sources);
-    }
-};
-```
+To explore documents without a fieldset, chat with the corpus. The chat uses a WebSocket at
+`/ws/agent-chat/?corpus_id=…`, described in the
+[protocol](../../architecture/websocket/protocol.md).
 
 ## Troubleshooting
 
@@ -394,28 +300,23 @@ ws.onmessage = (event) => {
 
 #### Extraction Fails Immediately
 
-Check Celery workers are running:
-```bash
-celery -A config worker -l info -Q celery,extract,ml
-```
+Check Celery workers are running. `compose/local/django/celery/worker/start` has the command and the
+queues. Extraction uses the default queue, `celery`.
 
 #### No Data Extracted
 
 - Verify documents contain expected text
-- Check `must_contain_text` constraints aren't too restrictive
-- Review `limit_to_label` - ensure annotations exist with that label
+- Check `mustContainText` constraints aren't too restrictive
+- Read `stacktrace` of the cell, which starts with a `failure_mode`. Only the creator of the cell and
+  site administrators get it
 
 #### Incorrect Data Types
 
-Ensure `output_type` is a valid Python type:
-- Primitives: `str`, `int`, `float`, `bool`
-- Lists: `list[str]`, `list[int]`, etc.
-- Or use `extract_is_list=True` with base type
+See [Output Types](#output-types).
 
 #### Slow Extraction
 
 - Increase Celery worker count
-- Reduce `max_token_length` if context is too large
 - Use more specific queries to reduce search scope
 
 ### Debugging
@@ -448,12 +349,10 @@ for cell in failed_cells:
 ## Best Practices
 
 1. **Start Small**: Test with a few documents before processing entire corpus
-2. **Iterate on Queries**: Refine column queries based on initial results
-3. **Use Constraints**: Apply `must_contain_text` and `limit_to_label` for accuracy
+2. **Iterate on Queries**: Refine column queries based on initial results, and compare the runs with `createExtractIteration` and `compareExtracts`
+3. **Use Constraints**: Apply `mustContainText` and `limitToLabel` for accuracy
 4. **Monitor Progress**: Check extraction status regularly
-5. **Handle Failures**: Implement retry logic for failed datacells
-6. **Validate Results**: Spot-check extracted data for accuracy
-7. **Export Regularly**: Save results to avoid data loss
+5. **Validate Results**: Spot-check extracted data for accuracy
 
 ## Next Steps
 

@@ -24,9 +24,12 @@ Corpus Actions automate processing when specific events occur in a corpus. You c
 | Trigger | Event | Supported Actions |
 |---------|-------|-------------------|
 | `add_document` | Document added to corpus | Fieldset, Analyzer, Agent |
-| `edit_document` | Document edited in corpus | Fieldset, Analyzer, Agent |
+| `edit_document` | None yet, see below | Fieldset, Analyzer, Agent |
 | `new_thread` | Discussion thread created | Agent only |
 | `new_message` | Message posted to thread | Agent only |
+
+> **Note**: An action can be set to `edit_document`, but nothing fires that trigger yet. A new
+> version of a document counts as added, so it fires `add_document`.
 
 > **Note**: Thread and message triggers are designed for AI-powered moderation workflows. See the [walkthrough guide](../walkthrough/step-9-corpus-actions.md) for detailed examples.
 
@@ -75,17 +78,19 @@ Or select an existing agent configuration:
 
 ### 1. Querying Document Actions
 
-Query available actions for a document in a corpus using the `document_corpus_actions` query:
+`documentCorpusActions` returns the actions of a corpus, together with the extracts and
+analyses that have this document. Without `corpusId` it returns no actions, and the extracts
+and analyses of every corpus.
 
 ```graphql
-query GetDocumentActions($documentId: ID!, $corpusId: ID!) {
-  document_corpus_actions(documentId: $documentId, corpusId: $corpusId) {
-    corpus_actions {
+query GetDocumentActions($documentId: ID!, $corpusId: ID) {
+  documentCorpusActions(documentId: $documentId, corpusId: $corpusId) {
+    corpusActions {
       id
       name
       trigger
       disabled
-      run_on_all_corpuses
+      runOnAllCorpuses
       fieldset {
         id
         name
@@ -94,33 +99,36 @@ query GetDocumentActions($documentId: ID!, $corpusId: ID!) {
         id
         description
       }
-      agent_config {
+      agentConfig {
         id
         name
-        system_instructions
+        systemInstructions
       }
-      task_instructions
-      pre_authorized_tools
+      taskInstructions
+      preAuthorizedTools
     }
     extracts {
       id
       name
     }
-    analysis_rows {
+    analysisRows {
       id
-    }
-    agent_results {
-      id
-      status
-      agent_response
+      analysis {
+        id
+      }
     }
   }
 }
 ```
 
+What agents answered is in `agentActionResults`, see
+[below](#3-querying-agent-action-results).
+
 ### 2. Creating Corpus Actions
 
-Use the `create_corpus_action` mutation to create a new action. You must specify exactly ONE of: `fieldsetId`, `analyzerId`, or `agentConfigId`.
+Use the `createCorpusAction` mutation. An action fills a fieldset, runs an analyzer, or has an
+agent follow `taskInstructions`. The agent is the one in `agentConfigId`, a new one
+(`createAgentInline`), or none in particular.
 
 #### Fieldset-based Action
 
@@ -128,7 +136,7 @@ Run data extraction when documents are added:
 
 ```graphql
 mutation CreateFieldsetAction {
-  create_corpus_action(
+  createCorpusAction(
     corpusId: "Q29ycHVzVHlwZTox"
     trigger: "add_document"
     name: "Extract Contract Data"
@@ -148,13 +156,13 @@ mutation CreateFieldsetAction {
 
 #### Analyzer-based Action
 
-Run analysis when documents are edited:
+Run analysis when documents are added:
 
 ```graphql
 mutation CreateAnalyzerAction {
-  create_corpus_action(
+  createCorpusAction(
     corpusId: "Q29ycHVzVHlwZTox"
-    trigger: "edit_document"
+    trigger: "add_document"
     name: "Classify Document Type"
     analyzerId: "QW5hbHl6ZXJUeXBlOjE="
     disabled: false
@@ -176,7 +184,7 @@ Invoke an AI agent with pre-authorized tools:
 
 ```graphql
 mutation CreateAgentAction {
-  create_corpus_action(
+  createCorpusAction(
     corpusId: "Q29ycHVzVHlwZTox"
     trigger: "add_document"
     name: "Auto-Generate Summary"
@@ -198,12 +206,17 @@ mutation CreateAgentAction {
     obj {
       id
       name
-      task_instructions
-      pre_authorized_tools
+      taskInstructions
+      preAuthorizedTools
     }
   }
 }
 ```
+
+An agent has the tools of its configuration, or the defaults for the trigger if that lists none
+(`opencontractserver/constants/corpus_actions.py::DEFAULT_TOOLS_BY_TRIGGER`).
+`preAuthorizedTools` adds none. It says which of them may run without approval. Left empty, all
+of them may, except for the ones that the agent lists in `permissionRequiredTools`.
 
 ### Input Parameters
 
@@ -212,10 +225,11 @@ mutation CreateAgentAction {
 | `corpusId` | Yes | The corpus to attach the action to |
 | `trigger` | Yes | One of: `"add_document"`, `"edit_document"`, `"new_thread"`, `"new_message"` |
 | `name` | No | Custom name (defaults to "Corpus Action") |
-| `fieldsetId` | One of three | Fieldset for data extraction (document triggers only) |
-| `analyzerId` | One of three | Analyzer for classification/annotation (document triggers only) |
-| `agentConfigId` | One of three | Agent configuration for AI processing |
-| `taskInstructions` | No | Task-specific prompt for agent actions |
+| `fieldsetId` | One at most | Fieldset for data extraction (document triggers only) |
+| `analyzerId` | One at most | Analyzer for classification/annotation (document triggers only) |
+| `agentConfigId` | One at most | Agent configuration for AI processing |
+| `createAgentInline` | One at most | Makes an agent of this corpus from the `inlineAgent…` arguments. For thread and message triggers it takes moderation tools only |
+| `taskInstructions` | For agents | What the agent should do. Without any of the four above, it is enough on its own. Refused for a fieldset or analyzer |
 | `preAuthorizedTools` | No | Tools pre-approved for automated execution |
 | `disabled` | No | Whether action is initially disabled |
 | `runOnAllCorpuses` | No | Run on all corpuses (admin only) |
@@ -244,37 +258,17 @@ The mutation returns:
 - `message`: Description of the result or error
 - `obj`: The created CorpusAction if successful, null if failed
 
-Common error cases:
+`opencontractserver/corpuses/services/corpus_actions.py::CorpusActionService.create_action`
+words the refusals. Common ones:
 
-```graphql
-# Missing permission
-{
-  "ok": false,
-  "message": "You don't have permission to create actions for this corpus",
-  "obj": null
-}
-
-# Invalid action type configuration
-{
-  "ok": false,
-  "message": "Exactly one of fieldset_id, analyzer_id, or agent_config_id must be provided",
-  "obj": null
-}
-
-# Missing fieldset permission
-{
-  "ok": false,
-  "message": "You don't have permission to use this fieldset",
-  "obj": null
-}
-
-# Missing agent config permission
-{
-  "ok": false,
-  "message": "You don't have permission to use this agent configuration",
-  "obj": null
-}
-```
+| Message | Cause |
+|---------|-------|
+| "You don't have permission to create actions on this corpus" | No CRUD on the corpus, or no such corpus |
+| "Only one of fieldset_id, analyzer_id, agent_config_id, or create_agent_inline can be provided" | More than one of them |
+| "Provide one of: fieldset_id, analyzer_id, agent_config_id, create_agent_inline, or task_instructions" | None of them |
+| "task_instructions is required for agent actions" | An agent without a task |
+| "Agent configuration not found" | No READ on the agent, or no such agent |
+| "Resource unavailable for this action scope." | The fieldset, analyzer or agent belongs to another corpus, or the analyzer is switched off |
 
 ### 3. Querying Agent Action Results
 
@@ -282,7 +276,7 @@ For agent-based actions, you can query execution results:
 
 ```graphql
 query GetAgentResults($corpusActionId: ID!) {
-  agent_action_results(corpusActionId: $corpusActionId) {
+  agentActionResults(corpusActionId: $corpusActionId) {
     edges {
       node {
         id
@@ -291,22 +285,27 @@ query GetAgentResults($corpusActionId: ID!) {
           title
         }
         status
-        agent_response
-        tools_executed
-        started_at
-        completed_at
-        error_message
+        agentResponse
+        toolsExecuted
+        startedAt
+        completedAt
+        errorMessage
       }
     }
   }
 }
 ```
 
+`documentId` and `status` narrow the results down. The `status` argument is a string in lower
+case, such as `"completed"`.
+
 Result statuses:
 - `PENDING` - Queued for execution
 - `RUNNING` - Currently executing
 - `COMPLETED` - Successfully finished
-- `FAILED` - Execution failed (see `error_message`)
+- `FAILED` - Execution failed (see `errorMessage`)
+
+`corpusActionExecutions` lists the runs of all three kinds of actions, including skipped ones.
 
 ## Common Use Cases
 
@@ -314,7 +313,7 @@ Result statuses:
 
 ```graphql
 mutation {
-  create_corpus_action(
+  createCorpusAction(
     corpusId: "..."
     trigger: "add_document"
     name: "Auto-Summarize"
@@ -325,30 +324,17 @@ mutation {
 }
 ```
 
-### Auto-Tagging
+### Auto-Annotation
 
 ```graphql
 mutation {
-  create_corpus_action(
+  createCorpusAction(
     corpusId: "..."
     trigger: "add_document"
-    name: "Auto-Tag Documents"
+    name: "Annotate Key Passages"
     agentConfigId: "..."
-    taskInstructions: "Analyze this document and add appropriate tags based on content type and subject matter."
-    preAuthorizedTools: ["load_document_text", "add_document_annotation"]
-  ) { ok }
-}
-```
-
-### Data Extraction on Edit
-
-```graphql
-mutation {
-  create_corpus_action(
-    corpusId: "..."
-    trigger: "edit_document"
-    name: "Re-extract on Edit"
-    fieldsetId: "..."
+    taskInstructions: "Find the title, the parties and the governing law, and annotate each with a label of that name."
+    preAuthorizedTools: ["load_document_text", "add_annotations_from_exact_strings"]
   ) { ok }
 }
 ```
@@ -359,7 +345,7 @@ Automatically moderate new messages in discussion threads:
 
 ```graphql
 mutation {
-  create_corpus_action(
+  createCorpusAction(
     corpusId: "..."
     trigger: "new_message"
     name: "Auto-Moderate Messages"
@@ -394,7 +380,7 @@ Automatically greet users when they create discussion threads:
 
 ```graphql
 mutation {
-  create_corpus_action(
+  createCorpusAction(
     corpusId: "..."
     trigger: "new_thread"
     name: "Welcome New Threads"

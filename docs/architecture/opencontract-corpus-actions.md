@@ -1,8 +1,6 @@
 # CorpusAction System in OpenContracts
 
-Last Updated: 2026-01-09
-
-The CorpusAction system in OpenContracts automates document processing when documents are added to or edited in a corpus. This system is designed to be flexible, allowing for different types of actions to be triggered based on configuration.
+The CorpusAction system in OpenContracts runs work when documents are added to a corpus, and when threads or messages are posted in it. This system is designed to be flexible, allowing for different types of actions to be triggered based on configuration.
 
 > **Note on Document-Corpus Relationships**: The `DocumentPath` model (defined in [`opencontractserver/documents/models.py`](../../opencontractserver/documents/models.py)) is the **source of truth** for tracking where documents live within corpuses. It implements the Path Tree from the dual-tree versioning architecture and tracks lifecycle events (import, update, move, delete, restore). See [`docs/architecture/document_versioning.md`](./document_versioning.md) for the full architecture.
 
@@ -55,95 +53,54 @@ graph TD
 
 ## Key Components
 
-1. **CorpusAction Model**: Defines the action to be taken, including:
-   - Reference to the associated corpus
-   - Trigger type (ADD_DOCUMENT, EDIT_DOCUMENT)
-   - Reference to ONE of: Fieldset, Analyzer, or AgentConfiguration
-   - Optional: `task_instructions` and `pre_authorized_tools` for agent actions
+1. **`CorpusAction`** (`opencontractserver/corpuses/models.py::CorpusAction`) has the corpus, the
+   trigger, and what to do: fill a `fieldset`, run an `analyzer`, or have an agent follow
+   `task_instructions`. An agent action can name an `agent_config`, and lists in
+   `pre_authorized_tools` which tools may run without approval. The constraint
+   `valid_action_type_configuration` refuses other combinations.
 
-2. **CorpusActionTrigger Enum**: Defines trigger events
-   - `ADD_DOCUMENT` - Fires when documents are added
-   - `EDIT_DOCUMENT` - Fires when documents are edited
+2. **`CorpusActionTrigger`** (same file) has the triggers:
+   - `ADD_DOCUMENT` fires for a new document, and for a new version of one.
+   - `EDIT_DOCUMENT` can be chosen, but nothing fires it yet.
+   - `NEW_THREAD` and `NEW_MESSAGE` fire for discussions in the corpus, and only for agent
+     actions (`opencontractserver/corpuses/signals.py`).
+   - `MANUAL_BATCH` marks a batch run that somebody started by hand. No action can be set to it.
 
-3. **Direct Trigger Points** (no M2M signals — invoked directly in code):
-   - `Corpus.add_document()` — triggers actions if document is ready (`backend_lock=False`)
-   - `import_document()` — same pattern as `add_document()`
-   - `set_doc_lock_state()` — triggers deferred actions when document processing completes, queries `DocumentPath` for corpus membership
+3. **Direct trigger points** for documents (no signals):
+   - `Corpus.add_document()` triggers actions if the document is ready (`backend_lock=False`)
+   - `import_document()` does the same
+   - `set_doc_lock_state()` triggers them when the processing of a document completes
 
-5. **Celery Tasks**: Perform the actual processing asynchronously
+4. **`CorpusActionExecution`** (same file) records each run, whatever kind of action it is.
+
+5. **Celery tasks** do the work.
 
 ## Process Flow
 
 ### 1. Document Addition with Direct Triggering
 
-When a document is added to a corpus via `Corpus.add_document()`, actions are triggered directly if the document is ready:
-
-```python
-# In Corpus.add_document() (opencontractserver/corpuses/models.py)
-# After creating the DocumentPath record:
-if not document.backend_lock:
-    # Document is ready — trigger actions immediately
-    process_corpus_action.si(
-        corpus_id=self.id,
-        document_ids=[document.id],
-        user_id=user.id,
-        trigger=CorpusActionTrigger.ADD_DOCUMENT,
-    ).apply_async()
-# If document is locked, actions are deferred to set_doc_lock_state()
-```
+`opencontractserver/corpuses/models.py::Corpus.add_document` queues `process_corpus_action` once
+the new `DocumentPath` is committed, if the document is ready. It runs the actions as the user
+who adds the document. For a locked document it leaves that to `set_doc_lock_state`.
 
 ### 2. Processing Complete (Deferred Actions)
 
-When document parsing finishes, `opencontractserver/tasks/doc_tasks.py::set_doc_lock_state` queues `process_corpus_action` once for each corpus the document has a live `DocumentPath` in. Like the immediate trigger above, it runs the actions as the user who put the document in that corpus (the path's `creator`), never as the corpus owner. Each action checks that user's own access: a fieldset action skips documents they cannot read, and a runner who adds cells to the action's shared extract gets READ on it. Its rows stay filtered by document permission.
+When document parsing finishes, `opencontractserver/tasks/doc_tasks.py::set_doc_lock_state` queues `process_corpus_action` once for each corpus the document has a live `DocumentPath` in. Like the immediate trigger above, it runs the actions as the user who put the document in that corpus (the path's `creator`), never as the corpus owner. Each action checks that user's own access: a fieldset action skips documents they cannot read. Adding cells to the action's shared extract gives nobody access to it.
 
 ### 3. Action Processing
 
-The `process_corpus_action` task determines the appropriate action based on configuration:
+`opencontractserver/tasks/corpus_tasks.py::process_corpus_action` takes the actions of the corpus
+that are switched on and match the trigger, and those that run on all corpuses. It leaves out an
+action whose installer may no longer run it
+(`opencontractserver/shared/services/authorization/corpus_actions.py::triggered_actions`). Each
+document gets a `CorpusActionExecution`. Then:
 
-```python
-@shared_task
-def process_corpus_action(
-    corpus_id: str | int,
-    document_ids: list[str | int],
-    user_id: str | int,
-    trigger: str | None = None,
-):
-    # Build query for matching actions
-    base_query = Q(corpus_id=corpus_id, disabled=False) | Q(
-        run_on_all_corpuses=True, disabled=False
-    )
-    if trigger:
-        base_query &= Q(trigger=trigger)
-
-    actions = CorpusAction.objects.filter(base_query)
-
-    for action in actions:
-        if action.fieldset:
-            # Path A: Run Extract with Fieldset. The accumulating extract
-            # belongs to the triggering corpus (corpus_id), so a
-            # run_on_all_corpuses action extracts where it fires. Documents
-            # the runner cannot extract there
-            # (ExtractService.filter_documents_in_scope) get no cells and a
-            # SKIPPED execution; the rest dispatch via dispatch_extract_cells.
-
-        elif action.analyzer:
-            # Path B: Run Analysis
-            if action.analyzer.task_name:
-                # Task-based analyzer (decorated with @doc_analyzer_task)
-                run_task_name_analyzer.si(analysis_id=analysis.id, ...).apply_async()
-            else:
-                # Gremlin-hosted analyzer
-                start_analysis.s(analysis_id=analysis.id, ...).apply_async()
-
-        elif action.agent_config:
-            # Path C: Run Agent Action
-            for document_id in document_ids:
-                run_agent_corpus_action.delay(
-                    corpus_action_id=action.id,
-                    document_id=document_id,
-                    user_id=user_id,
-                )
-```
+- **Fieldset**: the cells go into one extract that the action keeps filling in this corpus.
+  Documents that the runner cannot read get no cells and a `SKIPPED` execution.
+- **Analyzer**: `process_analyzer` creates an analysis. It runs the analyzer's task
+  (`task_name`), or sends the documents to its Gremlin host.
+- **Agent**: `opencontractserver/tasks/agent_tasks.py::run_agent_corpus_action` runs once for each
+  document.
 
 ## Behavior Matrix
 
@@ -156,50 +113,9 @@ def process_corpus_action(
 
 ## Creating Corpus Actions
 
-### Via GraphQL
-
-```graphql
-# Fieldset-based action
-mutation {
-  create_corpus_action(
-    corpusId: "Q29ycHVzVHlwZTox"
-    trigger: "add_document"
-    name: "Extract Contract Data"
-    fieldsetId: "RmllbGRzZXRUeXBlOjE="
-  ) {
-    ok
-    obj { id name }
-  }
-}
-
-# Analyzer-based action
-mutation {
-  create_corpus_action(
-    corpusId: "Q29ycHVzVHlwZTox"
-    trigger: "add_document"
-    name: "Classify Documents"
-    analyzerId: "QW5hbHl6ZXJUeXBlOjE="
-  ) {
-    ok
-    obj { id name }
-  }
-}
-
-# Agent-based action
-mutation {
-  create_corpus_action(
-    corpusId: "Q29ycHVzVHlwZTox"
-    trigger: "add_document"
-    name: "Auto-Generate Summary"
-    agentConfigId: "QWdlbnRDb25maWd1cmF0aW9uVHlwZTox"
-    taskInstructions: "Analyze this document and create a summary using update_document_summary tool."
-    preAuthorizedTools: ["load_document_text", "update_document_summary"]
-  ) {
-    ok
-    obj { id name taskInstructions }
-  }
-}
-```
+With `createCorpusAction`, or in the settings of a corpus. See
+[Using Corpus Actions](../corpus_actions/intro_to_corpus_actions.md#via-api) for examples of each
+kind, the arguments and the permissions.
 
 ## Related Documentation
 

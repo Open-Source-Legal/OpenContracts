@@ -1,7 +1,5 @@
 # API Reference
 
-> **Last Updated:** 2026-01-09
-
 ## Django Models
 
 **Source:** [`opencontractserver/extracts/models.py`](../../opencontractserver/extracts/models.py)
@@ -106,6 +104,8 @@ Represents an extraction job.
 | `name` | `CharField(512)` | Extract name |
 | `fieldset` | `ForeignKey(Fieldset)` | Fields to extract |
 | `corpus_action` | `ForeignKey(CorpusAction)` | Associated CorpusAction if triggered by automation (nullable) |
+| `parent_extract` | `ForeignKey(Extract)` | The extract that this one is another iteration of (nullable) |
+| `model_config` | `JSONField` | The model an iteration runs with (nullable) |
 | **Status Fields** | | |
 | `created` | `DateTimeField` | Creation time (auto-set) |
 | `started` | `DateTimeField` | Processing start time (nullable) |
@@ -162,410 +162,63 @@ Stores extracted data for a document/column pair. Supports both automated extrac
 
 ## Celery Tasks
 
-### Orchestration Tasks
+`opencontractserver/tasks/extract_orchestrator_tasks.py`:
 
-#### `run_extract`
+- `run_extract` checks again that the user may run the extract, creates a datacell for each document
+  and column, and queues a task for each cell. Start it through `ExtractService.start`
+  (`opencontractserver/extracts/services/extract_service.py`).
+- `mark_extract_complete` runs after the last cell, however the cells ended. It sets
+  `Extract.finished` and notifies the creator.
 
-Main extraction orchestrator that creates datacells and queues processing.
+`opencontractserver/tasks/data_extract_tasks.py`:
 
-```python
-@shared_task
-def run_extract(
-    extract_id: str | int,
-    user_id: str | int
-) -> None:
-    """
-    Creates Datacells for each document × column combination
-    and queues extraction tasks.
+- `doc_extract_query_task` fills one cell with
+  [Tabula Razer](./standalone_extraction.md). A column can name another task of this module in
+  `task_name`.
 
-    Args:
-        extract_id: ID of Extract to process
-        user_id: ID of user running extraction
-    """
-```
+A cell that fails has `failed`, and a `stacktrace` that starts with its `failure_mode`. The modes are in
+`oc_extract/constants.py` of Tabula Razer and in `opencontractserver/constants/extraction.py`.
 
-#### `mark_extract_complete`
+## Agents and Vector Stores
 
-Marks an extract as finished after all datacells complete.
-
-```python
-@shared_task
-def mark_extract_complete(
-    extract_id: str | int
-) -> None:
-    """
-    Updates Extract.finished timestamp and aggregates
-    any errors from failed datacells.
-
-    Args:
-        extract_id: ID of Extract to mark complete
-    """
-```
-
-### Extraction Tasks
-
-#### `doc_extract_query_task`
-
-Performs structured data extraction using agent framework.
-
-```python
-@celery_task_with_async_to_sync()
-async def doc_extract_query_task(
-    cell_id: int,
-    similarity_top_k: int = 10,
-    max_token_length: int = 64000
-) -> None:
-    """
-    Extracts data for a single datacell using PydanticAI agents.
-
-    Args:
-        cell_id: Datacell ID to process
-        similarity_top_k: Number of similar chunks to retrieve
-        max_token_length: Maximum context tokens
-    """
-```
-
-## Agent System
-
-### Factories
-
-#### `UnifiedAgentFactory`
-
-Creates framework-agnostic agents for document and corpus interactions.
-
-```python
-class UnifiedAgentFactory:
-    @classmethod
-    def for_corpus(
-        cls,
-        corpus_id: int,
-        user_id: int,
-        framework: str = None
-    ) -> CoreAgent:
-        """Create agent for corpus-level queries."""
-
-    @classmethod
-    def for_document(
-        cls,
-        document_id: int,
-        user_id: int,
-        framework: str = None
-    ) -> CoreAgent:
-        """Create agent for document-level queries."""
-```
-
-#### `UnifiedVectorStoreFactory`
-
-Creates appropriate vector store based on framework.
-
-```python
-class UnifiedVectorStoreFactory:
-    @classmethod
-    def create(
-        cls,
-        framework: str,
-        corpus_id: int = None,
-        user_id: int = None,
-        **kwargs
-    ) -> VectorStore:
-        """
-        Create vector store for specified framework.
-
-        Args:
-            framework: "pydantic_ai"
-            corpus_id: Filter by corpus
-            user_id: Filter by user
-            **kwargs: Additional configuration
-        """
-```
-
-### Core Classes
-
-#### `CoreAgent`
-
-Base agent class providing unified interface.
-
-```python
-class CoreAgent:
-    async def query(
-        self,
-        query: str,
-        tools: list[str] = None
-    ) -> AsyncIterator[Event]:
-        """
-        Process a query and stream events.
-
-        Yields:
-            StartEvent: Initial event with IDs
-            ContentEvent: Incremental content
-            SourcesEvent: Source annotations
-            FinishEvent: Final results
-        """
-
-    async def approve_tool(
-        self,
-        tool_call_id: str
-    ) -> None:
-        """Approve a pending tool call."""
-```
-
-#### `CoreAnnotationVectorStore`
-
-Framework-agnostic vector store implementation.
-
-```python
-class CoreAnnotationVectorStore:
-    def __init__(
-        self,
-        corpus_id: int = None,
-        user_id: int = None,
-        embedder_path: str = None,
-        embed_dim: int = 384
-    ):
-        """Initialize vector store with filters."""
-
-    def search(
-        self,
-        query: VectorSearchQuery
-    ) -> list[VectorSearchResult]:
-        """Execute vector similarity search."""
-```
-
-## WebSocket Consumers
-
-### `UnifiedAgentConsumer`
-
-Handles all agent conversation contexts (corpus, document, standalone) over WebSocket.
-
-```python
-class UnifiedAgentConsumer(AsyncWebsocketConsumer):
-    async def connect(self):
-        """Authenticate, parse query params, and initialize context."""
-
-    async def receive(self, text_data):
-        """Process incoming queries and approval decisions."""
-
-    async def disconnect(self, close_code):
-        """Clean up on disconnection."""
-```
-
-**WebSocket URL:** `/ws/agent-chat/?corpus_id=X&document_id=X`
-
-**Query Parameters:** `corpus_id`, `document_id`, `conversation_id`, `agent_id`
-
-**Message Types:**
-
-Client → Server:
-```json
-{
-    "query": "string",                    // User question
-    "approval_decision": true,            // Tool approval
-    "llm_message_id": "string"            // For approval context
-}
-```
-
-Server → Client:
-```json
-{
-    "type": "ASYNC_START|ASYNC_CONTENT|ASYNC_SOURCES|ASYNC_FINISH|...",
-    "data": {}  // Type-specific payload
-}
-```
-
-See [WebSocket Backend Documentation](../architecture/websocket/backend.md) for full details on all consumers (`UnifiedAgentConsumer`, `ThreadUpdatesConsumer`, `NotificationUpdatesConsumer`).
+- Agents: [LLM Framework](../architecture/llms/README.md)
+- Searching annotations: [Vector Stores](./vector_stores.md)
+- The chat over WebSocket: [WebSocket Protocol](../architecture/websocket/protocol.md). The close codes
+  are in `config/websocket/middleware.py`
 
 ## GraphQL API
 
-### Queries
+The [extraction tutorial](../walkthrough/advanced/extraction_tutorial.md) has an example of each
+step, from a new fieldset to the results.
 
-#### Extract Queries
+| Operation | What it does |
+|-----------|--------------|
+| `createFieldset`, `updateFieldset` | Create a fieldset, or change its name and description |
+| `createColumn`, `updateColumn`, `deleteColumn` | Change its columns |
+| `createExtract`, `updateExtract`, `deleteExtract` | Change an extract |
+| `addDocsToExtract`, `removeDocsFromExtract` | Change which documents it has, until it is finished |
+| `startExtract` | Run an extract |
+| `startExtractForDoc` | Create and run an extract of one document |
+| `createExtractIteration`, `compareExtracts` | Run an extract again with another model, fieldset or documents, and compare the results |
+| `approveDatacell`, `rejectDatacell`, `editDatacell` | Review a cell |
+| `fieldsets`, `extracts`, `datacells`, and each of them in the singular | Read them |
 
-```graphql
-query GetExtracts {
-    extracts {
-        edges {
-            node {
-                id
-                name
-                started
-                finished
-                datacells {
-                    edges {
-                        node {
-                            id
-                            data
-                            completed
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-```
+The mutations are in `config/graphql/extract_mutations.py`, the queries in
+`config/graphql/extract_queries.py`, and the rules about who may do what in
+`opencontractserver/extracts/services/extract_service.py`.
 
-#### Fieldset Queries
-
-```graphql
-query GetFieldsets {
-    fieldsets {
-        edges {
-            node {
-                id
-                name
-                description
-                columns {
-                    edges {
-                        node {
-                            id
-                            name
-                            outputType
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-```
-
-### Mutations
-
-#### Start Extract
-
-```graphql
-mutation StartExtract($extractId: ID!) {
-    startExtract(extractId: $extractId) {
-        ok
-        message
-        objId
-    }
-}
-```
-
-#### Create Fieldset
-
-```graphql
-mutation CreateFieldset($name: String!, $description: String!) {
-    createFieldset(
-        name: $name
-        description: $description
-    ) {
-        ok
-        objId
-        message
-    }
-}
-```
+`ExtractType` has its cells as a connection, `extractedDatacells`, and as a list,
+`fullDatacellList`.
 
 ## Configuration Settings
 
-### Agent Framework
+- **Model**: `doc_extract_query_task` takes the preferred model of the corpus, then the default of the
+  system settings, then `DEFAULT_LLM` (`config/settings/base.py`). `_aresolve_extract_model` next to the
+  task has the order.
+- **Celery**: extraction runs on the default queue. `CELERY_TASK_ROUTES` in `config/settings/base.py` has
+  the tasks with a queue of their own.
 
-```python
-# settings.py
+## Output Types
 
-# Framework selection: "pydantic_ai"
-LLMS_DEFAULT_AGENT_FRAMEWORK = "pydantic_ai"
-
-# Model configuration
-LLMS_DEFAULT_MODEL = "gpt-4-turbo"
-LLMS_MAX_TOKENS = 4096
-LLMS_TEMPERATURE = 0.7
-
-# Embedder settings
-PREFERRED_EMBEDDER = "sentence-transformers/all-MiniLM-L6-v2"
-EMBED_DIMENSIONS = 384
-```
-
-### Celery Configuration
-
-```python
-# Celery settings
-CELERY_BROKER_URL = 'redis://localhost:6379'
-CELERY_RESULT_BACKEND = 'redis://localhost:6379'
-
-# Task routing
-CELERY_TASK_ROUTES = {
-    'opencontractserver.tasks.extract_orchestrator_tasks.*': {
-        'queue': 'extract'
-    },
-    'opencontractserver.tasks.data_extract_tasks.*': {
-        'queue': 'ml'
-    }
-}
-```
-
-### WebSocket Configuration
-
-```python
-# Channel layers
-CHANNEL_LAYERS = {
-    'default': {
-        'BACKEND': 'channels_redis.core.RedisChannelLayer',
-        'CONFIG': {
-            'hosts': [('127.0.0.1', 6379)],
-        },
-    },
-}
-
-# WebSocket settings
-WEBSOCKET_TIMEOUT = 300  # seconds
-WEBSOCKET_MAX_MESSAGE_SIZE = 1048576  # 1MB
-```
-
-## Error Codes
-
-### WebSocket Close Codes
-
-| Code | Description |
-|------|-------------|
-| 1000 | Normal closure |
-| 4001 | Authentication failed |
-| 4004 | Resource not found |
-| 4008 | Rate limit exceeded |
-| 5000 | Internal server error |
-
-### Extraction Error Types
-
-| Error | Description |
-|-------|-------------|
-| `ExtractionTimeout` | Task exceeded time limit |
-| `InvalidOutputType` | Unsupported type specified |
-| `DocumentNotFound` | Document doesn't exist |
-| `InsufficientPermissions` | User lacks access |
-| `AgentError` | LLM processing failed |
-
-## Utilities
-
-### Type Parsing
-
-```python
-from opencontractserver.utils.etl import parse_model_or_primitive
-
-# Parse string type to Python type
-python_type = parse_model_or_primitive("list[str]")
-```
-
-### Embedding Generation
-
-```python
-from opencontractserver.annotations.models import generate_embeddings_from_text
-
-# Generate embeddings for text
-embeddings = generate_embeddings_from_text(
-    text="Sample text",
-    embedder_path="sentence-transformers/all-MiniLM-L6-v2"
-)
-```
-
-### Async Decorators
-
-```python
-from opencontractserver.shared.decorators import celery_task_with_async_to_sync
-
-@celery_task_with_async_to_sync()
-async def my_async_task():
-    # Async task implementation
-    pass
-```
+`output_type` is text. `opencontractserver/utils/etl.py::parse_model_or_primitive` reads it. The
+[tutorial](../walkthrough/advanced/extraction_tutorial.md#output-types) lists what it can be.

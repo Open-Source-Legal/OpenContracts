@@ -1,357 +1,156 @@
 # Metadata API Examples
 
-This document provides practical examples of using the unified metadata fields API in OpenContracts.
-
-**Important Note on Field Naming**: OpenContracts uses Graphene Django which automatically converts Python `snake_case` field names to GraphQL `camelCase`. Throughout this document:
-- `data_type` (model field) appears as `dataType` (GraphQL field)
-- `validation_config` (model field) appears as `validationConfig` (GraphQL field)
-- `is_manual_entry` (model field) appears as `isManualEntry` (GraphQL field)
-- `default_value` (model field) appears as `defaultValue` (GraphQL field)
-
-## Architecture Overview
-
-OpenContracts uses a **unified data model** for both extracted data and manual metadata entry:
+This document shows how to use metadata fields through the GraphQL API. The models are described in
+[Metadata Fields](./metadata_fields.md).
 
 - **Columns** define the schema for metadata fields within a corpus
 - **Datacells** store the actual metadata values for each document
-- **Fieldsets** organize columns and are automatically created for each corpus
-- **Validation** is performed based on data type and validation rules
-
-This unified approach eliminates code duplication and provides consistent handling of structured data throughout the application.
+- A **Fieldset** holds the columns. A corpus gets one with its first metadata column
 
 ### Key Concepts
 
 - **Corpus-Level Schema**: Metadata columns are defined at the corpus level, not in labelsets
 - **Manual Entry Flag**: Columns have an `isManualEntry` flag to distinguish metadata from extracted data
-- **Unified Permissions**: Metadata access is controlled by corpus permissions
+- **Permissions**: Whoever can read the corpus reads its metadata. Changing columns or setting values takes UPDATE on the corpus, and deleting them DELETE (`opencontractserver/extracts/services/metadata.py`)
 - **Data Types**: Support for STRING, TEXT, BOOLEAN, INTEGER, FLOAT, DATE, DATETIME, URL, EMAIL, CHOICE, MULTI_CHOICE, and JSON
 
 ## Complete Workflow Examples
 
 ### 1. Setting Up a Contract Management Corpus
 
-This example shows how to create a complete metadata schema for managing contracts.
+Create the corpus:
 
 ```graphql
-# Step 1: Create the corpus (fieldset is automatically created)
 mutation CreateContractCorpus {
   createCorpus(
     title: "2024 Vendor Contracts"
     description: "All vendor contracts for fiscal year 2024"
   ) {
     ok
-    obj {
-      id
-      title
-    }
-  }
-}
-
-# Step 2: Add metadata columns to the corpus
-# Assuming corpusId: "Q29ycHVzVHlwZTo3ODk="
-
-# Add contract type field (choice)
-mutation AddContractType {
-  createMetadataColumn(
-    corpusId: "Q29ycHVzVHlwZTo3ODk=",
-    name: "Contract Type",
-    dataType: "CHOICE",
-    helpText: "Type of vendor contract",
-    validationConfig: {
-      required: true,
-      choices: ["Service Agreement", "Purchase Order", "NDA", "License Agreement", "Other"],
-      default_value: "Service Agreement"
-    }
-  ) {
-    ok
-    obj {
-      id
-      name
-      dataType
-      isManualEntry
-    }
-  }
-}
-
-# Add vendor name field (string with validation)
-mutation AddVendorName {
-  createMetadataColumn(
-    corpusId: "Q29ycHVzVHlwZTo3ODk=",
-    name: "Vendor Name",
-    dataType: "STRING",
-    helpText: "Legal name of the vendor/supplier",
-    validationConfig: {
-      required: true,
-      min_length: 2,
-      max_length: 200
-    }
-  ) {
-    ok
-    obj {
-      id
-      name
-    }
-  }
-}
-
-# Add contract value field (float with range)
-mutation AddContractValue {
-  createMetadataColumn(
-    corpusId: "Q29ycHVzVHlwZTo3ODk=",
-    name: "Contract Value",
-    dataType: "FLOAT",
-    helpText: "Total contract value in USD",
-    validationConfig: {
-      required: true,
-      min_value: 0,
-      max_value: 10000000
-    }
-  ) {
-    ok
-    obj {
-      id
-      name
-    }
-  }
-}
-
-# Add start date field
-mutation AddStartDate {
-  createMetadataColumn(
-    corpusId: "Q29ycHVzVHlwZTo3ODk=",
-    name: "Start Date",
-    dataType: "DATE",
-    helpText: "Contract effective start date",
-    validationConfig: {
-      required: true
-    }
-  ) {
-    ok
-    obj {
-      id
-      name
-    }
-  }
-}
-
-# Add end date field (optional)
-mutation AddEndDate {
-  createMetadataColumn(
-    corpusId: "Q29ycHVzVHlwZTo3ODk=",
-    name: "End Date",
-    dataType: "DATE",
-    helpText: "Contract expiration date (leave blank for perpetual contracts)",
-    validationConfig: {
-      required: false
-    }
-  ) {
-    ok
-    obj {
-      id
-      name
-    }
-  }
-}
-
-# Add auto-renewal field (boolean)
-mutation AddAutoRenewal {
-  createMetadataColumn(
-    corpusId: "Q29ycHVzVHlwZTo3ODk=",
-    name: "Auto-Renewal",
-    dataType: "BOOLEAN",
-    helpText: "Does this contract automatically renew?",
-    validationConfig: {
-      required: true,
-      default_value: false
-    }
-  ) {
-    ok
-    obj {
-      id
-      name
-    }
-  }
-}
-
-# Add departments field (multi-choice)
-mutation AddDepartments {
-  createMetadataColumn(
-    corpusId: "Q29ycHVzVHlwZTo3ODk=",
-    name: "Departments",
-    dataType: "MULTI_CHOICE",
-    helpText: "Departments affected by this contract",
-    validationConfig: {
-      required: true,
-      choices: ["IT", "HR", "Finance", "Operations", "Legal", "Marketing", "Sales"]
-    }
-  ) {
-    ok
-    obj {
-      id
-      name
-    }
-  }
-}
-
-# Add contract status field
-mutation AddContractStatus {
-  createMetadataColumn(
-    corpusId: "Q29ycHVzVHlwZTo3ODk=",
-    name: "Status",
-    dataType: "CHOICE",
-    helpText: "Current status in the contract lifecycle",
-    validationConfig: {
-      required: true,
-      choices: ["Draft", "Under Review", "Approved", "Active", "Expired", "Terminated"],
-      default_value: "Draft"
-    }
-  ) {
-    ok
-    obj {
-      id
-      name
-    }
-  }
-}
-
-# Add notes field (text)
-mutation AddNotes {
-  createMetadataColumn(
-    corpusId: "Q29ycHVzVHlwZTo3ODk=",
-    name: "Notes",
-    dataType: "TEXT",
-    helpText: "Additional notes or comments about this contract",
-    validationConfig: {
-      required: false,
-      max_length: 5000
-    }
-  ) {
-    ok
-    obj {
-      id
-      name
-    }
+    message
+    objId
   }
 }
 ```
+
+Then add the metadata columns to the corpus in `objId`. Each alias is a column of its own, so one
+request can create the whole schema:
+
+```graphql
+mutation CreateContractSchema($corpusId: ID!) {
+  contractType: createMetadataColumn(
+    corpusId: $corpusId
+    name: "Contract Type"
+    dataType: "CHOICE"
+    helpText: "Type of vendor contract"
+    defaultValue: "Service Agreement"
+    displayOrder: 1
+    validationConfig: {
+      required: true
+      choices: ["Service Agreement", "Purchase Order", "NDA", "License Agreement", "Other"]
+    }
+  ) {
+    ...Created
+  }
+  vendorName: createMetadataColumn(
+    corpusId: $corpusId
+    name: "Vendor Name"
+    dataType: "STRING"
+    helpText: "Legal name of the vendor/supplier"
+    displayOrder: 2
+    validationConfig: { required: true, min_length: 2, max_length: 200 }
+  ) {
+    ...Created
+  }
+  contractValue: createMetadataColumn(
+    corpusId: $corpusId
+    name: "Contract Value"
+    dataType: "FLOAT"
+    helpText: "Total contract value in USD"
+    displayOrder: 3
+    validationConfig: { required: true, min_value: 0, max_value: 10000000 }
+  ) {
+    ...Created
+  }
+  startDate: createMetadataColumn(
+    corpusId: $corpusId
+    name: "Start Date"
+    dataType: "DATE"
+    helpText: "Contract effective start date"
+    displayOrder: 4
+    validationConfig: { required: true }
+  ) {
+    ...Created
+  }
+  autoRenewal: createMetadataColumn(
+    corpusId: $corpusId
+    name: "Auto-Renewal"
+    dataType: "BOOLEAN"
+    helpText: "Does this contract automatically renew?"
+    defaultValue: false
+    displayOrder: 5
+  ) {
+    ...Created
+  }
+  departments: createMetadataColumn(
+    corpusId: $corpusId
+    name: "Departments"
+    dataType: "MULTI_CHOICE"
+    helpText: "Departments affected by this contract"
+    displayOrder: 6
+    validationConfig: {
+      choices: ["IT", "HR", "Finance", "Operations", "Legal", "Marketing", "Sales"]
+    }
+  ) {
+    ...Created
+  }
+  contractNumber: createMetadataColumn(
+    corpusId: $corpusId
+    name: "Contract Number"
+    dataType: "STRING"
+    helpText: "Unique contract identifier (Format: XX-YYYY-NNNNNN)"
+    displayOrder: 7
+    validationConfig: { regex_pattern: "^[A-Z]{2}-\\d{4}-\\d{6}$" }
+  ) {
+    ...Created
+  }
+  renewalTerms: createMetadataColumn(
+    corpusId: $corpusId
+    name: "Renewal Terms"
+    dataType: "JSON"
+    helpText: "Detailed renewal terms and conditions"
+    displayOrder: 8
+  ) {
+    ...Created
+  }
+}
+
+fragment Created on CreateMetadataColumn {
+  ok
+  message
+  obj {
+    id
+    name
+    dataType
+  }
+}
+```
+
+`dataType` is one of the types in the [reference](#data-type-reference) below. `validationConfig` has
+the rules for it, and its keys are in snake case.
 
 ### 2. Setting Metadata Values for a Document
 
 ```graphql
-# After uploading a contract document, set its metadata values
-# Assume documentId: "RG9jdW1lbnRUeXBlOjQ1Ng=="
-# Column IDs from the mutations above
-
-# Set contract type
-mutation SetContractType {
+mutation SetMetadataValue($documentId: ID!, $corpusId: ID!, $columnId: ID!, $value: GenericScalar!) {
   setMetadataValue(
-    documentId: "RG9jdW1lbnRUeXBlOjQ1Ng==",
-    corpusId: "Q29ycHVzVHlwZTo3ODk=",
-    columnId: "Q29sdW1uVHlwZToxMDE=",
-    value: "Service Agreement"
+    documentId: $documentId
+    corpusId: $corpusId
+    columnId: $columnId
+    value: $value
   ) {
     ok
     message
-    obj {
-      id
-      data
-    }
-  }
-}
-
-# Set vendor name
-mutation SetVendorName {
-  setMetadataValue(
-    documentId: "RG9jdW1lbnRUeXBlOjQ1Ng==",
-    corpusId: "Q29ycHVzVHlwZTo3ODk=",
-    columnId: "Q29sdW1uVHlwZToxMDI=",
-    value: "Acme Software Solutions Inc."
-  ) {
-    ok
-    message
-    obj {
-      id
-      data
-    }
-  }
-}
-
-# Set contract value
-mutation SetContractValue {
-  setMetadataValue(
-    documentId: "RG9jdW1lbnRUeXBlOjQ1Ng==",
-    corpusId: "Q29ycHVzVHlwZTo3ODk=",
-    columnId: "Q29sdW1uVHlwZToxMDM=",
-    value: 75000.00
-  ) {
-    ok
-    message
-    obj {
-      id
-      data
-    }
-  }
-}
-
-# Set multiple values in one mutation
-mutation SetContractDates {
-  startDate: setMetadataValue(
-    documentId: "RG9jdW1lbnRUeXBlOjQ1Ng==",
-    columnId: "Q29sdW1uVHlwZToxMDQ=",
-    value: "2024-01-01"
-  ) {
-    ok
-    obj { id }
-  }
-
-  endDate: setMetadataValue(
-    documentId: "RG9jdW1lbnRUeXBlOjQ1Ng==",
-    columnId: "Q29sdW1uVHlwZToxMDU=",
-    value: "2024-12-31"
-  ) {
-    ok
-    obj { id }
-  }
-}
-
-# Set boolean value
-mutation SetAutoRenewal {
-  setMetadataValue(
-    documentId: "RG9jdW1lbnRUeXBlOjQ1Ng==",
-    columnId: "Q29sdW1uVHlwZToxMDY=",
-    value: true
-  ) {
-    ok
-    obj {
-      id
-      data
-    }
-  }
-}
-
-# Set multi-choice value (array)
-mutation SetDepartments {
-  setMetadataValue(
-    documentId: "RG9jdW1lbnRUeXBlOjQ1Ng==",
-    columnId: "Q29sdW1uVHlwZToxMDc=",
-    value: ["IT", "Operations"]
-  ) {
-    ok
-    obj {
-      id
-      data
-    }
-  }
-}
-
-# Set status
-mutation SetStatus {
-  setMetadataValue(
-    documentId: "RG9jdW1lbnRUeXBlOjQ1Ng==",
-    columnId: "Q29sdW1uVHlwZToxMDg=",
-    value: "Active"
-  ) {
-    ok
     obj {
       id
       data
@@ -360,12 +159,53 @@ mutation SetStatus {
 }
 ```
 
-### 3. Querying Metadata Schema and Values
+The same mutation creates a value and replaces it. `value` has the type that the column asks for:
+
+| Column | `value` in the variables |
+|--------|--------------------------|
+| Contract Type | `"Service Agreement"` |
+| Contract Value | `75000.00` |
+| Start Date | `"2024-01-01"` |
+| Auto-Renewal | `true` |
+| Departments | `["IT", "Operations"]` |
+| Renewal Terms | `{"notice_period_days": 90, "automatic_renewal": true}` |
+
+`data` of the answer is an object with the value in it, as in `{"value": "Service Agreement"}`.
+
+To set several values in one request, give each an alias:
 
 ```graphql
-# Get all metadata columns for a corpus (schema)
-query GetCorpusMetadataSchema {
-  corpusMetadataColumns(corpusId: "Q29ycHVzVHlwZTo3ODk=") {
+mutation SetContractDates($documentId: ID!, $corpusId: ID!, $startColumn: ID!, $endColumn: ID!) {
+  startDate: setMetadataValue(
+    documentId: $documentId
+    corpusId: $corpusId
+    columnId: $startColumn
+    value: "2024-01-01"
+  ) {
+    ok
+    message
+  }
+  endDate: setMetadataValue(
+    documentId: $documentId
+    corpusId: $corpusId
+    columnId: $endColumn
+    value: "2024-12-31"
+  ) {
+    ok
+    message
+  }
+}
+```
+
+Each of them succeeds or fails on its own, so check `ok` of each.
+
+### 3. Querying Metadata Schema and Values
+
+The columns of a corpus, in their `displayOrder`:
+
+```graphql
+query GetCorpusMetadataSchema($corpusId: ID!) {
+  corpusMetadataColumns(corpusId: $corpusId) {
     id
     name
     dataType
@@ -373,42 +213,49 @@ query GetCorpusMetadataSchema {
     validationConfig
     defaultValue
     displayOrder
-    isManualEntry
-    outputType
-    taskName
   }
 }
+```
 
-# Get all metadata values for a specific document
-query GetDocumentMetadata {
-  documentMetadataDatacells(
-    documentId: "RG9jdW1lbnRUeXBlOjQ1Ng==",
-    corpusId: "Q29ycHVzVHlwZTo3ODk="
-  ) {
+The values of one document:
+
+```graphql
+query GetDocumentMetadata($documentId: ID!, $corpusId: ID!) {
+  documentMetadataDatacells(documentId: $documentId, corpusId: $corpusId) {
     id
     data
-    dataDefinition
     column {
       id
       name
       dataType
-      helpText
-      validationConfig
-      isManualEntry
-    }
-    creator {
-      id
-      email
     }
   }
 }
+```
 
-# Check metadata completion status
-query CheckMetadataCompletion {
-  metadataCompletionStatusV2(
-    documentId: "RG9jdW1lbnRUeXBlOjQ1Ng==",
-    corpusId: "Q29ycHVzVHlwZTo3ODk="
-  ) {
+The values of several documents, for a grid:
+
+```graphql
+query GetMetadataOfDocuments($documentIds: [ID]!, $corpusId: ID!) {
+  documentsMetadataDatacellsBatch(documentIds: $documentIds, corpusId: $corpusId) {
+    documentId
+    datacells {
+      id
+      data
+      column {
+        id
+      }
+    }
+  }
+}
+```
+
+How complete the metadata of a document is. `missingRequired` has the names of the required columns
+without a value:
+
+```graphql
+query CheckMetadataCompletion($documentId: ID!, $corpusId: ID!) {
+  metadataCompletionStatusV2(documentId: $documentId, corpusId: $corpusId) {
     totalFields
     filledFields
     missingFields
@@ -418,666 +265,130 @@ query CheckMetadataCompletion {
 }
 ```
 
-### 4. Updating and Managing Metadata
+### 4. Updating and Deleting
+
+`updateMetadataColumn` changes the arguments that it gets. `validationConfig` is replaced as a whole,
+so send all of its keys. The data type of a column cannot change:
 
 ```graphql
-# Update an existing metadata column
-mutation UpdateContractTypeChoices {
+mutation UpdateContractTypeChoices($columnId: ID!) {
   updateMetadataColumn(
-    columnId: "Q29sdW1uVHlwZToxMDE=",
-    name: "Contract Type",
+    columnId: $columnId
     validationConfig: {
-      required: true,
-      choices: ["Service Agreement", "Purchase Order", "NDA", "License Agreement", "Consulting Agreement", "Other"],
-      default_value: "Service Agreement"
+      required: true
+      choices: ["Service Agreement", "Purchase Order", "NDA", "Consulting Agreement", "Other"]
     }
-  ) {
-    ok
-    obj {
-      id
-      name
-      validationConfig
-    }
-  }
-}
-
-# Delete a metadata value
-mutation RemoveMetadataValue {
-  deleteMetadataValue(
-    documentId: "RG9jdW1lbnRUeXBlOjQ1Ng==",
-    corpusId: "Q29ycHVzVHlwZTo3ODk=",
-    columnId: "Q29sdW1uVHlwZToxMDE="
   ) {
     ok
     message
   }
 }
-
-# Update an existing metadata value
-mutation UpdateContractValue {
-  setMetadataValue(
-    documentId: "RG9jdW1lbnRUeXBlOjQ1Ng==",
-    columnId: "Q29sdW1uVHlwZToxMDM=",
-    value: 85000.00
-  ) {
-    ok
-    obj {
-      id
-      data
-    }
-  }
-}
 ```
-
-### 5. Advanced Use Cases
-
-#### Email Field with Validation
 
 ```graphql
-mutation AddContactEmail {
-  createMetadataColumn(
-    corpusId: "Q29ycHVzVHlwZTo3ODk=",
-    name: "Contact Email",
-    dataType: "EMAIL",
-    helpText: "Primary contact email for this contract",
-    validationConfig: {
-      required: true
-    }
-  ) {
+mutation RemoveMetadataValue($documentId: ID!, $corpusId: ID!, $columnId: ID!) {
+  deleteMetadataValue(documentId: $documentId, corpusId: $corpusId, columnId: $columnId) {
     ok
-    obj {
-      id
-      name
-    }
+    message
   }
 }
 ```
 
-#### URL Field
+`deleteMetadataColumn(columnId:)` deletes a column with the values in it, unless an extract uses it.
 
-```graphql
-mutation AddContractURL {
-  createMetadataColumn(
-    corpusId: "Q29ycHVzVHlwZTo3ODk=",
-    name: "Contract Portal URL",
-    dataType: "URL",
-    helpText: "Link to vendor's contract management portal",
-    validationConfig: {
-      required: false
-    }
-  ) {
-    ok
-    obj {
-      id
-      name
-    }
-  }
-}
-```
+## Error Handling
 
-#### Custom Validation with Regex
+A value that does not fit the column is refused with `ok: false`, and `message` says why. The text
+comes after "Error setting metadata value:", for example:
 
-```graphql
-mutation AddContractNumber {
-  createMetadataColumn(
-    corpusId: "Q29ycHVzVHlwZTo3ODk=",
-    name: "Contract Number",
-    dataType: "STRING",
-    helpText: "Unique contract identifier (Format: XX-YYYY-NNNNNN)",
-    validationConfig: {
-      required: true,
-      regex_pattern: "^[A-Z]{2}-\\d{4}-\\d{6}$"
-    }
-  ) {
-    ok
-    obj {
-      id
-      name
-    }
-  }
-}
-```
+| Value | Message |
+|-------|---------|
+| `"not-an-email"` in an `EMAIL` column | "Contact Email must be a valid email address" |
+| `-1000` with `min_value: 0` | "Contract Value must be at least 0" |
+| A choice that is not in `choices` | "Contract Type must be one of: Service Agreement, Purchase Order, …" |
+| `""` with `min_length: 2` | "Vendor Name must be at least 2 characters" |
 
-#### Complex JSON Metadata
-
-```graphql
-mutation AddRenewalTerms {
-  createMetadataColumn(
-    corpusId: "Q29ycHVzVHlwZTo3ODk=",
-    name: "Renewal Terms",
-    dataType: "JSON",
-    helpText: "Detailed renewal terms and conditions",
-    validationConfig: {
-      required: false
-    }
-  ) {
-    ok
-    obj {
-      id
-      name
-    }
-  }
-}
-
-# Set complex JSON data
-mutation SetRenewalTerms {
-  setMetadataValue(
-    documentId: "RG9jdW1lbnRUeXBlOjQ1Ng==",
-    columnId: "Q29sdW1uVHlwZToxMTA=",
-    value: {
-      "notice_period_days": 90,
-      "automatic_renewal": true,
-      "renewal_term_months": 12,
-      "price_adjustment": {
-        "type": "percentage",
-        "value": 3,
-        "basis": "CPI"
-      },
-      "opt_out_window": {
-        "start_days_before": 120,
-        "end_days_before": 90
-      }
-    }
-  ) {
-    ok
-    obj {
-      id
-      data
-    }
-  }
-}
-```
-
-#### Date and DateTime Fields
-
-```graphql
-mutation AddSignatureDate {
-  createMetadataColumn(
-    corpusId: "Q29ycHVzVHlwZTo3ODk=",
-    name: "Signature Date",
-    dataType: "DATE",
-    helpText: "Date when contract was signed",
-    validationConfig: {
-      required: true
-    }
-  ) {
-    ok
-    obj { id }
-  }
-}
-
-mutation AddLastReviewTimestamp {
-  createMetadataColumn(
-    corpusId: "Q29ycHVzVHlwZTo3ODk=",
-    name: "Last Review",
-    dataType: "DATETIME",
-    helpText: "Timestamp of last contract review",
-    validationConfig: {
-      required: false
-    }
-  ) {
-    ok
-    obj { id }
-  }
-}
-```
-
-#### Bulk Operations
-
-```graphql
-# Bulk update multiple documents' status
-mutation BulkUpdateStatus {
-  doc1: setMetadataValue(
-    documentId: "RG9jdW1lbnRUeXBlOjQ1Ng==",
-    columnId: "Q29sdW1uVHlwZToxMDg=",
-    value: "Expired"
-  ) { ok }
-
-  doc2: setMetadataValue(
-    documentId: "RG9jdW1lbnRUeXBlOjQ1Nw==",
-    columnId: "Q29sdW1uVHlwZToxMDg=",
-    value: "Expired"
-  ) { ok }
-
-  doc3: setMetadataValue(
-    documentId: "RG9jdW1lbnRUeXBlOjQ1OA==",
-    columnId: "Q29sdW1uVHlwZToxMDg=",
-    value: "Expired"
-  ) { ok }
-}
-```
-
-## Error Handling Examples
-
-### Validation Errors
-
-```graphql
-# Example: Invalid email format
-mutation SetInvalidEmail {
-  setMetadataValue(
-    documentId: "RG9jdW1lbnRUeXBlOjQ1Ng==",
-    columnId: "Q29sdW1uVHlwZToyMDE=",
-    value: "not-an-email"
-  ) {
-    ok
-    message  # Will contain validation error details
-  }
-}
-
-# Example: Value out of range
-mutation SetInvalidValue {
-  setMetadataValue(
-    documentId: "RG9jdW1lbnRUeXBlOjQ1Ng==",
-    columnId: "Q29sdW1uVHlwZToxMDM=",
-    value: -1000
-  ) {
-    ok
-    message  # Will contain: "Value must be at least 0"
-  }
-}
-
-# Example: Invalid choice
-mutation SetInvalidChoice {
-  setMetadataValue(
-    documentId: "RG9jdW1lbnRUeXBlOjQ1Ng==",
-    columnId: "Q29sdW1uVHlwZToxMDE=",
-    value: "Invalid Type"
-  ) {
-    ok
-    message  # Will contain available choices
-  }
-}
-
-# Example: Required field missing
-mutation SetEmptyRequired {
-  setMetadataValue(
-    documentId: "RG9jdW1lbnRUeXBlOjQ1Ng==",
-    columnId: "Q29sdW1uVHlwZToxMDI=",
-    value: ""
-  ) {
-    ok
-    message  # Will contain: "This field is required"
-  }
-}
-```
+`required` refuses nothing here. It makes a document without the value show up in `missingRequired`. An
+empty text counts as a value, so use `min_length` against that. `value` cannot be `null`; delete the
+value instead.
+`opencontractserver/extracts/models.py::Datacell.clean` has the checks.
 
 ## Integration Patterns
 
-### React Component Example
+### React
 
-```typescript
-import { useQuery, useMutation } from '@apollo/client';
-import { gql } from '@apollo/client';
+`frontend/src/graphql/metadataOperations.ts` has the operations of this page, and
+`frontend/src/types/metadata.ts` the TypeScript types. `frontend/src/components/corpuses/CorpusMetadataSettings.tsx` edits the columns, and
+`frontend/src/components/documents/DocumentMetadataGrid.tsx` the values.
 
-const GET_CORPUS_METADATA_COLUMNS = gql`
-  query GetCorpusMetadataColumns($corpusId: ID!) {
-    corpusMetadataColumns(corpusId: $corpusId) {
-      id
-      name
-      dataType
-      helpText
-      validationConfig
-      defaultValue
-      isManualEntry
-    }
-  }
-`;
+### Python
 
-const GET_DOCUMENT_METADATA_DATACELLS = gql`
-  query GetDocumentMetadataDatacells($documentId: ID!, $corpusId: ID!) {
-    documentMetadataDatacells(documentId: $documentId, corpusId: $corpusId) {
-      id
-      data
-      column {
-        id
-        name
-        dataType
-        validationConfig
-      }
-    }
-  }
-`;
-
-const SET_METADATA_VALUE = gql`
-  mutation SetMetadataValue($documentId: ID!, $corpusId: ID!, $columnId: ID!, $value: GenericScalar!) {
-    setMetadataValue(documentId: $documentId, corpusId: $corpusId, columnId: $columnId, value: $value) {
-      ok
-      message
-      obj {
-        id
-        data
-      }
-    }
-  }
-`;
-
-interface MetadataFormProps {
-  documentId: string;
-  corpusId: string;
-}
-
-export const MetadataForm: React.FC<MetadataFormProps> = ({ documentId, corpusId }) => {
-  // Fetch metadata schema
-  const { data: schemaData } = useQuery(GET_CORPUS_METADATA_COLUMNS, {
-    variables: { corpusId }
-  });
-
-  // Fetch current values
-  const { data: valuesData } = useQuery(GET_DOCUMENT_METADATA_DATACELLS, {
-    variables: { documentId, corpusId }
-  });
-
-  // Update mutation
-  const [setMetadataValue] = useMutation(SET_METADATA_VALUE);
-
-  const handleMetadataChange = async (columnId: string, value: any) => {
-    try {
-      const result = await setMetadataValue({
-        variables: {
-          documentId,
-          corpusId,
-          columnId,
-          value
-        }
-      });
-
-      if (!result.data.setMetadataValue.ok) {
-        toast.error(result.data.setMetadataValue.message);
-      } else {
-        toast.success('Metadata updated successfully');
-      }
-    } catch (error) {
-      toast.error('Failed to update metadata');
-      console.error(error);
-    }
-  };
-
-  const columns = schemaData?.corpusMetadataColumns || [];
-  const values = valuesData?.documentMetadataDatacells || [];
-
-  // Create a map of column ID to current value
-  const valueMap = new Map(
-    values.map(datacell => [datacell.column.id, datacell.data])
-  );
-
-  return (
-    <div className="metadata-form">
-      {columns.map(column => (
-        <MetadataField
-          key={column.id}
-          column={column}
-          value={valueMap.get(column.id)}
-          onChange={(value) => handleMetadataChange(column.id, value)}
-        />
-      ))}
-    </div>
-  );
-};
-```
-
-### Python Script Example
+A client sends any operation of this page with its variables. `SET_METADATA_VALUE` is the text of the
+mutation [above](#2-setting-metadata-values-for-a-document):
 
 ```python
 import requests
-import json
-from typing import Dict, List, Any, Optional
 
-class OpenContractsMetadataClient:
-    def __init__(self, api_url: str, auth_token: str):
-        self.api_url = api_url
-        self.headers = {
-            'Authorization': f'Bearer {auth_token}',
-            'Content-Type': 'application/json'
-        }
 
-    def create_metadata_column(self, corpus_id: str, name: str, data_type: str,
-                             validation_config: Optional[Dict] = None,
-                             help_text: Optional[str] = None) -> Dict:
-        """Create a new metadata column in a corpus."""
-        query = """
-        mutation CreateMetadataColumn(
-            $corpusId: ID!,
-            $name: String!,
-            $dataType: String!,
-            $validationConfig: GenericScalar,
-            $helpText: String
-        ) {
-            createMetadataColumn(
-                corpusId: $corpusId,
-                name: $name,
-                dataType: $dataType,
-                validationConfig: $validationConfig,
-                helpText: $helpText
-            ) {
-                ok
-                message
-                obj {
-                    id
-                    name
-                    dataType
-                    isManualEntry
-                }
-            }
-        }
-        """
-
-        variables = {
-            'corpusId': corpus_id,
-            'name': name,
-            'dataType': data_type
-        }
-
-        if validation_config:
-            variables['validationConfig'] = validation_config
-        if help_text:
-            variables['helpText'] = help_text
-
-        response = requests.post(
-            self.api_url,
-            headers=self.headers,
-            json={'query': query, 'variables': variables}
-        )
-
-        return response.json()
-
-    def set_metadata_value(self, document_id: str, corpus_id: str, column_id: str, value: Any) -> Dict:
-        """Set a metadata value for a document."""
-        query = """
-        mutation SetMetadataValue($documentId: ID!, $corpusId: ID!, $columnId: ID!, $value: GenericScalar!) {
-            setMetadataValue(documentId: $documentId, corpusId: $corpusId, columnId: $columnId, value: $value) {
-                ok
-                message
-                obj {
-                    id
-                    data
-                }
-            }
-        }
-        """
-
-        response = requests.post(
-            self.api_url,
-            headers=self.headers,
-            json={
-                'query': query,
-                'variables': {
-                    'documentId': document_id,
-                    'corpusId': corpus_id,
-                    'columnId': column_id,
-                    'value': value
-                }
-            }
-        )
-
-        return response.json()
-
-    def get_corpus_metadata_schema(self, corpus_id: str) -> List[Dict]:
-        """Get all metadata columns for a corpus."""
-        query = """
-        query GetCorpusMetadataColumns($corpusId: ID!) {
-            corpusMetadataColumns(corpusId: $corpusId) {
-                id
-                name
-                dataType
-                helpText
-                validationConfig
-                defaultValue
-                isManualEntry
-            }
-        }
-        """
-
-        response = requests.post(
-            self.api_url,
-            headers=self.headers,
-            json={
-                'query': query,
-                'variables': {'corpusId': corpus_id}
-            }
-        )
-
-        result = response.json()
-        return result.get('data', {}).get('corpusMetadataColumns', [])
-
-    def get_document_metadata(self, document_id: str, corpus_id: str) -> List[Dict]:
-        """Get all metadata values for a document."""
-        query = """
-        query GetDocumentMetadataDatacells($documentId: ID!, $corpusId: ID!) {
-            documentMetadataDatacells(documentId: $documentId, corpusId: $corpusId) {
-                id
-                data
-                column {
-                    id
-                    name
-                    dataType
-                    validationConfig
-                }
-            }
-        }
-        """
-
-        response = requests.post(
-            self.api_url,
-            headers=self.headers,
-            json={
-                'query': query,
-                'variables': {
-                    'documentId': document_id,
-                    'corpusId': corpus_id
-                }
-            }
-        )
-
-        result = response.json()
-        return result.get('data', {}).get('documentMetadataDatacells', [])
-
-    def bulk_set_metadata_values(self, updates: List[Dict]) -> Dict:
-        """Set metadata values for multiple documents."""
-        operations = []
-
-        for i, update in enumerate(updates):
-            operations.append(f"""
-                update{i}: setMetadataValue(
-                    documentId: "{update['documentId']}",
-                    columnId: "{update['columnId']}",
-                    value: {json.dumps(update['value'])}
-                ) {{
-                    ok
-                    message
-                }}
-            """)
-
-        query = f"mutation BulkUpdate {{ {' '.join(operations)} }}"
-
-        response = requests.post(
-            self.api_url,
-            headers=self.headers,
-            json={'query': query}
-        )
-
-        return response.json()
-
-# Usage example
-if __name__ == "__main__":
-    client = OpenContractsMetadataClient(
-        api_url="https://your-opencontracts-instance.com/graphql/",
-        auth_token="your-auth-token"
+def send(operation: str, variables: dict, *, url: str, token: str) -> dict:
+    response = requests.post(
+        url,
+        headers={"Authorization": f"Bearer {token}"},
+        json={"query": operation, "variables": variables},
+        timeout=30,
     )
+    response.raise_for_status()
+    answer = response.json()
+    if answer.get("errors"):
+        raise RuntimeError(answer["errors"])
+    return answer["data"]
 
-    # Create a contract type field
-    result = client.create_metadata_column(
-        corpus_id="Q29ycHVzVHlwZTo3ODk=",
-        name="Contract Type",
-        data_type="CHOICE",
-        validation_config={
-            "required": True,
-            "choices": ["Service Agreement", "Purchase Order", "NDA"],
-            "default_value": "Service Agreement"
-        },
-        help_text="Type of vendor contract"
-    )
 
-    if result.get('data', {}).get('createMetadataColumn', {}).get('ok'):
-        column_id = result['data']['createMetadataColumn']['obj']['id']
-        print(f"Created column with ID: {column_id}")
-
-        # Set a value for this field
-        value_result = client.set_metadata_value(
-            document_id="RG9jdW1lbnRUeXBlOjQ1Ng==",
-            corpus_id="Q29ycHVzVHlwZTo3ODk=",
-            column_id=column_id,
-            value="Service Agreement"
-        )
-
-        if value_result.get('data', {}).get('setMetadataValue', {}).get('ok'):
-            print("Successfully set metadata value")
-        else:
-            print("Failed to set value:", value_result)
-    else:
-        print("Failed to create column:", result)
+answer = send(
+    SET_METADATA_VALUE,
+    {
+        "documentId": document_id,
+        "corpusId": corpus_id,
+        "columnId": column_id,
+        "value": "Service Agreement",
+    },
+    url="https://your-opencontracts-instance.com/graphql/",
+    token=token,
+)
+if not answer["setMetadataValue"]["ok"]:
+    print(answer["setMetadataValue"]["message"])
 ```
+
+Pass values as variables, as here. Values that are pasted into the text of the operation break it, or
+change what it does.
 
 ## Data Type Reference
 
 ### Available Data Types
 
-| Type | Description | Example Values | Validation Options |
+| Type | Description | Example Values | Keys in `validationConfig` |
 |------|-------------|----------------|-------------------|
-| `STRING` | Short text | "Acme Corp" | `min_length`, `max_length`, `regex_pattern` |
-| `TEXT` | Long text | "Contract notes..." | `min_length`, `max_length` |
-| `BOOLEAN` | True/false | `true`, `false` | `default_value` |
+| `STRING` | Short text | `"Acme Corp"` | `min_length`, `max_length`, `regex_pattern` |
+| `TEXT` | Long text | `"Contract notes..."` | The same |
+| `URL` | Web addresses | `"https://example.com"` | The same |
+| `EMAIL` | Email addresses | `"user@example.com"` | The same |
+| `BOOLEAN` | True/false | `true`, `false` | |
 | `INTEGER` | Whole numbers | `42`, `1000` | `min_value`, `max_value` |
 | `FLOAT` | Decimal numbers | `1234.56`, `0.5` | `min_value`, `max_value` |
-| `DATE` | Date only | `"2024-01-15"` | None |
-| `DATETIME` | Date and time | `"2024-01-15T10:30:00Z"` | None |
-| `URL` | Web addresses | `"https://example.com"` | None |
-| `EMAIL` | Email addresses | `"user@example.com"` | None |
-| `CHOICE` | Single selection | `"Option A"` | `choices`, `default_value` |
-| `MULTI_CHOICE` | Multiple selections | `["Option A", "Option B"]` | `choices` |
-| `JSON` | Complex data | `{"key": "value"}` | None |
+| `DATE` | Date only | `"2024-01-15"` | |
+| `DATETIME` | Date and time | `"2024-01-15T10:30:00Z"` | |
+| `CHOICE` | Single selection | `"Option A"` | `choices` (required) |
+| `MULTI_CHOICE` | Multiple selections | `["Option A", "Option B"]` | `choices` (required) |
+| `JSON` | Object or array | `{"key": "value"}` | |
 
-### Validation Configuration Options
-
-```typescript
-interface ValidationConfig {
-  required?: boolean;           // Field is required
-  default_value?: any;          // Default value
-  min_length?: number;          // Minimum string length
-  max_length?: number;          // Maximum string length
-  min_value?: number;           // Minimum numeric value
-  max_value?: number;           // Maximum numeric value
-  regex_pattern?: string;       // Regular expression pattern
-  choices?: string[];           // Available choices for CHOICE/MULTI_CHOICE
-  help_text?: string;           // Additional help text
-}
-```
+Every type takes `required` too. `defaultValue` and `helpText` are arguments of the column, and not
+keys of `validationConfig`. The server keeps `defaultValue` for clients, and creates no values from it.
 
 ## Best Practices
 
 ### 1. Schema Design
 
 - **Use descriptive names**: Make column names clear and unambiguous
-- **Set appropriate defaults**: Provide sensible default values for required fields
 - **Include help text**: Add helpful descriptions for complex fields
 - **Order thoughtfully**: Use `displayOrder` to control field presentation
 
@@ -1085,7 +396,7 @@ interface ValidationConfig {
 
 - **STRING vs TEXT**: Use STRING for short values (< 255 chars), TEXT for longer content
 - **CHOICE vs MULTI_CHOICE**: Use CHOICE for single selections, MULTI_CHOICE for multiple
-- **Date formats**: Always use ISO format (YYYY-MM-DD) for dates
+- **Date formats**: Dates are in ISO format (YYYY-MM-DD)
 - **JSON validation**: Consider the complexity of JSON structures for user experience
 
 ### 3. Validation
@@ -1096,7 +407,7 @@ interface ValidationConfig {
 
 ### 4. Performance
 
-- **Batch operations**: Use bulk mutations for updating multiple documents
+- **Batch operations**: Set several values in one request with aliases, and read the metadata of several documents with `documentsMetadataDatacellsBatch`
 - **Selective queries**: Only query the fields you need
 - **Cache schema**: Metadata schemas change infrequently, cache them appropriately
 

@@ -6,10 +6,10 @@ This document outlines the frontend components and features needed to support th
 
 OpenContracts uses a **unified data model** where the same components handle both extracted data and manual metadata:
 
-- **Fieldsets**: Each corpus automatically gets one fieldset containing all its columns
+- **Fieldsets**: A corpus gets one fieldset for all its columns, with its first metadata column
 - **Columns**: Define metadata schema with `is_manual_entry=true` for manual metadata
 - **Datacells**: Store values with `extract=null` for manual metadata vs `extract=<Extract>` for extracted data
-- **Unified Validation**: Same validation logic for both extracted and manual data
+- **Validation**: The server checks the values that people enter. What an extract finds has the type of its column already
 
 This eliminates duplication and provides consistent data handling throughout the application.
 
@@ -41,7 +41,7 @@ This eliminates duplication and provides consistent data handling throughout the
 - **String/Text**: `min_length`, `max_length`, `regex_pattern` in `validation_config`
 - **Numeric**: `min_value`, `max_value` in `validation_config`
 - **Choice**: `choices` array in `validation_config` (required for CHOICE/MULTI_CHOICE)
-- **Date/DateTime**: `min_date`, `max_date` in `validation_config`
+- **Date/DateTime**: `min_date`, `max_date` in `validation_config`. Only the browser checks these, the server does not
 - **Boolean**: `default_value` toggle
 
 ### 2. Document Metadata Entry UI
@@ -114,219 +114,21 @@ This eliminates duplication and provides consistent data handling throughout the
 
 ## GraphQL API Integration
 
-**Important**: OpenContracts uses Graphene Django which automatically converts Python `snake_case` field names to GraphQL `camelCase`. For example:
-- Model field `data_type` becomes GraphQL field `dataType`
-- Model field `validation_config` becomes GraphQL field `validationConfig`
-- Model field `is_manual_entry` becomes GraphQL field `isManualEntry`
+`frontend/src/graphql/metadataOperations.ts` has the queries and mutations, and
+[Metadata API Examples](./metadata_api_examples.md) explains them. `frontend/src/types/metadata.ts`
+has the types, and `validateMetadataValue` next to them, which checks a value before it is sent.
 
-### Core Mutations
-```graphql
-# Schema Management
-createMetadataColumn(
-  corpusId: ID!
-  name: String!
-  dataType: String!
-  validationConfig: GenericScalar
-  defaultValue: GenericScalar
-  helpText: String
-  displayOrder: Int
-)
+`data` of a datacell is an object with the value in it, as in `{"value": "Draft"}`.
 
-updateMetadataColumn(
-  columnId: ID!
-  name: String
-  validationConfig: GenericScalar
-  defaultValue: GenericScalar
-  helpText: String
-  displayOrder: Int
-)
+## What Exists
 
-# Value Management
-setMetadataValue(
-  documentId: ID!
-  corpusId: ID!
-  columnId: ID!
-  value: GenericScalar!
-)
-
-deleteMetadataValue(
-  documentId: ID!
-  corpusId: ID!
-  columnId: ID!
-)
-```
-
-### Core Queries
-```graphql
-# Get corpus metadata schema
-corpusMetadataColumns(corpusId: ID!): [ColumnType]
-
-# Get document metadata values
-documentMetadataDatacells(documentId: ID!): [DatacellType]
-
-# Check completion status
-metadataCompletionStatusV2(documentId: ID!, corpusId: ID!): MetadataCompletionStatusType
-```
-
-### Type Definitions
-```graphql
-type ColumnType {
-  id: ID!
-  name: String!
-  fieldset: FieldsetType!
-  dataType: String          # null for extraction columns
-  validationConfig: GenericScalar
-  defaultValue: GenericScalar
-  helpText: String
-  displayOrder: Int
-  isManualEntry: Boolean!
-
-  # Extraction-specific fields (null for metadata columns)
-  query: String
-  matchText: String
-  outputType: String!
-  taskName: String!
-  extractIsList: Boolean!
-}
-
-type DatacellType {
-  id: ID!
-  data: GenericScalar!      # Structured as {"value": actual_value}
-  dataDefinition: String!
-  column: ColumnType!
-  document: DocumentType!
-  extract: ExtractType      # null for metadata, set for extracted data
-  creator: UserType!
-  started: DateTime
-  completed: DateTime
-  failed: DateTime
-  approvedBy: UserType
-  rejectedBy: UserType
-  correctedData: JSONString
-}
-```
-
-## Technical Implementation Notes
-
-### State Management
-```typescript
-interface MetadataState {
-  // Schema state
-  columns: Column[];
-
-  // Values state
-  datacells: Record<string, Datacell>; // keyed by columnId
-
-  // UI state
-  validation: Record<string, ValidationError>;
-  isDirty: boolean;
-  isSaving: boolean;
-}
-
-interface Column {
-  id: string;
-  name: string;
-  dataType: MetadataDataType;
-  validationConfig: Record<string, any>;
-  defaultValue: any;
-  helpText: string;
-  displayOrder: number;
-  isManualEntry: boolean;
-}
-
-interface Datacell {
-  id?: string;
-  data: { value: any };
-  columnId: string;
-  documentId: string;
-  creator: string;
-}
-
-type MetadataDataType =
-  | 'STRING' | 'TEXT' | 'BOOLEAN' | 'INTEGER' | 'FLOAT'
-  | 'DATE' | 'DATETIME' | 'URL' | 'EMAIL'
-  | 'CHOICE' | 'MULTI_CHOICE' | 'JSON';
-```
-
-### Apollo Client Integration
-```typescript
-// Efficient caching strategy
-const typePolicies = {
-  CorpusType: {
-    fields: {
-      metadataColumns: {
-        merge(existing = [], incoming) {
-          return incoming;
-        }
-      }
-    }
-  },
-  DocumentType: {
-    fields: {
-      metadataDatacells: {
-        merge(existing = [], incoming) {
-          return incoming;
-        }
-      }
-    }
-  }
-};
-
-// Optimistic updates for better UX
-const setMetadataValue = useMutation(SET_METADATA_VALUE, {
-  optimisticResponse: {
-    setMetadataValue: {
-      ok: true,
-      obj: {
-        id: 'temp-id',
-        data: { value: newValue },
-        column: { id: columnId },
-        // ... other fields
-      }
-    }
-  }
-});
-```
-
-### Client-Side Validation
-```typescript
-const validateDatacellValue = (value: any, column: Column): ValidationError | null => {
-  const { dataType, validationConfig } = column;
-
-  // Required field check
-  if (validationConfig.required && (value === null || value === undefined || value === '')) {
-    return { message: `${column.name} is required` };
-  }
-
-  // Type-specific validation (mirrors backend validation)
-  switch (dataType) {
-    case 'STRING':
-    case 'TEXT':
-      return validateStringConstraints(value, validationConfig);
-    case 'INTEGER':
-    case 'FLOAT':
-      return validateNumericRange(value, validationConfig);
-    case 'CHOICE':
-      return validateChoice(value, validationConfig);
-    case 'MULTI_CHOICE':
-      return validateMultiChoice(value, validationConfig);
-    case 'EMAIL':
-      return validateEmail(value);
-    case 'URL':
-      return validateUrl(value);
-    case 'DATE':
-      return validateDate(value, validationConfig);
-    case 'DATETIME':
-      return validateDateTime(value, validationConfig);
-    case 'BOOLEAN':
-      return validateBoolean(value);
-    case 'JSON':
-      return validateJson(value);
-    default:
-      return null;
-  }
-};
-```
+| Part | Where |
+|------|-------|
+| Column settings of a corpus | `frontend/src/components/corpuses/CorpusMetadataSettings.tsx` |
+| Column editor | `frontend/src/components/widgets/modals/MetadataColumnModal.tsx` |
+| Grid with the values of all documents | `frontend/src/components/documents/DocumentMetadataGrid.tsx` |
+| Input for each data type | `frontend/src/components/metadata/editors/MetadataCellEditor.tsx` |
+| Component tests | `frontend/tests/CorpusMetadataSettings.ct.tsx`, `frontend/tests/DocumentMetadataGrid.ct.tsx` and the `Metadata…` files next to them |
 
 ## User Experience Considerations
 
@@ -345,16 +147,8 @@ const validateDatacellValue = (value: any, column: Column): ValidationError | nu
 - Remember user preferences per column type
 
 ### 4. Auto-save Strategy
-```typescript
-// Debounced auto-save for better UX
-const debouncedSave = useDebouncedCallback(
-  (datacells: Record<string, Datacell>) => {
-    // Batch multiple datacell updates
-    batchUpdateMetadata(datacells);
-  },
-  2000 // 2 second delay
-);
-```
+- Save a moment after the last change, and not with every key. `DocumentMetadataGrid.tsx` does this
+  in `debouncedSave`
 
 ### 5. Responsive Design
 - Mobile-friendly column management
@@ -364,56 +158,18 @@ const debouncedSave = useDebouncedCallback(
 ## Performance Considerations
 
 ### Query Optimization
-```graphql
-# Efficient corpus metadata loading
-query GetCorpusMetadata($corpusId: ID!) {
-  corpus(id: $corpusId) {
-    metadataColumns {
-      id
-      name
-      dataType
-      validationConfig
-      defaultValue
-      helpText
-      displayOrder
-    }
-  }
-}
-
-# Efficient document metadata loading
-query GetDocumentMetadata($documentId: ID!) {
-  document(id: $documentId) {
-    metadataDatacells {
-      id
-      data
-      column {
-        id
-        name
-        dataType
-      }
-    }
-  }
-}
-```
+- Load the columns once for a corpus (`GET_CORPUS_METADATA_COLUMNS`)
+- Load the values of all documents in view with one request (`GET_DOCUMENTS_METADATA_BATCH`), and
+  not with one for each document
 
 ### Caching Strategy
 - Cache column schemas at corpus level
 - Cache datacells at document level
 - Invalidate cache on schema changes
-- Use Apollo Client field policies for efficient merging
 
 ### Batch Operations
-```typescript
-// Batch multiple datacell updates
-const batchUpdateMetadata = async (updates: DatacellUpdate[]) => {
-  const mutations = updates.map(update => ({
-    mutation: SET_METADATA_VALUE,
-    variables: update
-  }));
-
-  await Promise.all(mutations.map(m => apolloClient.mutate(m)));
-};
-```
+- One request can set several values, with an alias for each. See the
+  [examples](./metadata_api_examples.md#2-setting-metadata-values-for-a-document)
 
 ## Testing Requirements
 
@@ -461,22 +217,8 @@ const batchUpdateMetadata = async (updates: DatacellUpdate[]) => {
 ## Error Handling
 
 ### Validation Errors
-```typescript
-interface ValidationError {
-  field: string;
-  message: string;
-  code: 'REQUIRED' | 'TYPE_MISMATCH' | 'CONSTRAINT_VIOLATION' | 'FORMAT_ERROR';
-}
-
-// Handle backend validation errors
-const handleValidationError = (error: ApolloError) => {
-  if (error.graphQLErrors.some(e => e.extensions?.code === 'VALIDATION_ERROR')) {
-    // Show field-specific validation errors
-    const validationErrors = extractValidationErrors(error);
-    setFieldErrors(validationErrors);
-  }
-};
-```
+- A refused value is no GraphQL error. `setMetadataValue` answers with `ok: false` and says why in
+  `message`, so check `ok` after each request
 
 ### Network Errors
 - Retry failed mutations automatically
@@ -495,5 +237,3 @@ const handleValidationError = (error: ApolloError) => {
 - Check corpus permissions before showing metadata UI
 - Disable editing for read-only users
 - Handle permission errors gracefully
-
-This updated document now accurately reflects the unified Column/Datacell architecture and provides comprehensive guidance for frontend implementation.

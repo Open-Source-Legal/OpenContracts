@@ -5,7 +5,6 @@
 This document describes the third type of corpus action: agent-based actions that invoke an AI agent with a prompt and pre-authorized tools. This extends the existing corpus action system (which supports fieldsets and analyzers) to enable intelligent, automated document processing.
 
 **Status**: Implemented in v3.0.0
-**Last Updated**: 2026-01-09
 
 ## Use Cases
 
@@ -39,22 +38,17 @@ This document describes the third type of corpus action: agent-based actions tha
 
 ### 1. CorpusAction Model Extension
 
-The `CorpusAction` model has been extended to support agent-based actions.
+`opencontractserver/corpuses/models.py::CorpusAction` has three fields for agent actions:
+- `task_instructions` - what the agent should do. It is the only one that is required
+- `agent_config` - the `AgentConfiguration` to use, if any
+- `pre_authorized_tools` - the tools that may run without approval
 
-**Source**: [`opencontractserver/corpuses/models.py`](../../opencontractserver/corpuses/models.py) (lines 830-942)
-
-Key fields added:
-- `agent_config` - ForeignKey to `AgentConfiguration`
-- `task_instructions` - Task-specific prompt for the agent
-- `pre_authorized_tools` - JSON list of tools pre-authorized to run without approval
-
-Database constraint ensures exactly ONE of `fieldset`, `analyzer`, or `agent_config` is set.
+The constraint `valid_action_type_configuration` allows at most one of `fieldset`, `analyzer` and
+`agent_config`, and `task_instructions` only on agent actions.
 
 ### 2. AgentActionResult Model
 
-Stores results from agent-based corpus actions.
-
-**Source**: [`opencontractserver/agents/models.py`](../../opencontractserver/agents/models.py) (lines 223-379)
+`opencontractserver/agents/models.py::AgentActionResult` stores what an agent answered.
 
 Key fields:
 - `corpus_action` - ForeignKey to the triggering CorpusAction
@@ -89,162 +83,36 @@ Key fields:
 
 ### Integration with process_corpus_action
 
-**Source**: [`opencontractserver/tasks/corpus_tasks.py`](../../opencontractserver/tasks/corpus_tasks.py) (lines 146-354)
-
-The `process_corpus_action` task dispatches to the appropriate handler:
-- `action.fieldset` → Fieldset extraction tasks
-- `action.analyzer` → Analyzer tasks
-- `action.agent_config` → `run_agent_corpus_action` or `run_agent_thread_action`
+`opencontractserver/tasks/corpus_tasks.py::process_corpus_action` queues
+`run_agent_corpus_action` for documents. `process_thread_corpus_action` and
+`process_message_corpus_action` in the same file queue `run_agent_thread_action`.
 
 ---
 
-## Agent Factory Changes
+## Running Unattended
 
-### Skip Approval Gate Support
-
-The agent factory (`opencontractserver/llms/api.py`) supports `skip_approval_gate` parameter for automated corpus actions. When enabled, all tools run without requiring user approval.
-
-**Key Integration Points**:
-- `agents.for_document()` - Pass `skip_approval_gate=True` for automated execution
-- `agents.for_corpus()` - Same parameter for corpus-level agents
-
-The agent task implementation sets `skip_approval_gate=True` when invoking agents for corpus actions to enable fully automated execution.
+Nobody is there to approve a tool call, so the tasks build their agents with
+`skip_approval_gate=True`. What keeps the run in bounds instead is decided before it starts: which
+tools it gets, and which rows it can reach. See
+[unattended runs](./llms/README.md#unattended-runs).
 
 ---
 
 ## GraphQL API
 
-### Mutations
+[Using Corpus Actions](../corpus_actions/intro_to_corpus_actions.md#via-api) has examples and the
+permissions.
 
-**Source**: [`config/graphql/mutations.py`](../../config/graphql/mutations.py)
-
-#### CreateCorpusAction
-
-Extended to support agent-based actions:
-- `agent_config_id` - ID of the agent configuration to use
-- `task_instructions` - Task prompt for the agent
-- `pre_authorized_tools` - List of tool names pre-authorized for execution
-- `create_agent_inline` - Create a new corpus-scoped agent inline (for thread/message triggers)
-
-#### UpdateCorpusAction
-
-Supports updating all agent-specific fields including trigger type, agent config, and prompt.
-
-### Types
-
-**Source**: [`config/graphql/graphene_types.py`](../../config/graphql/graphene_types.py)
-
-#### CorpusActionType (lines 1958-1979)
-
-Exposes agent-related fields:
-- `agent_config` - The linked AgentConfiguration
-- `task_instructions` - Task prompt
-- `pre_authorized_tools` - List of pre-authorized tool names
-
-#### AgentActionResultType (lines 1982-2015)
-
-Exposes execution results:
-- `tools_executed` - List of tools executed with results
-- `execution_metadata` - Model, tokens, timing info
-- `duration_seconds` - Computed execution duration
-
-### Queries
-
-**Source**: [`config/graphql/queries.py`](../../config/graphql/queries.py) (lines 2477-2523)
-
-`agent_action_results` - Query agent action results with filters:
-- `corpus_action_id` - Filter by corpus action
-- `document_id` - Filter by document
-- `status` - Filter by execution status
-
-Uses `AgentActionResult.objects.visible_to_user()` for permission filtering.
+- `createCorpusAction` and `updateCorpusAction` (`config/graphql/corpus_mutations.py`) take the
+  three fields above. `createAgentInline` makes an agent of the corpus together with the action.
+- `agentActionResults` (`config/graphql/action_queries.py`) lists the results that the viewer may
+  see, by action, document or status
+  (`opencontractserver/agents/services/agent_action_result_service.py`).
+- `CorpusActionType` and `AgentActionResultType` are in `config/graphql/agent_types.py`.
 
 ---
 
-## Example Usage
-
-### Creating an Auto-Summary Action
-
-```graphql
-mutation CreateAutoSummaryAction {
-  create_corpus_action(
-    corpusId: "Q29ycHVzVHlwZTox"
-    trigger: "add_document"
-    name: "Auto-Generate Summary"
-    agentConfigId: "QWdlbnRDb25maWd1cmF0aW9uVHlwZTox"
-    taskInstructions: """
-      Analyze this document and create a comprehensive summary.
-
-      1. Use load_document_text to read the full content
-      2. Identify the document type, key parties, and main topics
-      3. Use update_document_summary to save a 3-5 sentence summary
-
-      Focus on: document purpose, key terms, important dates, and parties involved.
-    """
-    preAuthorizedTools: ["load_document_text", "load_document_summary", "update_document_summary"]
-  ) {
-    ok
-    message
-    obj {
-      id
-      name
-      taskInstructions
-      preAuthorizedTools
-    }
-  }
-}
-```
-
-### Querying Action Results
-
-```graphql
-query GetActionResults($corpusActionId: ID!) {
-  agent_action_results(corpusActionId: $corpusActionId) {
-    edges {
-      node {
-        id
-        document {
-          id
-          title
-        }
-        status
-        agentResponse
-        toolsExecuted
-        startedAt
-        completedAt
-        errorMessage
-      }
-    }
-  }
-}
-```
-
----
-
-## Implementation Status
-
-| Phase | Component | Status |
-|-------|-----------|--------|
-| 1 | CorpusAction model extension | ✅ Complete |
-| 1 | AgentActionResult model | ✅ Complete |
-| 1 | Database migrations | ✅ Complete |
-| 2 | `skip_approval_gate` in agent factory | ✅ Complete |
-| 2 | `run_agent_corpus_action` task | ✅ Complete |
-| 2 | `run_agent_thread_action` task | ✅ Complete |
-| 2 | Integration with `process_corpus_action` | ✅ Complete |
-| 2 | Deferred action architecture | ✅ Complete |
-| 3 | CreateCorpusAction mutation extended | ✅ Complete |
-| 3 | UpdateCorpusAction mutation | ✅ Complete |
-| 3 | AgentActionResultType | ✅ Complete |
-| 3 | GraphQL queries for results | ✅ Complete |
-| 4 | CorpusSettings UI for agent actions | ✅ Complete |
-| 4 | Corpus agent management UI | ✅ Complete |
-| 4 | Pre-authorized tools selector | ✅ Complete |
-| 5 | Unit tests for models | ✅ Complete |
-| 5 | Integration tests for task execution | ✅ Complete |
-| 5 | Corpus document action tests | ✅ Complete |
-
-### Key Source Files
+## Key Source Files
 
 | Category | File |
 |----------|------|
@@ -253,9 +121,10 @@ query GetActionResults($corpusActionId: ID!) {
 | **Tasks** | [`opencontractserver/tasks/agent_tasks.py`](../../opencontractserver/tasks/agent_tasks.py) - Agent execution tasks |
 | **Tasks** | [`opencontractserver/tasks/corpus_tasks.py`](../../opencontractserver/tasks/corpus_tasks.py) - Action dispatch |
 | **Tasks** | [`opencontractserver/tasks/doc_tasks.py`](../../opencontractserver/tasks/doc_tasks.py) - Document unlock triggers |
-| **GraphQL** | [`config/graphql/graphene_types.py`](../../config/graphql/graphene_types.py) - CorpusActionType, AgentActionResultType |
-| **GraphQL** | [`config/graphql/mutations.py`](../../config/graphql/mutations.py) - CreateCorpusAction, UpdateCorpusAction |
-| **GraphQL** | [`config/graphql/queries.py`](../../config/graphql/queries.py) - agent_action_results query |
+| **Service** | [`opencontractserver/corpuses/services/corpus_actions.py`](../../opencontractserver/corpuses/services/corpus_actions.py) - creating, changing and running actions |
+| **GraphQL** | [`config/graphql/agent_types.py`](../../config/graphql/agent_types.py) - CorpusActionType, AgentActionResultType |
+| **GraphQL** | [`config/graphql/corpus_mutations.py`](../../config/graphql/corpus_mutations.py) - CreateCorpusAction, UpdateCorpusAction |
+| **GraphQL** | [`config/graphql/action_queries.py`](../../config/graphql/action_queries.py) - agentActionResults query |
 | **Frontend** | [`frontend/src/components/corpuses/CorpusAgentManagement.tsx`](../../frontend/src/components/corpuses/CorpusAgentManagement.tsx) |
 | **Tests** | [`opencontractserver/tests/test_agent_corpus_action_task.py`](../../opencontractserver/tests/test_agent_corpus_action_task.py) |
 | **Tests** | [`opencontractserver/tests/test_corpus_document_actions.py`](../../opencontractserver/tests/test_corpus_document_actions.py) |
@@ -264,10 +133,10 @@ query GetActionResults($corpusActionId: ID!) {
 
 ## Security Considerations
 
-1. **Tool Pre-Authorization**: Only corpus owners can create actions with pre-authorized tools
-2. **Permission Inheritance**: Actions inherit corpus permissions
-3. **Audit Trail**: All executions are logged via AgentActionResult model
-4. **Tool Filtering**: Public corpuses cannot use approval-gated tools (even if pre-authorized)
+1. **Tool Pre-Authorization**: Setting up an action takes CRUD on the corpus. The tools run for as long as whoever set it up may edit the corpus
+2. **Permissions**: An agent acts as the user who triggered it, inside the corpus
+3. **Audit Trail**: `CorpusActionExecution` records each run, and `AgentActionResult` its answer
+4. **Tool Filtering**: Tools that need approval are left out where the document or corpus is public (even if pre-authorized)
 5. **Rate Limiting**: Celery task queue provides natural rate limiting; additional limits can be configured
 
 ---
@@ -345,7 +214,7 @@ Using DocumentPath ensures:
 
 #### Direct Trigger: add_document()
 
-**Source**: [`opencontractserver/corpuses/models.py`](../../opencontractserver/corpuses/models.py) (lines 443-624)
+**Source**: [`opencontractserver/corpuses/models.py`](../../opencontractserver/corpuses/models.py)
 
 The `Corpus.add_document()` method triggers corpus actions directly if the document is ready (`backend_lock=False`). If the document is still processing, actions are deferred to `set_doc_lock_state()`.
 
@@ -357,7 +226,7 @@ Same pattern as `add_document()` - triggers actions directly if document is read
 
 #### Direct Trigger: set_doc_lock_state()
 
-**Source**: [`opencontractserver/tasks/doc_tasks.py`](../../opencontractserver/tasks/doc_tasks.py) (lines 60-118)
+**Source**: [`opencontractserver/tasks/doc_tasks.py`](../../opencontractserver/tasks/doc_tasks.py)
 
 When a document is unlocked (`locked=False`), this task:
 1. Updates the document's `backend_lock` and `processing_finished` fields

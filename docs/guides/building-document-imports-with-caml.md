@@ -23,13 +23,13 @@ This guide walks through building a complete document import for OpenContracts â
 
 OpenContracts supports three import paths, each suited to different workflows:
 
-| Method | Mutation | Best For |
-|--------|----------|----------|
-| **Bulk ZIP Import** | `ImportZipToCorpus` | Adding many documents at once, preserving folder structure, optional metadata/relationships |
-| **Annotated Document Import** | `UploadAnnotatedDocument` | Programmatic import of a single document with pre-built annotations |
-| **Corpus Export/Import** | `UploadCorpusImportZip` | Full corpus backup/restore including annotations, labels, folders, config |
+| Method | API | Best For |
+|--------|-----|----------|
+| **Bulk ZIP Import** | `POST /api/imports/zip-to-corpus/` | Adding many documents at once, preserving folder structure, optional metadata/relationships |
+| **Annotated Document Import** | `importAnnotatedDocToCorpus` mutation | Programmatic import of a single document with pre-built annotations |
+| **Corpus Export/Import** | `POST /api/imports/corpus/` | Full corpus backup/restore including annotations, labels, folders, config |
 
-All three run asynchronously via Celery and return a `jobId` for progress tracking.
+All three do their work in Celery. Only the bulk ZIP import returns a `job_id` for progress tracking.
 
 ### Supported Document Formats
 
@@ -80,7 +80,7 @@ contracts/financial/report.pdf,Q4 Financial Report,Quarterly financial summary
 
 - Empty cells are ignored (defaults used)
 - Partial coverage is fine â€” not every document needs an entry
-- If `titlePrefix` is set in the mutation, it prepends the metadata title
+- If `title_prefix` is set in the request, it is put before the title, also one from the metadata
 
 ### Relationships CSV (`relationships.csv`)
 
@@ -98,25 +98,23 @@ docs/amendment.pdf,AMENDED_BY,contracts/legal/agreement.pdf,
 - Duplicate slashes collapsed
 - Path traversal (`..`) rejected
 
-### GraphQL Mutation
+### Request
 
-```graphql
-mutation ImportZip($file: String!, $corpusId: ID!, $makePublic: Boolean!) {
-  importZipToCorpus(
-    base64FileString: $file
-    corpusId: $corpusId
-    targetFolderId: null        # optional: import into subfolder
-    titlePrefix: ""             # optional: prefix for all titles
-    description: ""             # optional: shared description
-    customMeta: null            # optional: JSON metadata
-    makePublic: $makePublic
-  ) {
-    ok
-    message
-    jobId
-  }
-}
-```
+`POST /api/imports/zip-to-corpus/` takes a multipart form:
+
+| Field | Required | Description |
+|-------|----------|-------------|
+| `file` | Yes | The ZIP |
+| `corpus_id` | Yes | Global ID of the corpus |
+| `target_folder_id` | No | Import into this folder of the corpus |
+| `title_prefix` | No | Prefix for all titles |
+| `description` | No | Shared description |
+| `custom_meta` | No | JSON metadata for all documents |
+| `make_public` | No | Publish the documents (default: false) |
+
+The fields are declared in
+`opencontractserver/document_imports/serializers.py::ZipToCorpusImportSerializer`.
+[Step 6](#step-6-execute-the-import) has a complete request.
 
 ### Import Phases
 
@@ -929,21 +927,15 @@ legend:
 ### Step 6: Execute the Import
 
 ```bash
-# Base64-encode the ZIP
-ZIP_B64=$(base64 -w 0 my-import.zip)
-
-# Call the mutation
-curl -s -X POST http://localhost:8000/graphql/ \
-  -H "Content-Type: application/json" \
-  -H "Cookie: sessionid=<your-session-key>" \
-  -d "{
-    \"query\": \"mutation(\$file: String!, \$corpusId: ID!) { importZipToCorpus(base64FileString: \$file, corpusId: \$corpusId, makePublic: false) { ok message jobId } }\",
-    \"variables\": {
-      \"file\": \"$ZIP_B64\",
-      \"corpusId\": \"<target-corpus-id>\"
-    }
-  }"
+curl -s -X POST http://localhost:8000/api/imports/zip-to-corpus/ \
+  -H "Authorization: Automation <token>" \
+  -F "file=@my-import.zip" \
+  -F "corpus_id=<target-corpus-id>"
 ```
+
+The token is an [automation credential](./automation-credentials.md) with the scope
+`document:import`. A JWT works too, as `Authorization: Bearer <token>`. The answer has a `job_id`,
+and the query `bulkDocumentUploadStatus(jobId:)` says how far the import is.
 
 ---
 
@@ -972,7 +964,7 @@ All limits configurable via Django settings.
 |----------|--------|
 | Upload a batch of raw documents | Bulk ZIP Import |
 | Upload documents with pre-computed annotations | Bulk ZIP Import + sidecars + labels.json |
-| Programmatically import one annotated document | `UploadAnnotatedDocument` mutation |
+| Programmatically import one annotated document | `importAnnotatedDocToCorpus` mutation |
 | Backup/restore an entire corpus | Corpus Export/Import |
 | Transfer a corpus between instances | Corpus Export/Import |
 | Add a rich landing page to a corpus | CAML article (Readme.CAML document) |
