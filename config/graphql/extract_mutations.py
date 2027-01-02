@@ -367,23 +367,16 @@ def _mutate_UpdateFieldset(payload_cls, root, info, id, name=None, description=N
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateFieldset.
     require_authenticated(info)
 
-    # Unified message blocks IDOR enumeration: same response whether the
-    # fieldset does not exist or the caller lacks UPDATE permission.
-    not_found_msg = "Fieldset not found or you do not have permission to update it."
-
     try:
-        user = info.context.user
-        fieldset = ExtractService.editable_fieldset(user, from_global_id(id)[1])
-        if fieldset is None:
-            return payload_cls(ok=False, message=not_found_msg)
-
-        if name is not None:
-            fieldset.name = name
-        if description is not None:
-            fieldset.description = description
-        fieldset.save()
-
-        return payload_cls(ok=True, message="SUCCESS!", obj=fieldset)
+        result = ExtractService.update_fieldset(
+            info.context.user,
+            from_global_id(id)[1],
+            name=name,
+            description=description,
+        )
+        if result.value is None:
+            return payload_cls(ok=False, message=result.error)
+        return payload_cls(ok=True, message="SUCCESS!", obj=result.value)
 
     except Exception:
         logger.exception("Error updating fieldset")
@@ -519,12 +512,9 @@ def _mutate_UpdateColumnMutation(
     obj = None
 
     try:
-        pk = from_global_id(id)[1]
-        obj = ExtractService.editable_column(info.context.user, pk)
-
-        ExtractService.change_column(
+        obj = ExtractService.update_column(
             info.context.user,
-            obj,
+            from_global_id(id)[1],
             task_name=task_name,
             name=name,
             query=query,
@@ -1049,10 +1039,7 @@ def _mutate_ApproveDatacell(payload_cls, root, info, datacell_id):
 
     try:
         pk = from_global_id(datacell_id)[1]
-        obj = ExtractService.editable_datacell(info.context.user, pk)
-        obj.approved_by = info.context.user
-        obj.rejected_by = None
-        obj.save(update_fields=["approved_by", "rejected_by", "modified"])
+        obj = ExtractService.approve_datacell(info.context.user, pk)
 
     except Datacell.DoesNotExist:
         ok = False
@@ -1091,10 +1078,7 @@ def _mutate_RejectDatacell(payload_cls, root, info, datacell_id):
 
     try:
         pk = from_global_id(datacell_id)[1]
-        obj = ExtractService.editable_datacell(info.context.user, pk)
-        obj.rejected_by = info.context.user
-        obj.approved_by = None
-        obj.save(update_fields=["approved_by", "rejected_by", "modified"])
+        obj = ExtractService.reject_datacell(info.context.user, pk)
 
     except Datacell.DoesNotExist:
         ok = False
@@ -1131,9 +1115,7 @@ def _mutate_EditDatacell(payload_cls, root, info, datacell_id, edited_data):
 
     try:
         pk = from_global_id(datacell_id)[1]
-        obj = ExtractService.editable_datacell(info.context.user, pk)
-        obj.corrected_data = edited_data
-        obj.save(update_fields=["corrected_data", "modified"])
+        obj = ExtractService.correct_datacell(info.context.user, pk, edited_data)
 
     except Datacell.DoesNotExist:
         ok = False

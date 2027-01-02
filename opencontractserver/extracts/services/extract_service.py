@@ -47,6 +47,11 @@ class ExtractService(BaseService):
     - Datacells within are filtered by document permissions
     """
 
+    # The same whether there is none or ``user`` may not change it.
+    FIELDSET_NOT_FOUND = (
+        "Fieldset not found or you do not have permission to update it."
+    )
+
     @staticmethod
     def editable_fieldset(user, fieldset_id) -> "Fieldset | None":
         """An extraction schema that the user may change."""
@@ -81,6 +86,26 @@ class ExtractService(BaseService):
         )
         return fieldset
 
+    @classmethod
+    def update_fieldset(
+        cls,
+        user,
+        fieldset_id,
+        *,
+        name: str | None = None,
+        description: str | None = None,
+    ) -> ServiceResult["Fieldset"]:
+        """Rename or describe an extraction schema. ``None`` leaves a text as it is."""
+        fieldset = cls.editable_fieldset(user, fieldset_id)
+        if fieldset is None:
+            return ServiceResult.failure(cls.FIELDSET_NOT_FOUND)
+        if name is not None:
+            fieldset.name = name
+        if description is not None:
+            fieldset.description = description
+        fieldset.save()
+        return ServiceResult.success(fieldset)
+
     @staticmethod
     def _add_column(user, fieldset: "Fieldset", **fields: Any) -> "Column":
         column = Column.objects.create(fieldset=fieldset, creator=user, **fields)
@@ -105,17 +130,19 @@ class ExtractService(BaseService):
         return ServiceResult.success(cls._add_column(user, fieldset, **fields))
 
     @classmethod
-    def change_column(
-        cls, user, column: "Column", *, task_name: str | None = None, **changes: Any
-    ) -> None:
+    def update_column(
+        cls, user, column_id, *, task_name: str | None = None, **changes: Any
+    ) -> "Column":
         """Change these fields of an ``editable_column``. One that is ``None`` stays as it
-        is. Raises like ``create_column``."""
+        is. Raises like that and like ``create_column``."""
+        column = cls.editable_column(user, column_id)
         if task_name is not None:
             column.task_name = cls._extract_task(user, task_name)
         for field, value in changes.items():
             if value is not None:
                 setattr(column, field, value)
         column.save()
+        return column
 
     @classmethod
     def _extract_task(cls, user, task_name: str) -> str:
@@ -161,6 +188,27 @@ class ExtractService(BaseService):
             among=cells,
             required=True,
         )
+
+    @classmethod
+    def approve_datacell(cls, user, datacell_id) -> "Datacell":
+        """Mark a cell as right. Raises like ``editable_datacell``, and so do the next two."""
+        return cls._review(user, datacell_id, approved_by=user, rejected_by=None)
+
+    @classmethod
+    def reject_datacell(cls, user, datacell_id) -> "Datacell":
+        return cls._review(user, datacell_id, approved_by=None, rejected_by=user)
+
+    @classmethod
+    def correct_datacell(cls, user, datacell_id, data: Any) -> "Datacell":
+        return cls._review(user, datacell_id, corrected_data=data)
+
+    @classmethod
+    def _review(cls, user, datacell_id, **changes: Any) -> "Datacell":
+        cell = cls.editable_datacell(user, datacell_id)
+        for field, value in changes.items():
+            setattr(cell, field, value)
+        cell.save(update_fields=[*changes, "modified"])
+        return cell
 
     @classmethod
     def lock_editable(cls, user, extract_id, *, among=None) -> "Extract | None":

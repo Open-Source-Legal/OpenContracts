@@ -1145,8 +1145,6 @@ def _mutate_StartCorpusExport(payload_cls, root, info, **kwargs):
         :param analyses_ids: Optional list of GraphQL IDs for analyses to filter by
         :return: The StartCorpusExport GraphQL object
         """
-        UserExportService.check_usage_cap(info.context.user)
-
         analysis_pks: list[int] = []
         for global_id in analyses_ids or []:
             try:
@@ -1180,6 +1178,8 @@ def _mutate_StartCorpusExport(payload_cls, root, info, **kwargs):
                 },
             )
 
+        except PermissionError:  # An account with a usage cap.
+            raise
         except Exception as e:
             message = f"StartCorpusExport() - Unable to create export due to error: {e}"
             logger.error(message)

@@ -44,7 +44,6 @@ from config.graphql.core.scalars import GenericScalar
 from config.graphql.ratelimits import RateLimited, RateLimits, graphql_ratelimit
 from config.graphql.serializers import CorpusSerializer
 from config.telemetry import record_event
-from opencontractserver.agents.models import AgentConfiguration
 from opencontractserver.agents.services import CorpusMemoryService
 from opencontractserver.analyzer.models import Analyzer
 from opencontractserver.corpuses.models import (

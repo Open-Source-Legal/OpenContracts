@@ -229,11 +229,6 @@ def _mutate_MakeAnalysisPublic(payload_cls, root, info, analysis_id):
     # inner function ``mutate`` also keeps the rate limiter's default
     # cache group ("mutate", the decorated function's name) identical to
     # the graphene deployment.
-    if not AnalysisLifecycleService.may_publish(
-        info.context.user, from_global_id(analysis_id)[1]
-    ):
-        raise PermissionDenied()
-
     @graphql_ratelimit(rate=RateLimits.ADMIN_OPERATION)
     def mutate(root, info, analysis_id):
 
@@ -242,11 +237,15 @@ def _mutate_MakeAnalysisPublic(payload_cls, root, info, analysis_id):
             result = AnalysisLifecycleService.make_public(
                 info.context.user, analysis_pk
             )
+            if result.error == AnalysisLifecycleService.PUBLISHED_BY_ADMINISTRATORS:
+                raise PermissionDenied()
             return payload_cls(
                 ok=result.ok,
                 message=result.value if result.ok else result.error,
             )
 
+        except PermissionDenied:
+            raise
         except Exception as e:
             return payload_cls(
                 ok=False,
