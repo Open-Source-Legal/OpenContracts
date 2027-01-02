@@ -232,6 +232,25 @@ class SharedSlugTests(TestCase):
         Document.objects.filter(pk__in=[p.pk for p in plans]).update(is_public=False)
         return plans
 
+    def replace(self, document, **fields):
+        """A new version by ``alice``, whoever made the first one, as older rows have."""
+        version = Document.objects.create(
+            creator=self.alice,
+            version_tree_id=document.version_tree_id,
+            is_current=False,
+            **fields,
+        )
+        document.path_records.update(is_current=False)
+        DocumentPath.objects.create(
+            document=version,
+            corpus=self.corpuses[self.alice],
+            creator=self.alice,
+            path=f"/{version.pk}",
+            version_number=2,
+            parent=document.path_records.get(),
+        )
+        return version
+
     def opened_by_query(self, user, **names):
         found = execute_as(user, OPEN, **names)["documentInCorpusBySlugs"]
         return found and found["title"]
@@ -268,22 +287,7 @@ class SharedSlugTests(TestCase):
         """New versions keep the creator of the first one, but older rows may not."""
         corpus = self.corpuses[self.alice]
         first = self.add(corpus, self.bob, "first", slug="draft")
-        second = Document.objects.create(
-            title="second",
-            slug="draft-2",
-            creator=self.alice,
-            version_tree_id=first.version_tree_id,
-            is_current=False,
-        )
-        first.path_records.update(is_current=False)
-        DocumentPath.objects.create(
-            document=second,
-            corpus=corpus,
-            creator=self.alice,
-            path="/second",
-            version_number=2,
-            parent=first.path_records.get(),
-        )
+        self.replace(first, title="second", slug="draft-2")
         Document.objects.filter(pk=first.pk).update(is_public=False)
         set_permissions_for_obj_to_user(self.reader, first, [P.READ])
         for creator in ("alice", "bob"):
@@ -350,14 +354,56 @@ class SharedSlugTests(TestCase):
         self.assertEqual(self.linked_by(self.alice, written), older)
         [(title, url)] = self.shown_to(self.reader)
         self.assertEqual(title, older.title)
-        # The app adds the version to this address.
-        [address] = parse_mentions_from_content(f"[x]({url})")["documents"]
+        # The app adds the version to this address where a link names no corpus.
+        [address] = parse_mentions_from_content(f"[x]({url}&v=1)")["documents"]
         self.assertEqual(
-            DocumentAddressService.resolve(
-                self.reader, **address._asdict(), version_number=1
-            ),
-            older,
+            DocumentAddressService.resolve(self.reader, **address._asdict()), older
         )
+
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_an_address_never_falls_back_to_another_document(self):
+        """``bob`` has a plan, and made the first version of one that is ``alice``'s."""
+        corpus = self.corpuses[self.alice]
+        bobs = self.add(corpus, self.bob, "bob's plan", slug="plan")
+        first = self.add(corpus, self.bob, "first", slug="draft")
+        second = self.replace(first, title="alice's plan", slug="plan")
+        for document in (bobs, first, second):
+            set_permissions_for_obj_to_user(self.reader, document, [P.READ])
+
+        def opened():
+            return [
+                self.opened_by_query(self.reader, by=creator, version=version)
+                for creator, version in (("bob", None), ("bob", 1), ("alice", None))
+            ]
+
+        self.assertEqual(opened(), [bobs.title, bobs.title, second.title])
+        barriers.screen("Conflict", [self.reader], [bobs])
+        self.assertEqual(opened(), [None, None, second.title])
+
+    def test_a_message_keeps_the_version_that_its_link_opens(self):
+        """A slug and a creator can name another document for an earlier version."""
+        corpus = self.corpuses[self.alice]
+        other = self.add(corpus, self.bob, "bob's first", slug="draft")
+        current = self.replace(other, title="alice's plan", slug="plan")
+        earlier = self.add(corpus, self.bob, "bob's plan", slug="plan")
+        self.replace(earlier, title="alice's memo", slug="memo-2")
+        for document in (other, earlier):
+            set_permissions_for_obj_to_user(self.alice, document, [P.READ])
+
+        address = "/d/alice/deals/plan?by=bob"
+        for link, document in (
+            (address, current),
+            (f"{address}&v=1", earlier),
+            (f"{address}&v=3", None),
+            (f"{address}&v=x", current),
+        ):
+            [names] = parse_mentions_from_content(f"[x]({link})")["documents"]
+            with self.subTest(link=link):
+                self.assertEqual(
+                    DocumentAddressService.resolve(self.alice, **names._asdict()),
+                    document,
+                )
+                self.assertEqual(self.linked_by(self.alice, link), document)
 
     def test_a_message_links_to_the_document_of_the_creator_it_names(self):
         older, newer = self.share_a_slug()

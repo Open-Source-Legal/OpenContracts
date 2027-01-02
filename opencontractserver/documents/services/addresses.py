@@ -11,6 +11,7 @@ from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization import opened
 from opencontractserver.shared.services.authorization.corpuses import (
+    active_paths,
     covered_paths,
     readable_paths,
 )
@@ -109,11 +110,13 @@ class DocumentAddressService(BaseService):
         )
         if creator_slug:
             theirs = Q(document__creator__slug=creator_slug)
-            trees = paths.filter(theirs).values("document__version_tree_id")
-            row = (
-                named.filter(theirs).first()
-                or named.filter(document__version_tree_id__in=trees).first()
+            row = named.filter(theirs).first()
+            is_taken = DocumentPath.objects.filter(
+                theirs, corpus=corpus, is_deleted=False, document__slug=document_slug
             )
+            if row is None and not is_taken.exists():
+                trees = paths.filter(theirs).values("document__version_tree_id")
+                row = named.filter(document__version_tree_id__in=trees).first()
         else:
             row = named.first()
         version = (
@@ -140,7 +143,8 @@ class DocumentAddressService(BaseService):
 
         New versions belong to the creator of the first one, but older rows can differ.
         The creator of any version that ``user`` can read then names the document, unless
-        somebody by that name has one of their own with the slug.
+        that person has one of their own with the slug. An address of a document never
+        means another one, also not to those who cannot read it.
         """
         addresses = set(addresses)
         if not addresses:
@@ -160,6 +164,16 @@ class DocumentAddressService(BaseService):
             opened[row.corpus_id, slug, row.document.creator.slug] = row.document
 
         unknown = {address for address in addresses - opened.keys() if address[2]}
+        if unknown:
+            taken = active_paths(corpus_ids).filter(
+                document__slug__in={address[1] for address in unknown},
+                document__creator__slug__in={address[2] for address in unknown},
+            )
+            unknown -= set(
+                taken.values_list(
+                    "corpus_id", "document__slug", "document__creator__slug"
+                )
+            )
         if unknown:
             creators = defaultdict(set)
             for corpus_id, tree, creator_slug in (

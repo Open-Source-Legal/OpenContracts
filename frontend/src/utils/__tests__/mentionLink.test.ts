@@ -195,19 +195,45 @@ describe("the way a mention leads", () => {
     }
   });
 
+  const named = `${inCorpus}?by=associate`;
+
   it("names the creator of the document where the server does", () => {
-    const named = `${inCorpus}?by=associate`;
-    for (const [written, url, rest, leadsTo] of [
-      [named, named, "", named],
-      [named, named, "&v=2#page-3", `${named}&v=2#page-3`],
-      // The server leaves them out where this reader needs no creator. One that the
-      // link names stays all the same.
-      [named, inCorpus, "", named],
-      [named, inCorpus, "&v=2", `${named}&v=2`],
-      ["/d/associate/lease", named, "?v=2", `${named}&v=2`],
+    for (const [rest, leadsTo] of [
+      ["", named],
+      ["?v=2#page-3", `${named}&v=2#page-3`],
     ]) {
-      const href = written + rest;
-      expect(follow(href, [{ ...document, url, link: href }])).toBe(leadsTo);
+      const href = `/d/associate/lease${rest}`;
+      expect(follow(href, [{ ...document, url: named, link: href }])).toBe(
+        leadsTo
+      );
+    }
+  });
+
+  it("follows a link into a corpus as it is written", () => {
+    // The server tells about the current version. For an earlier one, the slug and
+    // the creator can name another document.
+    for (const href of [
+      inCorpus,
+      `${inCorpus}?v=1`,
+      `${inCorpus}?by=client`,
+      `${inCorpus}?by=client&v=1#page-3`,
+    ]) {
+      expect(follow(href, [{ ...document, url: named, link: href }])).toBe(
+        href
+      );
+    }
+  });
+
+  it("leads to the document of an annotation", () => {
+    const told: MentionedResourceType = {
+      ...annotation,
+      document: { id: "1", slug: "lease", title: "Lease", url: named },
+    };
+    for (const [href, leadsTo] of [
+      [`${inCorpus}?ann=7`, `${named}&ann=7`],
+      [`${inCorpus}?by=client&v=1&ann=7`, `${inCorpus}?by=client&v=1&ann=7`],
+    ]) {
+      expect(follow(href, [{ ...told, link: href }])).toBe(leadsTo);
     }
   });
 

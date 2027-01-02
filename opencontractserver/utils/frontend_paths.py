@@ -14,7 +14,10 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import urlencode
 
-from opencontractserver.constants.links import DOCUMENT_CREATOR_PARAM
+from opencontractserver.constants.links import (
+    DOCUMENT_CREATOR_PARAM,
+    DOCUMENT_VERSION_PARAM,
+)
 
 
 def with_query(path: str, **params: Any) -> str:
@@ -48,5 +51,8 @@ def document_in_corpus_path(
         return None
     return with_query(
         f"/d/{corpus_creator_slug}/{corpus_slug}/{document_slug}",
-        **{DOCUMENT_CREATOR_PARAM: document_creator_slug or None, "v": version_number},
+        **{
+            DOCUMENT_CREATOR_PARAM: document_creator_slug or None,
+            DOCUMENT_VERSION_PARAM: version_number,
+        },
     )

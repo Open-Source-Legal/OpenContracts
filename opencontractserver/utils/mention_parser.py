@@ -19,7 +19,10 @@ from urllib.parse import parse_qs, urlparse
 from django.contrib.auth import get_user_model
 from django.db import transaction
 
-from opencontractserver.constants.links import DOCUMENT_CREATOR_PARAM
+from opencontractserver.constants.links import (
+    DOCUMENT_CREATOR_PARAM,
+    DOCUMENT_VERSION_PARAM,
+)
 from opencontractserver.shared.services.base import BaseService
 
 logger = logging.getLogger(__name__)
@@ -28,12 +31,16 @@ User = get_user_model()
 
 
 class DocumentAddress(NamedTuple):
-    """The slugs in a document's URL. The owner is that of the corpus, if there is one."""
+    """What a document's URL names. The owner is that of the corpus, if there is one.
+
+    The fields are arguments of ``DocumentAddressService.resolve``.
+    """
 
     owner_slug: str
     document_slug: str
     corpus_slug: Optional[str] = None
     creator_slug: Optional[str] = None  # Of the document, if the link names them.
+    version_number: Optional[int] = None
 
 
 def parse_mentions_from_content(markdown_content: str) -> dict[str, Any]:
@@ -45,7 +52,7 @@ def parse_mentions_from_content(markdown_content: str) -> dict[str, Any]:
     - /c/{userIdent}/{corpusIdent} → corpus
     - /d/{userIdent}/{docIdent} → document (standalone)
     - /d/{userIdent}/{corpusIdent}/{docIdent} → document (in corpus), which
-      ?by={userSlug} can name the creator of
+      ?by={userSlug} can name the creator of, and ?v={number} a version
     - /d/...?ann={annotationId} → annotation
     - /agents/{agentSlug} → agent (global)
     - /c/{userIdent}/{corpusIdent}/agents/{agentSlug} → agent (corpus-scoped)
@@ -118,12 +125,14 @@ def parse_mentions_from_content(markdown_content: str) -> dict[str, Any]:
                 if len(parts) < 4:
                     continue
                 creator = query_params.get(DOCUMENT_CREATOR_PARAM)
+                [version] = query_params.get(DOCUMENT_VERSION_PARAM, [""])[:1]
                 address = (
                     DocumentAddress(
                         parts[2],
                         parts[4],
                         corpus_slug=parts[3],
                         creator_slug=creator[0] if creator else None,
+                        version_number=int(version) if version.isdecimal() else None,
                     )
                     if len(parts) >= 5
                     else DocumentAddress(parts[2], parts[3])
