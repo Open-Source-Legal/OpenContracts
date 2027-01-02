@@ -60,7 +60,6 @@
     "react-dom": "18",
     "react-dropzone": "^20.2.3",
     "react-helmet-async": "^3.2.0",
-    "react-json-view": "^1.21.3",
     "react-leaflet": "^4.2.1",
     "react-markdown": "^10.1.0",
     "react-router-dom": "^7.18.8",
