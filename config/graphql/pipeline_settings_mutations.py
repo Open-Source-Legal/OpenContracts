@@ -499,17 +499,16 @@ def _mutate_UpdatePipelineSettingsMutation(
     require_authenticated(info)
     _write_light_rate_gate(root, info)
 
-    from opencontractserver.documents.models import PipelineSettings
     from opencontractserver.pipeline.registry import ComponentType, get_registry
 
     user = info.context.user
 
     allowed = PipelineSettingsService.for_change(user, to="update pipeline settings")
-    if not allowed.ok:
+    if allowed.value is None:
         return payload_cls(ok=False, message=allowed.error, pipeline_settings=None)
 
     try:
-        settings_instance = PipelineSettings.get_instance()
+        settings_instance = allowed.value
         registry = get_registry()
 
         # Validate and merge preferred_parsers. Only the incoming (changed)
@@ -1124,16 +1123,15 @@ def _mutate_ResetPipelineSettingsMutation(payload_cls, root, info):
     _write_light_rate_gate(root, info)
 
     from opencontractserver.documents._pipeline_settings_seed import singleton_defaults
-    from opencontractserver.documents.models import PipelineSettings
 
     user = info.context.user
 
     allowed = PipelineSettingsService.for_change(user, to="reset pipeline settings")
-    if not allowed.ok:
+    if allowed.value is None:
         return payload_cls(ok=False, message=allowed.error, pipeline_settings=None)
 
     try:
-        settings_instance = PipelineSettings.get_instance()
+        settings_instance = allowed.value
 
         for field, value in singleton_defaults().items():
             setattr(settings_instance, field, value)
@@ -1187,12 +1185,10 @@ def _mutate_UpdateComponentSecretsMutation(
     require_authenticated(info)
     _write_light_rate_gate(root, info)
 
-    from opencontractserver.documents.models import PipelineSettings
-
     user = info.context.user
 
     allowed = PipelineSettingsService.for_change(user, to="update component secrets")
-    if not allowed.ok:
+    if allowed.value is None:
         return payload_cls(
             ok=False, message=allowed.error, components_with_secrets=None
         )
@@ -1208,7 +1204,7 @@ def _mutate_UpdateComponentSecretsMutation(
         return payload_cls(ok=False, message=error, components_with_secrets=None)
 
     try:
-        settings_instance = PipelineSettings.get_instance()
+        settings_instance = allowed.value
 
         if merge:
             # Merge with existing secrets
@@ -1301,20 +1297,18 @@ def _mutate_DeleteComponentSecretsMutation(payload_cls, root, info, component_pa
     require_authenticated(info)
     _write_light_rate_gate(root, info)
 
-    from opencontractserver.documents.models import PipelineSettings
-
     user = info.context.user
 
     allowed = PipelineSettingsService.for_change(
         user, to="delete component secrets", action=PermissionTypes.DELETE
     )
-    if not allowed.ok:
+    if allowed.value is None:
         return payload_cls(
             ok=False, message=allowed.error, components_with_secrets=None
         )
 
     try:
-        settings_instance = PipelineSettings.get_instance()
+        settings_instance = allowed.value
         settings_instance.delete_component_secrets(component_path)
         settings_instance.modified_by = user
         settings_instance.save()
@@ -1374,12 +1368,11 @@ def _mutate_UpdateToolSecretsMutation(
     _write_light_rate_gate(root, info)
 
     from opencontractserver.constants.tools import TOOL_SETTINGS_PREFIX
-    from opencontractserver.documents.models import PipelineSettings
 
     user = info.context.user
 
     allowed = PipelineSettingsService.for_change(user, to="update tool secrets")
-    if not allowed.ok:
+    if allowed.value is None:
         return payload_cls(ok=False, message=allowed.error, tools_with_secrets=None)
 
     # Validate tool key format
@@ -1440,7 +1433,7 @@ def _mutate_UpdateToolSecretsMutation(
             )
 
     try:
-        ps = PipelineSettings.get_instance()
+        ps = allowed.value
 
         if not merge:
             # Replace mode: wipe all existing secrets AND settings for this
@@ -1538,14 +1531,13 @@ def _mutate_DeleteToolSecretsMutation(payload_cls, root, info, tool_key):
     _write_light_rate_gate(root, info)
 
     from opencontractserver.constants.tools import TOOL_SETTINGS_PREFIX
-    from opencontractserver.documents.models import PipelineSettings
 
     user = info.context.user
 
     allowed = PipelineSettingsService.for_change(
         user, to="delete tool secrets", action=PermissionTypes.DELETE
     )
-    if not allowed.ok:
+    if allowed.value is None:
         return payload_cls(ok=False, message=allowed.error, tools_with_secrets=None)
 
     if not tool_key or not tool_key.startswith(TOOL_SETTINGS_PREFIX):
@@ -1556,7 +1548,7 @@ def _mutate_DeleteToolSecretsMutation(payload_cls, root, info, tool_key):
         )
 
     try:
-        ps = PipelineSettings.get_instance()
+        ps = allowed.value
         ps.delete_tool_settings(tool_key)
         ps.modified_by = user
         ps.save()

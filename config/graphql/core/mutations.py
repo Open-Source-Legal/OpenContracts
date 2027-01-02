@@ -129,12 +129,6 @@ def _drf_mutation_body(
                 kwargs[pk_field] = [from_global_id(each)[1] for each in raw_value]
             else:
                 kwargs[pk_field] = from_global_id(raw_value)[1]
-            # Labels depend on the corpus: ``AnnotationSerializer`` checks them.
-            # Categories are install-wide vocabulary, not private data.
-            if pk_field == "label_set":
-                RecordService.check_reference(
-                    info.context.user, model, pk_field, kwargs[pk_field]
-                )
 
         if lookup_field in kwargs:
             obj = RecordService.update(

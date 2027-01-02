@@ -265,12 +265,17 @@ lists the modules that hand out the role or pick an account for seeds.
 
 ### A mutation only translates (tests only)
 
-A GraphQL mutation reads its arguments, calls one method of a service and words the answer.
-The method looks the rows up, asks whether the user may do it, does it, and returns a
-`ServiceResult`, so MCP, agents and tasks get the same answer. `drf_mutation` and
-`drf_deletion` go through `opencontractserver/shared/services/records.py::RecordService`.
+A GraphQL mutation reads its arguments, calls a method of a service and words the answer.
+The method looks the rows up, asks whether the user may do it and does it, so MCP, agents and
+tasks get the same answer. Most return a `ServiceResult`. `drf_mutation` and `drf_deletion` go
+through `opencontractserver/shared/services/records.py::RecordService`, which raises. The
+settings of the pipeline are validated and saved in `pipeline_settings_mutations.py`, on the
+row that `PipelineSettingsService.for_change` hands to administrators.
+
 `opencontractserver/tests/architecture/test_mutations_only_translate.py` fails for a
-mutation that asks by itself. The scan is `architecture_audit.py::access_decisions`.
+mutation that asks by itself. The scan is `architecture_audit.py::access_decisions`. It goes
+by what such questions are called, and `ANSWERED_ELSEWHERE` in the test lists what only looks
+like one.
 
 ### Also enforced (tests only)
 

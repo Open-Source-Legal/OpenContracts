@@ -35,8 +35,7 @@ class NewExport(NamedTuple):
 
 class UserExportService(BaseService):
     @staticmethod
-    def check_usage_cap(user: Any) -> None:
-        """Raise ``PermissionError`` if an account with a usage cap may not export here."""
+    def _check_usage_cap(user: Any) -> None:
         if user.is_usage_capped and not settings.USAGE_CAPPED_USER_CAN_EXPORT_CORPUS:
             raise PermissionError(
                 "By default, new users cannot create exports. Please contact the admin to "
@@ -61,7 +60,10 @@ class UserExportService(BaseService):
 
         With ``analysis_pks`` it has the annotations and labels of those analyses. The ones
         that ``user`` cannot read are left out.
+
+        Raises ``PermissionError`` if an account with a usage cap may not export here.
         """
+        cls._check_usage_cap(user)
         started = timezone.now()
         date_str = started.strftime("%m/%d/%Y, %H:%M:%S")
         corpus = cls.get_or_none(Corpus, corpus_pk, user)

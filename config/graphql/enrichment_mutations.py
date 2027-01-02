@@ -27,11 +27,9 @@ carry the ported business logic. See config/graphql_new/manifest.json.
 
 from __future__ import annotations
 
-import logging
-from typing import Annotated, Any
+from typing import Annotated
 
 import strawberry
-from django.db import transaction
 
 from config.graphql._util import strip_unset
 from config.graphql.core.auth import require_authenticated
@@ -39,64 +37,10 @@ from config.graphql.core.relay import (
     register_type,
 )
 from config.graphql.ratelimits import RateLimited, RateLimits, graphql_ratelimit
-from opencontractserver.analyzer.services.analysis_lifecycle_service import (
-    AnalysisLifecycleService,
+from opencontractserver.enrichment.services.enrichment_runs import (
+    EnrichmentRunService,
 )
-from opencontractserver.annotations.models import AuthorityFrontier
-from opencontractserver.corpuses.models import Corpus
-from opencontractserver.corpuses.services import CorpusService
-from opencontractserver.enrichment import constants as C
-from opencontractserver.enrichment.services import EnrichmentService
-from opencontractserver.enrichment.services.authority_permissions import (
-    DENIED,
-    LLM_TIER_DENIED,
-    administers_authorities,
-    may_use_llm_tier,
-)
-from opencontractserver.enrichment.services.crawl_authorities_service import (
-    CrawlAuthoritiesService,
-)
-from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id
-
-logger = logging.getLogger(__name__)
-
-# field -> (minimum, maximum) for caller-supplied crawl bounds. ``maximum=None``
-# means "no upper bound": for ``min_demand`` a HIGHER value is MORE selective
-# (it skips more frontier rows), so it is cheaper, never a resource risk — only
-# a floor is enforced (mirrors the crawl analyzer input schema, which sets only
-# ``minimum: 0`` on min_demand). The remaining bounds gate the EXPENSIVE
-# direction, so they are capped at the safe default.
-CRAWL_BOUND_LIMITS: dict[str, tuple[int, int | None]] = {
-    "max_depth": (0, C.CRAWL_MAX_ALLOWED_DEPTH),
-    "min_demand": (0, None),
-    "max_authorities": (1, C.CRAWL_DEFAULT_MAX_AUTHORITIES),
-    "per_jurisdiction_cap": (1, C.CRAWL_DEFAULT_PER_JURISDICTION_CAP),
-    # A zero token budget disables the crawl loop's budget stop check; require
-    # a positive budget when callers override the safe default.
-    "token_budget": (1, C.CRAWL_DEFAULT_TOKEN_BUDGET),
-}
-
-
-def _validate_crawl_bounds(options: Any | None) -> tuple[dict[str, int], str | None]:
-    """Validate crawl options before queueing a worker-consuming job."""
-
-    bounds: dict[str, int] = {}
-    for field, (minimum, maximum) in CRAWL_BOUND_LIMITS.items():
-        val = getattr(options, field, None) if options is not None else None
-        # strawberry input fields default to ``strawberry.UNSET`` when omitted
-        # (graphene surfaced these as ``None``); treat both as "not supplied".
-        if val is None or val is strawberry.UNSET:
-            continue
-        if val < minimum or (maximum is not None and val > maximum):
-            msg = (
-                f"{field} must be at least {minimum}."
-                if maximum is None
-                else f"{field} must be between {minimum} and {maximum}."
-            )
-            return {}, msg
-        bounds[field] = val
-    return bounds, None
 
 
 @strawberry.input(
@@ -232,179 +176,36 @@ def _mutate_RunCorpusEnrichmentMutation(
                 analyses=[],
             )
 
-        # Before ANY branch that tells something about the corpus, such as that a job
-        # is already running, and before anything is written. Seeing an analysis takes
-        # READ on it, so READ on the corpus is not enough to hear of one.
-        # ``start_document_analysis`` asks again.
-        if AnalysisLifecycleService.runnable_corpus(user, corpus_pk) is None:
+        given = {
+            field: value
+            for field in EnrichmentRunService.CRAWL_BOUND_LIMITS
+            if (value := getattr(options, field, None)) is not None
+            and value is not strawberry.UNSET
+        }
+        result = EnrichmentRunService.start(
+            user,
+            corpus_pk,
+            enrich=bool(run_enrichment),
+            crawl=bool(run_crawl),
+            use_llm=bool(getattr(options, "use_llm_tier", False) or False),
+            reference_types=getattr(options, "reference_types", None) or (),
+            crawl_bounds=given,
+        )
+        if result.value is None:
             return payload_cls(
-                ok=False,
-                partial=False,
-                message="Resource not found or you do not have permission.",
-                analyses=[],
+                ok=False, partial=False, message=result.error, analyses=[]
             )
-
-        if not run_enrichment and not run_crawl:
-            return payload_cls(
-                ok=False,
-                partial=False,
-                message="Select at least one job (runEnrichment or runCrawl).",
-                analyses=[],
-            )
-
-        # ---- Lock-free validation: fail fast before opening a transaction ----
-        if run_enrichment:
-            use_llm = bool(getattr(options, "use_llm_tier", False) or False)
-            if not may_use_llm_tier(user, use_llm):
-                return payload_cls(
-                    ok=False,
-                    partial=False,
-                    message=LLM_TIER_DENIED,
-                    analyses=[],
-                )
-        else:
-            use_llm = False
-
-        if run_crawl:
-            bounds, bounds_error = _validate_crawl_bounds(options)
-            if bounds_error:
-                return payload_cls(
-                    ok=False,
-                    partial=False,
-                    message=bounds_error,
-                    analyses=[],
-                )
-        else:
-            bounds = {}
-
-        if run_enrichment:
-            enrichment_input: dict[str, Any] = {"use_llm": use_llm}
-            ref_types = getattr(options, "reference_types", None)
-            # An omitted field (None) or an explicitly empty list are both
-            # treated as "no type restriction" — ``types`` stays unset and the
-            # analyzer uses its default set. Only a non-empty list is validated;
-            # the deliberate-empty-list case isn't an error (it's equivalent to
-            # omitting the field).
-            if ref_types:
-                # Reject unknown codes rather than silently dropping them. If we
-                # filtered to an empty ``valid_types`` and left ``types`` unset,
-                # the analyzer would fall through to scanning ALL reference types
-                # — the opposite of the caller's intent. Surface the bad codes so
-                # the caller knows their request was rejected, not modified.
-                unknown = [t for t in ref_types if t not in C.ALL_REFERENCE_TYPES]
-                if unknown:
-                    return payload_cls(
-                        ok=False,
-                        partial=False,
-                        message=(
-                            "Unknown reference type(s): "
-                            + ", ".join(unknown)
-                            + ". Valid types: "
-                            + ", ".join(C.ALL_REFERENCE_TYPES)
-                            + "."
-                        ),
-                        analyses=[],
-                    )
-                enrichment_input["types"] = list(ref_types)
-
-        # ---- Atomic check-and-create under a per-corpus dispatch lock --------
-        # The duplicate-job guard and the analysis creation run as one atomic
-        # unit while holding a row lock on the corpus, so two concurrent requests
-        # for the same corpus cannot both read "no active job" and both dispatch
-        # (TOCTOU). The on_commit-queued Celery tasks fire only after this commits.
-        created = []
-        with transaction.atomic():
-            AnalysisLifecycleService.lock_corpus_for_dispatch(corpus_pk)
-
-            if run_enrichment and AnalysisLifecycleService.active_analysis_exists(
-                corpus_pk, C.ENRICHMENT_ANALYZER_TASK
-            ):
-                return payload_cls(
-                    ok=False,
-                    partial=False,
-                    message="An enrichment analysis is already queued or running.",
-                    analyses=[],
-                )
-            if run_crawl and AnalysisLifecycleService.active_analysis_exists(
-                corpus_pk, C.CRAWL_ANALYZER_TASK
-            ):
-                return payload_cls(
-                    ok=False,
-                    partial=False,
-                    message="An authority crawl is already queued or running.",
-                    analyses=[],
-                )
-
-            if run_enrichment:
-                analyzer = EnrichmentService.get_or_create_analyzer(user.id)
-                logger.info(
-                    "RunCorpusEnrichmentMutation: dispatching enrichment analyzer "
-                    "analyzer_pk=%s corpus_pk=%s user=%s",
-                    analyzer.pk,
-                    corpus_pk,
-                    user.id,
-                )
-                res = AnalysisLifecycleService.start_document_analysis(
-                    user,
-                    analyzer_pk=analyzer.pk,
-                    corpus_pk=corpus_pk,
-                    analysis_input_data=enrichment_input,
-                )
-                if not res.ok:
-                    return payload_cls(
-                        ok=False,
-                        partial=False,
-                        message=res.error,
-                        analyses=[],
-                    )
-                created.append(res.value)
-
-            if run_crawl:
-                analyzer = CrawlAuthoritiesService.get_or_create_analyzer(user.id)
-                logger.info(
-                    "RunCorpusEnrichmentMutation: dispatching crawl analyzer "
-                    "analyzer_pk=%s corpus_pk=%s user=%s bounds=%s",
-                    analyzer.pk,
-                    corpus_pk,
-                    user.id,
-                    bounds,
-                )
-                res = AnalysisLifecycleService.start_document_analysis(
-                    user,
-                    analyzer_pk=analyzer.pk,
-                    corpus_pk=corpus_pk,
-                    analysis_input_data=bounds or None,
-                )
-                if not res.ok:
-                    if created:
-                        # Partial success: the enrichment analysis was already
-                        # dispatched and is now running. Return ok=True with the
-                        # already-created row(s) and a non-fatal message so the
-                        # caller surfaces the running job instead of treating the
-                        # whole request as failed (and re-dispatching enrichment,
-                        # double-running it).
-                        return payload_cls(
-                            ok=True,
-                            partial=True,
-                            message=(
-                                "Enrichment started, but the authority crawl could "
-                                f"not be dispatched: {res.error}"
-                            ),
-                            analyses=created,
-                        )
-                    return payload_cls(
-                        ok=False,
-                        partial=False,
-                        message=res.error,
-                        analyses=[],
-                    )
-                created.append(res.value)
-
+        analyses, missing = result.value
         return payload_cls(
             ok=True,
-            partial=False,
-            message="SUCCESS",
-            analyses=created,
+            partial=bool(missing),
+            message=(
+                "Enrichment started, but the authority crawl could not be dispatched: "
+                f"{missing}"
+                if missing
+                else "SUCCESS"
+            ),
+            analyses=analyses,
         )
 
     return mutate(
@@ -467,57 +268,21 @@ def _mutate_RunAuthorityDiscoveryMutation(payload_cls, root, info, frontier_ids)
     """
     # @login_required — inlined (see _mutate_RunCorpusEnrichmentMutation).
     require_authenticated(info)
-    user = info.context.user
-    if not administers_authorities(user, AuthorityFrontier, PermissionTypes.UPDATE):
-        # Same opaque message whether the rows exist or the user lacks
-        # access — the frontier is superuser-only, no existence oracle.
-        return payload_cls(ok=False, message=DENIED, count=0)
-
     pks: list[int] = []
     for gid in frontier_ids:
         try:
             pks.append(int(from_global_id(gid)[1]))
         except (ValueError, TypeError, IndexError):
             continue
-    pks = list(dict.fromkeys(pks))  # de-dupe, preserve order
 
-    if not pks:
-        return payload_cls(
-            ok=False,
-            message="No valid authority rows selected.",
-            count=0,
-        )
-
-    # Bound the batch: discover_selected runs rows sequentially in one
-    # Celery task, so an unbounded list could run a worker for an unbounded
-    # time. Reject oversize batches instead of silently truncating; the
-    # superuser can re-issue for the remainder.
-    if len(pks) > C.AUTHORITY_DISCOVERY_MAX_BATCH:
-        return payload_cls(
-            ok=False,
-            message=(
-                "Too many authorities selected "
-                f"(max {C.AUTHORITY_DISCOVERY_MAX_BATCH} per run)."
-            ),
-            count=0,
-        )
-
-    from opencontractserver.tasks.corpus_tasks import (
-        discover_selected_authorities,
-    )
-
-    logger.info(
-        "RunAuthorityDiscoveryMutation: dispatching discovery for %s rows user=%s",
-        len(pks),
-        user.id,
-    )
-    discover_selected_authorities.delay(frontier_ids=pks, creator_id=user.id)
-
-    plural = "y" if len(pks) == 1 else "ies"
+    result = EnrichmentRunService.discover(info.context.user, pks)
+    if result.value is None:
+        return payload_cls(ok=False, message=result.error, count=0)
+    plural = "y" if result.value == 1 else "ies"
     return payload_cls(
         ok=True,
-        message=f"Discovery started for {len(pks)} authorit{plural}.",
-        count=len(pks),
+        message=f"Discovery started for {result.value} authorit{plural}.",
+        count=result.value,
     )
 
 

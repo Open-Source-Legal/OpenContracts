@@ -117,6 +117,8 @@ class AnalysisLifecycleService(BaseService):
         # Evaluating the queryset (``.first()``) is what acquires the lock.
         Corpus.objects.select_for_update().filter(pk=corpus_pk).first()
 
+    PUBLISHED_BY_ADMINISTRATORS = "Only superusers can make analyses public."
+
     # The unified IDOR-safe message used by ``delete_analysis``. Surfacing the
     # same string whether the analysis doesn't exist, the caller can't see
     # it, or they can see it but lack DELETE blocks enumeration of analysis
@@ -150,7 +152,7 @@ class AnalysisLifecycleService(BaseService):
 
         publish = PermissionTypes.PERMISSION
         if not cls.may_publish(user, analysis_pk):
-            return ServiceResult.failure("Only superusers can make analyses public.")
+            return ServiceResult.failure(cls.PUBLISHED_BY_ADMINISTRATORS)
         analysis = cls.get_or_none(Analysis, analysis_pk, user)
         if analysis is None or walled(user, analysis, publish):
             if analysis is not None:
