@@ -6,28 +6,30 @@ The collaboration system exposes a comprehensive GraphQL API for creating and ma
 
 ## GraphQL Type Definitions
 
-All type definitions are in [`config/graphql/graphene_types.py`](../../config/graphql/graphene_types.py). Key types:
+The types are split by feature. [`config/graphql/schema.graphql`](../../config/graphql/schema.graphql) lists all of them with their fields. Key types:
 
 ### Enums
 
+In `config/graphql/enums.py`:
+
 - **ConversationTypeEnum**: `CHAT` (agent-based), `THREAD` (discussion)
 - **AgentTypeEnum**: `DOCUMENT_AGENT`, `CORPUS_AGENT`
-- **MessageStateChoices**: `IN_PROGRESS`, `COMPLETED`, `CANCELLED`, `ERROR`, `AWAITING_APPROVAL`
-- **VoteType**: `UPVOTE`, `DOWNVOTE`
-- **ModerationActionType**: `LOCK_THREAD`, `UNLOCK_THREAD`, `PIN_THREAD`, `UNPIN_THREAD`, `DELETE_MESSAGE`, `DELETE_THREAD`, `RESTORE_MESSAGE`, `RESTORE_THREAD`
+- **ConversationsChatMessageStateChoices**: `IN_PROGRESS`, `COMPLETED`, `CANCELLED`, `ERROR`, `AWAITING_APPROVAL`
+- **ConversationsModerationActionActionTypeChoices**: `LOCK_THREAD`, `UNLOCK_THREAD`, `PIN_THREAD`, `UNPIN_THREAD`, `DELETE_MESSAGE`, `DELETE_THREAD`, `RESTORE_MESSAGE`, `RESTORE_THREAD`
 
 ### Object Types
 
+In `config/graphql/conversation_types.py`:
+
 - **ConversationType** — Thread or chat with context FK (`chatWithCorpus` or `chatWithDocument`), moderation fields (`isLocked`, `isPinned` + who/when), messages, and soft-delete timestamp
 - **MessageType** — Message with `msgType`, `state`, threading (`parentMessage`/`replies`), denormalized vote counts, and `mentionedAgents`
-- **MessageVoteType** — Vote linking user to message with `voteType`
-- **UserReputationType** — Per-user reputation (global or per-corpus) with `reputationScore` and vote totals
-- **CorpusModeratorType** — Moderator assignment with `permissions` array
 - **ModerationActionType** — Audit record with `actionType`, `moderator`, and `reason`
+
+Votes, reputation and moderator assignments have no types of their own. The caller's vote is `userVote` on messages and conversations, and reputation is on `UserType` ([below](#user-reputation)). No query lists the moderators of a corpus.
 
 ## Queries
 
-**Location**: `config/graphql/queries.py`
+**Location**: `config/graphql/conversation_queries.py`
 
 ### conversations
 
@@ -35,8 +37,8 @@ All type definitions are in [`config/graphql/graphene_types.py`](../../config/gr
 
 ```graphql
 query GetConversations(
-  $corpusId: ID
-  $documentId: ID
+  $corpusId: String
+  $documentId: String
   $conversationType: ConversationTypeEnum
 ) {
   conversations(
@@ -44,67 +46,46 @@ query GetConversations(
     documentId: $documentId
     conversationType: $conversationType
   ) {
-    id
-    title
-    description
-    conversationType
-    isLocked
-    isPinned
-    creator {
-      id
-      username
-    }
-    allMessages {
-      id
-      content
-      upvoteCount
-      downvoteCount
+    edges {
+      node {
+        id
+        title
+        description
+        conversationType
+        isLocked
+        isPinned
+        creator {
+          id
+          username
+        }
+        allMessages {
+          id
+          content
+          upvoteCount
+          downvoteCount
+        }
+      }
     }
   }
 }
 ```
 
-**Implementation** (`queries.py:1217-1243`):
-- Filters by document_id or corpus_id
-- Uses ConversationFilter for flexible filtering
-- Prefetches chat_messages for performance
-- Respects user permissions via `visible_to_user()`
+**Implementation**: `config/graphql/conversation_queries.py::q_conversations`, filtered by `config/graphql/filters.py::ConversationFilter`. It returns only the conversations that the caller can read.
 
-### userReputation
+### User reputation
 
 **Query user reputation (global or per-corpus)**
 
 ```graphql
-query GetUserReputation($userId: ID!, $corpusId: ID) {
-  userReputation(userId: $userId, corpusId: $corpusId) {
-    reputationScore
-    totalUpvotesReceived
-    totalDownvotesReceived
-    lastCalculatedAt
+query GetUserReputation($slug: String!, $corpusId: ID!) {
+  userBySlug(slug: $slug) {
+    reputationGlobal
+    reputationForCorpus(corpusId: $corpusId)
   }
 }
 ```
 
-### corpusModerators
-
-**Query moderators for a corpus**
-
-```graphql
-query GetCorpusModerators($corpusId: ID!) {
-  corpusModerators(corpusId: $corpusId) {
-    id
-    user {
-      id
-      username
-    }
-    permissions
-    assignedBy {
-      id
-      username
-    }
-  }
-}
-```
+**Implementation**: `config/graphql/user_types.py::reputation_global` and `reputation_for_corpus`. Both are 0 without a score that the caller may see.
 
 ### moderationActions
 
@@ -112,25 +93,31 @@ query GetCorpusModerators($corpusId: ID!) {
 
 ```graphql
 query GetModerationActions(
-  $conversationId: ID
+  $threadId: ID
   $moderatorId: ID
-  $actionType: ModerationActionType
+  $actionTypes: [String]
 ) {
   moderationActions(
-    conversationId: $conversationId
+    threadId: $threadId
     moderatorId: $moderatorId
-    actionType: $actionType
+    actionTypes: $actionTypes  # "lock_thread", "delete_message", ...
   ) {
-    id
-    actionType
-    moderator {
-      username
+    edges {
+      node {
+        id
+        actionType
+        moderator {
+          username
+        }
+        reason
+        created
+      }
     }
-    reason
-    createdAt
   }
 }
 ```
+
+**Implementation**: `config/graphql/conversation_queries.py::q_moderation_actions`
 
 ## Mutations
 
@@ -729,7 +716,11 @@ When rate limit is exceeded, the mutation returns an error with code `RATE_LIMIT
 
 ## Schema Integration
 
-All collaboration mutations are registered in [`config/graphql/mutations.py`](../../config/graphql/mutations.py). Thread mutations (`createThread`, `createThreadMessage`, `replyToMessage`, `deleteConversation`, `deleteMessage`), voting mutations (`voteMessage`, `removeVote`), and moderation mutations (`lockThread`, `unlockThread`, `pinThread`, `unpinThread`, `addModerator`, `removeModerator`, `updateModeratorPermissions`).
+Each module lists its mutations in `MUTATION_FIELDS`, and `config/graphql/schema.py` puts them together:
+
+- Threads and messages: `config/graphql/conversation_mutations.py`
+- Votes: `config/graphql/voting_mutations.py`
+- Moderation and moderators: `config/graphql/moderation_mutations.py`
 
 ## Complete Example Workflow
 
@@ -819,13 +810,9 @@ mutation {
 
 ```graphql
 query {
-  userReputation(
-    userId: "VXNlclR5cGU6NQ=="
-    corpusId: "Q29ycHVzVHlwZTox"
-  ) {
-    reputationScore
-    totalUpvotesReceived
-    totalDownvotesReceived
+  userBySlug(slug: "jane-doe") {
+    reputationGlobal
+    reputationForCorpus(corpusId: "Q29ycHVzVHlwZTox")
   }
 }
 ```
@@ -871,7 +858,7 @@ function CreateThreadForm({ corpusId }) {
 
 ## Agent Mentions
 
-**Location**: `config/graphql/queries.py`, `opencontractserver/utils/mention_parser.py`
+**Location**: `config/graphql/search_queries.py`, `opencontractserver/utils/mention_parser.py`
 
 The agent mentions feature allows users to reference AI agents in chat messages using `@agent:slug` syntax. When a message containing agent mentions is created, the system automatically parses the content and links the mentioned agents to the message.
 
@@ -879,7 +866,7 @@ The agent mentions feature allows users to reference AI agents in chat messages 
 
 **Search for agents to autocomplete in mention UI**
 
-**Location**: `config/graphql/queries.py:3031-3074`
+**Location**: `config/graphql/search_queries.py::q_search_agents_for_mention`
 
 **Rate Limit**: 100/minute (READ_LIGHT)
 
@@ -906,18 +893,16 @@ query SearchAgentsForMention(
 }
 ```
 
-**Implementation**: See `config/graphql/queries.py:3067-3114`
+**Implementation**: `opencontractserver/agents/services/agent_configuration_service.py::search_mentionable_agents`
 
-1. Filters agents using `visible_to_user()` for permission enforcement
+1. Takes the active agents that the caller can read. Anonymous users get none
 2. Searches by name, slug, or description using case-insensitive `icontains`
-3. Returns global agents (GLOBAL scope) always
-4. Returns corpus-scoped agents (CORPUS scope) only if `corpusId` is provided
-5. Prioritizes exact matches, then partial matches
-6. Uses Django relay connection for pagination
+3. With `corpusId`, keeps the global agents and those of that corpus
+4. Orders by scope, then by name
 
 **Parameters**:
 - `textSearch` (optional): Text to search for in agent name, slug, or description
-- `corpusId` (optional): If provided, also returns corpus-scoped agents for this corpus
+- `corpusId` (optional): Leaves out the agents of other corpuses
 
 **Example**:
 
@@ -925,9 +910,9 @@ query SearchAgentsForMention(
 # Search for agents matching "document"
 query {
   searchAgentsForMention(
-    searchText: "document"
+    textSearch: "document"
     corpusId: "Q29ycHVzVHlwZTox"
-    limit: 5
+    first: 5
   ) {
     edges {
       node {
@@ -1045,24 +1030,9 @@ type MessageType {
 
 ### AgentConfigurationType
 
-**Location**: `config/graphql/graphene_types.py`
+**Location**: `config/graphql/agent_types.py::AgentConfigurationType`
 
-```graphql
-type AgentConfigurationType {
-  id: ID!
-  name: String!
-  slug: String                    # URL-friendly identifier for mentions
-  description: String
-  scope: AgentScopeEnum!          # GLOBAL or CORPUS
-  badgeConfig: JSONScalar         # Icon, color, label for UI display
-  isActive: Boolean!
-  isPublic: Boolean!
-  corpus: CorpusType              # Only for CORPUS-scoped agents
-  creator: UserType!
-  created: DateTime!
-  modified: DateTime!
-}
-```
+For mentions: `slug` is the identifier in the link, `mentionFormat` the text to type, `badgeConfig` the icon, color and label to show. `scope` is `GLOBAL` or `CORPUS`, and `corpus` is set for the latter.
 
 ### Database Schema
 
@@ -1114,7 +1084,7 @@ Agent mention tests are in:
 
 ## Leaderboard Queries
 
-**Location**: `config/graphql/queries.py:3208-3278` (basic), `config/graphql/queries.py:3280-3515` (advanced)
+**Location**: `config/graphql/social_queries.py`
 
 ### corpus_leaderboard
 
@@ -1148,40 +1118,7 @@ query GetGlobalLeaderboard($limit: Int) {
 
 **Get leaderboard with multiple metrics and time scopes**
 
-**Location**: `config/graphql/queries.py:3281-3510`
-
-```graphql
-query GetLeaderboard(
-  $metric: LeaderboardMetricEnum!
-  $scope: LeaderboardScopeEnum
-  $corpusId: ID
-  $limit: Int
-) {
-  leaderboard(
-    metric: $metric
-    scope: $scope
-    corpusId: $corpusId
-    limit: $limit
-  ) {
-    metric
-    scope
-    corpusId
-    entries {
-      user {
-        id
-        username
-      }
-      rank
-      score
-      breakdown {
-        key
-        value
-      }
-    }
-    generatedAt
-  }
-}
-```
+**Location**: `config/graphql/social_queries.py::q_leaderboard`, returning `config/graphql/social_types.py::LeaderboardType`. See the [example](./LEADERBOARD_IMPLEMENTATION.md).
 
 **Supported Metrics** (LeaderboardMetricEnum):
 - `BADGES` - Rank by badge count
@@ -1199,25 +1136,7 @@ query GetLeaderboard(
 
 **Get overall community engagement statistics**
 
-```graphql
-query GetCommunityStats($corpusId: ID) {
-  communityStats(corpusId: $corpusId) {
-    totalUsers
-    activeUsersLast30Days
-    totalMessages
-    totalThreads
-    totalAnnotations
-    totalBadgesAwarded
-    topContributors {
-      user {
-        id
-        username
-      }
-      score
-    }
-  }
-}
-```
+**Location**: `config/graphql/social_queries.py::q_community_stats`, returning `config/graphql/social_types.py::CommunityStatsType`. See the [example](./LEADERBOARD_IMPLEMENTATION.md).
 
 ---
 

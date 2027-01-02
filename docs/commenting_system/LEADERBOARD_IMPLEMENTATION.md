@@ -13,9 +13,9 @@ This implementation adds a comprehensive leaderboard and community statistics da
 
 ### Backend (Django + GraphQL)
 
-#### 1. GraphQL Types (`config/graphql/graphene_types.py`)
+#### 1. GraphQL Types (`config/graphql/social_types.py`)
 
-**New Enums**:
+**New Enums** (`config/graphql/enums.py`):
 - `LeaderboardMetricEnum`: BADGES, MESSAGES, THREADS, ANNOTATIONS, REPUTATION
 - `LeaderboardScopeEnum`: ALL_TIME, MONTHLY, WEEKLY
 
@@ -25,7 +25,7 @@ This implementation adds a comprehensive leaderboard and community statistics da
 - `BadgeDistributionType`: Statistics about badge distribution
 - `CommunityStatsType`: Overall community engagement metrics
 
-#### 2. GraphQL Queries (`config/graphql/queries.py`)
+#### 2. GraphQL Queries (`config/graphql/social_queries.py`)
 
 **`leaderboard` Query**:
 ```graphql
@@ -225,8 +225,9 @@ query GetCommunityStats($corpusId: ID) {
 ```
 Backend:
 ├── config/graphql/
-│   ├── graphene_types.py        (New types: LeaderboardType, etc.)
-│   └── queries.py                (New queries: leaderboard, communityStats)
+│   ├── enums.py                  (New enums: LeaderboardMetricEnum, LeaderboardScopeEnum)
+│   ├── social_types.py           (New types: LeaderboardType, etc.)
+│   └── social_queries.py         (New queries: leaderboard, communityStats)
 ├── opencontractserver/tests/
 │   └── test_leaderboard.py       (Comprehensive test suite)
 
