@@ -349,6 +349,7 @@ export function getDocumentVersionUrl(
   location: { pathname: string; search: string },
   version: {
     documentSlug: string | null;
+    documentCreatorSlug?: string | null;
     versionNumber: number;
     isCurrent: boolean;
   }
@@ -360,8 +361,12 @@ export function getDocumentVersionUrl(
   // slug behind, which cannot resolve as a current document. Only a document
   // route ends in a document slug — the viewer is a route-independent overlay
   // and must not rewrite a corpus's last segment.
-  const rewritable =
-    version.documentSlug && parseRoute(location.pathname).type === "document";
+  const route = parseRoute(location.pathname);
+  const rewritable = version.documentSlug && route.type === "document";
+  // The slug is unique with the creator of the same version only. Versions of older
+  // documents can have different creators.
+  if (rewritable && route.corpusIdent && version.documentCreatorSlug)
+    search.set(DOCUMENT_CREATOR_PARAM, version.documentCreatorSlug);
   const pathname = rewritable
     ? location.pathname.replace(
         /[^/]+\/?$/,

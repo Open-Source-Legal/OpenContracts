@@ -1168,6 +1168,29 @@ describe("getDocumentVersionUrl()", () => {
     ).toBe("/d/alice/filings/contract-v3?tab=notes");
   });
 
+  it("names the creator of the version, who can be another one", () => {
+    const here = {
+      pathname: "/d/alice/filings/contract-v2",
+      search: "?by=alice&tab=notes",
+    };
+    const version = {
+      documentSlug: "contract-v1",
+      documentCreatorSlug: "bob",
+      versionNumber: 1,
+      isCurrent: false,
+    };
+    expect(getDocumentVersionUrl(here, version)).toBe(
+      "/d/alice/filings/contract-v1?by=bob&tab=notes&v=1"
+    );
+    // Without a corpus, the path names them already.
+    expect(
+      getDocumentVersionUrl(
+        { pathname: "/d/alice/contract-v2", search: "" },
+        version
+      )
+    ).toBe("/d/alice/contract-v1?v=1");
+  });
+
   it("leaves a non-document pathname alone — the viewer is an overlay", () => {
     // The knowledge-base modal persists across routes; rewriting the last
     // segment of a corpus route would replace the corpus slug with a document.

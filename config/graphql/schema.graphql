@@ -2037,6 +2037,11 @@ type CorpusVersionInfoType {
   """Slug of the Document at this version (for URL building)"""
   documentSlug: String
 
+  """
+  Slug of the creator of the Document at this version (for URL building)
+  """
+  documentCreatorSlug: String
+
   """When this version was created"""
   created: DateTime!
 

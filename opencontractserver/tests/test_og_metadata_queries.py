@@ -26,7 +26,7 @@ from opencontractserver.conversations.models import (
     ConversationTypeChoices,
 )
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Extract, Fieldset
 from opencontractserver.tests.helpers import execute_as
 from opencontractserver.utils.ids import to_global_id
@@ -447,26 +447,8 @@ class OGDocumentInCorpusMetadataTestCase(TestCase):
             user=writer,
         )
         Document.objects.filter(pk=other.pk).update(slug=self.public_doc.slug)
-        # A new version by somebody else, as older rows can have it.
-        replaced = Document.objects.create(
-            title="Replaced Doc",
-            slug="replaced-doc",
-            creator=User.objects.create_user(username="og-first", slug="og-first"),
-            is_public=True,
-            is_current=False,
-            version_tree_id=other.version_tree_id,
-        )
-        DocumentPath.objects.create(
-            document=replaced,
-            corpus=self.public_corpus,
-            creator=writer,
-            path="/replaced",
-            version_number=1,
-            is_current=False,
-        )
         cases = (
             ("og-writer", "Other Doc"),
-            ("og-first", "Other Doc"),
             (self.user.slug, "Public Doc in Corpus"),
             (None, "Public Doc in Corpus"),
             ("nobody", None),

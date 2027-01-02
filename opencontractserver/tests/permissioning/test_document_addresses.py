@@ -39,6 +39,15 @@ OPEN = """
         ) { title }
     }
 """
+VERSIONS = """
+    query ($document: ID!, $corpus: ID!) {
+        document(id: $document) {
+            corpusVersions(corpusId: $corpus) {
+                versionNumber documentSlug documentCreatorSlug isCurrent
+            }
+        }
+    }
+"""
 MENTION = """
     query ($corpus: ID!) {
         searchDocumentsForMention(textSearch: "plan", corpusId: $corpus) {
@@ -283,43 +292,55 @@ class SharedSlugTests(TestCase):
                     self.opened_by_query(self.reader, by=creator, version=2)
                 )
 
-    def test_either_creator_names_a_document_whose_versions_differ_in_theirs(self):
+    def test_the_creator_is_that_of_the_version_with_the_slug(self):
         """New versions keep the creator of the first one, but older rows may not."""
+        first = self.add(self.corpuses[self.alice], self.bob, "first", slug="draft")
+        self.replace(first, title="second", slug="draft-2")
+        set_permissions_for_obj_to_user(self.reader, first, [P.READ])
+        for slug, creator, version, title in (
+            ("draft-2", "alice", None, "second"),
+            ("draft-2", "alice", 1, "first"),
+            ("draft", "bob", 1, "first"),
+            ("draft", "bob", 2, "second"),
+            # Bob has no document with the slug of the second version, nor Alice one
+            # with that of the first. The slug of an old version opens that one only.
+            ("draft-2", "bob", None, None),
+            ("draft-2", "bob", 1, None),
+            ("draft", "alice", 1, None),
+            ("draft", "bob", None, None),
+        ):
+            with self.subTest(slug=slug, creator=creator, version=version):
+                self.assertEqual(
+                    self.opened_by_query(
+                        self.reader, by=creator, slug=slug, version=version
+                    ),
+                    title,
+                )
+
+    def test_each_version_tells_how_to_link_to_it(self):
+        """As the app does, when somebody picks a version of a document."""
         corpus = self.corpuses[self.alice]
         first = self.add(corpus, self.bob, "first", slug="draft")
-        self.replace(first, title="second", slug="draft-2")
-        Document.objects.filter(pk=first.pk).update(is_public=False)
-        set_permissions_for_obj_to_user(self.reader, first, [P.READ])
-        for creator in ("alice", "bob"):
-            for slug, version, title in (
-                ("draft-2", None, "second"),
-                ("draft-2", 1, "first"),
-                ("draft", 1, "first"),
-                ("draft", 2, "second"),
-            ):
-                with self.subTest(creator=creator, slug=slug, version=version):
-                    self.assertEqual(
-                        self.opened_by_query(
-                            self.reader, by=creator, slug=slug, version=version
-                        ),
-                        title,
-                    )
-        # So do the mentions of a message. Who cannot read the first version is not
-        # told that somebody else made it.
-        for creator, shown in (("bob", True), ("alice", True), ("nobody", False)):
-            self.linked_by(self.alice, f"/d/alice/deals/draft-2?by={creator}")
-            with self.subTest(mentioned_by=creator):
-                self.assertEqual(
-                    [title for title, _ in self.shown_to(self.reader)],
-                    ["second"] if shown else [],
-                )
-        self.linked_by(self.alice, "/d/alice/deals/draft-2?by=bob")
-        stranger = User.objects.create_user(username="stranger", slug="stranger")
-        self.assertEqual(self.shown_to(stranger), [])
-        # Another document of that creator with the slug comes before.
-        other = self.add(corpus, self.bob, "other", slug="draft-2")
+        second = self.replace(first, title="second", slug="draft-2")
+        for document in (first, second):
+            set_permissions_for_obj_to_user(self.reader, document, [P.READ])
+        found = execute_as(
+            self.reader,
+            VERSIONS,
+            document=to_global_id("DocumentType", second.pk),
+            corpus=to_global_id("CorpusType", corpus.pk),
+        )
         self.assertEqual(
-            self.opened_by_query(self.reader, by="bob", slug="draft-2"), other.title
+            {
+                version["versionNumber"]: self.opened_by_query(
+                    self.reader,
+                    slug=version["documentSlug"],
+                    by=version["documentCreatorSlug"],
+                    version=None if version["isCurrent"] else version["versionNumber"],
+                )
+                for version in found["document"]["corpusVersions"]
+            },
+            {1: "first", 2: "second"},
         )
 
     @override_settings(WALLS_ENFORCE_WALLS=True)
@@ -361,7 +382,7 @@ class SharedSlugTests(TestCase):
         )
 
     @override_settings(WALLS_ENFORCE_WALLS=True)
-    def test_an_address_never_falls_back_to_another_document(self):
+    def test_an_address_never_means_another_document(self):
         """``bob`` has a plan, and made the first version of one that is ``alice``'s."""
         corpus = self.corpuses[self.alice]
         bobs = self.add(corpus, self.bob, "bob's plan", slug="plan")
@@ -370,39 +391,31 @@ class SharedSlugTests(TestCase):
         for document in (bobs, first, second):
             set_permissions_for_obj_to_user(self.reader, document, [P.READ])
 
-        def opened():
+        def opened(by="bob"):
             return [
-                self.opened_by_query(self.reader, by=creator, version=version)
-                for creator, version in (("bob", None), ("bob", 1), ("alice", None))
+                self.opened_by_query(self.reader, by=by, version=version)
+                for version in (None, 1)
             ]
 
-        self.assertEqual(opened(), [bobs.title, bobs.title, second.title])
+        self.assertEqual(opened(), [bobs.title] * 2)
         barriers.screen("Conflict", [self.reader], [bobs])
-        self.assertEqual(opened(), [None, None, second.title])
+        # As if nobody had one, or as for a person who never was here.
+        self.assertEqual(opened(), [None, None])
+        self.assertEqual(opened(by="nobody"), [None, None])
+        self.assertEqual(opened(by="alice"), [second.title, first.title])
 
     def test_a_message_keeps_the_version_that_its_link_opens(self):
-        """A slug and a creator can name another document for an earlier version."""
-        corpus = self.corpuses[self.alice]
-        other = self.add(corpus, self.bob, "bob's first", slug="draft")
-        current = self.replace(other, title="alice's plan", slug="plan")
-        earlier = self.add(corpus, self.bob, "bob's plan", slug="plan")
-        self.replace(earlier, title="alice's memo", slug="memo-2")
-        for document in (other, earlier):
-            set_permissions_for_obj_to_user(self.alice, document, [P.READ])
-
-        address = "/d/alice/deals/plan?by=bob"
+        plan = self.add(self.corpuses[self.alice], self.bob, "first", slug="plan")
+        second = self.replace(plan, title="second", slug="plan-2")
+        set_permissions_for_obj_to_user(self.alice, plan, [P.READ])
         for link, document in (
-            (address, current),
-            (f"{address}&v=1", earlier),
-            (f"{address}&v=3", None),
-            (f"{address}&v=x", current),
+            ("/d/alice/deals/plan-2?by=alice", second),
+            ("/d/alice/deals/plan-2?by=alice&v=1", plan),
+            ("/d/alice/deals/plan?by=bob&v=1", plan),
+            ("/d/alice/deals/plan-2?by=alice&v=3", None),
+            ("/d/alice/deals/plan-2?by=alice&v=x", second),
         ):
-            [names] = parse_mentions_from_content(f"[x]({link})")["documents"]
             with self.subTest(link=link):
-                self.assertEqual(
-                    DocumentAddressService.resolve(self.alice, **names._asdict()),
-                    document,
-                )
                 self.assertEqual(self.linked_by(self.alice, link), document)
 
     def test_a_message_links_to_the_document_of_the_creator_it_names(self):

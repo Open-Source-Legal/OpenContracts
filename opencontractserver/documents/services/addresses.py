@@ -11,7 +11,6 @@ from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization import opened
 from opencontractserver.shared.services.authorization.corpuses import (
-    active_paths,
     covered_paths,
     readable_paths,
 )
@@ -44,7 +43,9 @@ class DocumentAddressService(BaseService):
         a slug that several documents share means the oldest of them.
 
         ``version_number`` can name an earlier version, which takes READ on that
-        version itself. The slug may belong to any version of the document.
+        version itself. The slug may belong to any version of the document, and
+        ``creator_slug`` then names the creator of the same version. Both together are
+        unique, so they never mean another document.
         For versioned links an independently readable tree takes priority over
         one opened only by corpus membership.
         """
@@ -103,22 +104,14 @@ class DocumentAddressService(BaseService):
         independent = cls.filter_visible(Document, user).filter(
             pk=OuterRef("document_id")
         )
-        named = (
-            paths.filter(document__slug=document_slug)
-            .select_related("document")
-            .order_by(Exists(independent).desc(), "document_id")
-        )
+        named = paths.filter(document__slug=document_slug)
         if creator_slug:
-            theirs = Q(document__creator__slug=creator_slug)
-            row = named.filter(theirs).first()
-            is_taken = DocumentPath.objects.filter(
-                theirs, corpus=corpus, is_deleted=False, document__slug=document_slug
-            )
-            if row is None and not is_taken.exists():
-                trees = paths.filter(theirs).values("document__version_tree_id")
-                row = named.filter(document__version_tree_id__in=trees).first()
-        else:
-            row = named.first()
+            named = named.filter(document__creator__slug=creator_slug)
+        row = (
+            named.select_related("document")
+            .order_by(Exists(independent).desc(), "document_id")
+            .first()
+        )
         version = (
             row
             and paths.filter(
@@ -139,18 +132,12 @@ class DocumentAddressService(BaseService):
     def opened_by(
         cls, user: Any, addresses: Iterable[AddressInCorpus]
     ) -> dict[AddressInCorpus, Document]:
-        """What each address opens. ``user`` must have READ on the corpus.
-
-        New versions belong to the creator of the first one, but older rows can differ.
-        The creator of any version that ``user`` can read then names the document, unless
-        that person has one of their own with the slug. An address of a document never
-        means another one, also not to those who cannot read it.
-        """
+        """What each address opens. ``user`` must have READ on the corpus."""
         addresses = set(addresses)
         if not addresses:
             return {}
         corpus_ids, slugs, _ = map(set, zip(*addresses, strict=True))
-        rows = list(
+        rows = (
             covered_paths(user, corpus_ids)
             .filter(document__slug__in=slugs)
             .select_related("document__creator")
@@ -162,40 +149,6 @@ class DocumentAddressService(BaseService):
             slug = str(row.document.slug)
             opened[row.corpus_id, slug, None] = row.document
             opened[row.corpus_id, slug, row.document.creator.slug] = row.document
-
-        unknown = {address for address in addresses - opened.keys() if address[2]}
-        if unknown:
-            taken = active_paths(corpus_ids).filter(
-                document__slug__in={address[1] for address in unknown},
-                document__creator__slug__in={address[2] for address in unknown},
-            )
-            unknown -= set(
-                taken.values_list(
-                    "corpus_id", "document__slug", "document__creator__slug"
-                )
-            )
-        if unknown:
-            creators = defaultdict(set)
-            for corpus_id, tree, creator_slug in (
-                cls._versions_in(user, corpus_ids)
-                .filter(
-                    document__version_tree_id__in={
-                        row.document.version_tree_id for row in rows
-                    },
-                    document__creator__slug__in={address[2] for address in unknown},
-                )
-                .values_list(
-                    "corpus_id", "document__version_tree_id", "document__creator__slug"
-                )
-            ):
-                creators[corpus_id, tree].add(creator_slug)
-            for row in rows:
-                for creator_slug in creators[
-                    row.corpus_id, row.document.version_tree_id
-                ]:
-                    address = (row.corpus_id, str(row.document.slug), creator_slug)
-                    if address in unknown:
-                        opened[address] = row.document
         return {address: opened[address] for address in addresses if address in opened}
 
     @classmethod

@@ -231,6 +231,7 @@ export function AnnotationVersionReviewTestWrapper({
                 versionNumber: number,
                 documentId: number === 1 ? "old" : "new",
                 documentSlug: `contract-${number}`,
+                documentCreatorSlug: "testuser",
                 isCurrent: number === 2,
                 created: "2026-09-17T12:00:00Z",
               })),

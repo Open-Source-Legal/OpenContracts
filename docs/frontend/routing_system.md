@@ -264,6 +264,9 @@ creator of the corpus. `?by=bob` says which one is meant.
   it loads the other document, although the path stays the same.
 - It is part of the address, so no reactive var holds it. **Phase 4** copies it from
   the URL.
+- With `?v=`, the slug and the creator are those of one version, not always the one that
+  is shown. `getDocumentVersionUrl` sets both, because versions of older documents can
+  have different creators.
 - Without it, a shared slug opens the oldest document, as links always did. A creator
   who has no such document there gives "not found", never another document.
 

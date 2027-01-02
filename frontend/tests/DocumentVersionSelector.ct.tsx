@@ -20,6 +20,7 @@ const singleVersionMock = {
             versionNumber: 1,
             documentId: DOC_ID,
             documentSlug: "test-doc",
+            documentCreatorSlug: "testuser",
             created: "2026-01-01T00:00:00Z",
             isCurrent: true,
           },
@@ -43,6 +44,7 @@ const multiVersionMock = {
             versionNumber: 1,
             documentId: "RG9jdW1lbnRUeXBlOjE=",
             documentSlug: "test-doc-v1",
+            documentCreatorSlug: "colleague",
             created: "2026-01-01T00:00:00Z",
             isCurrent: false,
           },
@@ -50,6 +52,7 @@ const multiVersionMock = {
             versionNumber: 2,
             documentId: "RG9jdW1lbnRUeXBlOjI=",
             documentSlug: "test-doc-v2",
+            documentCreatorSlug: "testuser",
             created: "2026-01-15T00:00:00Z",
             isCurrent: false,
           },
@@ -57,6 +60,7 @@ const multiVersionMock = {
             versionNumber: 3,
             documentId: "RG9jdW1lbnRUeXBlOjM=",
             documentSlug: "test-doc-v3",
+            documentCreatorSlug: "testuser",
             created: "2026-02-01T00:00:00Z",
             isCurrent: true,
           },
@@ -74,7 +78,7 @@ test.describe("DocumentVersionSelector", () => {
     await mount(
       <DocumentVersionSelectorTestWrapper
         mocks={[multiVersionMock]}
-        initialRoute="/d/testuser/test-corpus/test-doc-v1?v=1&tab=annotations"
+        initialRoute="/d/testuser/test-corpus/test-doc-v1?by=colleague&v=1&tab=annotations"
       >
         <DocumentVersionSelector documentId={DOC_ID} corpusId={CORPUS_ID} />
       </DocumentVersionSelectorTestWrapper>
@@ -84,14 +88,14 @@ test.describe("DocumentVersionSelector", () => {
       .click();
     await page.getByRole("option", { name: /Version 3/ }).click();
     await expect(page.getByLabel("Current route")).toHaveText(
-      "/d/testuser/test-corpus/test-doc-v3?tab=annotations"
+      "/d/testuser/test-corpus/test-doc-v3?by=testuser&tab=annotations"
     );
     await page
       .getByRole("button", { name: /click to switch versions/ })
       .click();
     await page.getByRole("option", { name: /Version 2/ }).click();
     await expect(page.getByLabel("Current route")).toHaveText(
-      "/d/testuser/test-corpus/test-doc-v2?tab=annotations&v=2"
+      "/d/testuser/test-corpus/test-doc-v2?by=testuser&tab=annotations&v=2"
     );
   });
 

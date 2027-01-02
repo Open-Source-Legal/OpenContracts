@@ -692,6 +692,7 @@ export const GET_CORPUS_VERSIONS = gql`
         versionNumber
         documentId
         documentSlug
+        documentCreatorSlug
         created
         isCurrent
       }
