@@ -83,7 +83,7 @@ def upload_token() -> Any:
     the corpus, act for somebody else. So the token is not passed on to them.
     """
     token = getattr(_source.get(), "auth", None)
-    return token if hasattr(token, "audit_detail") else None
+    return token if hasattr(token, "worker_account") else None
 
 
 def credential() -> Any:

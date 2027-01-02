@@ -580,10 +580,22 @@ def stored_separately() -> Iterator[None]:
         refusals.store()
 
 
+def hand_over() -> Openings:
+    """What has been opened so far, for work that outlives the message or request and has to
+    store it. A socket has one thread for the database, and that work needs it next."""
+    openings = Openings()
+    if (current := _collected.get()) is not None:
+        openings, current.openings = current.openings, openings
+    return openings
+
+
 @asynccontextmanager
-async def stored_afterwards() -> AsyncIterator[None]:
-    """For one message of a socket, and for work that outlives the message."""
+async def stored_afterwards(openings: Openings | None = None) -> AsyncIterator[None]:
+    """For one message of a socket, and for work that outlives the message. ``openings``
+    come from ``hand_over``."""
     refusals = Refusals()
+    if openings is not None:
+        refusals.openings = openings
     try:
         with refusals.collecting():
             yield
