@@ -187,7 +187,7 @@ describe("CentralRouteManager with two documents that share a slug", () => {
     open("/d/ann/deals/nda?by=ann");
     await shows("NDA by ann");
     await act(async () =>
-      navigateToDocument(bobs as any, corpus as any, navigate, address())
+      navigateToDocument(bobs, corpus, navigate, address())
     );
     await shows("NDA by bob");
     expect(address()).toBe("/d/ann/deals/nda?by=bob");
