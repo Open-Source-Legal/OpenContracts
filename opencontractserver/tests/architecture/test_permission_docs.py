@@ -52,8 +52,10 @@ def dangling(doc, text, files):
                 yield f"{path}#{anchor}"
     for path, symbol in POINTER.findall(text):
         found = [f for f in files if f.as_posix().endswith(f"/{path}")]
-        name = re.compile(rf"\b{symbol.rpartition('.')[2]}\b")
-        if not any(name.search(f.read_text(encoding="utf-8")) for f in found):
+        if symbol:
+            name = re.compile(rf"\b{symbol.rpartition('.')[2]}\b")
+            found = [f for f in found if name.search(f.read_text(encoding="utf-8"))]
+        if not found:
             yield f"{path}::{symbol}" if symbol else path
 
 
@@ -84,6 +86,7 @@ class PermissionDocsTests(SimpleTestCase):
             "`policies.py::Gone` `policies.py::POLICIE` `policies.py::POLICIES` "
             "`explain.py::explain_access()` `policies.py::gone_call(user, pk=...)` "
             "`policies.py::POLICIES(model)` [here](README.md) "
+            "`config/websocket/__init__.py` "
             "`gone_lines.py:12-34` `policies.py:1` [@john](/users/john-doe)"
         )
         self.assertEqual(

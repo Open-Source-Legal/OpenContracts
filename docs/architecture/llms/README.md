@@ -573,18 +573,18 @@ The framework ships a substantial library of built-in tools under
 
 | Tool family | File | Purpose |
 |---|---|---|
-| Annotations | `annotations.py` | Read / create annotations and labels |
-| Documents | `documents.py` | Document metadata, summaries, file access |
-| Notes | `notes.py` | Read / write per-document notes |
-| Document summaries | `document_summaries.py`, `md_summaries.py` | Generate and read markdown summaries |
-| Page images | `page_images.py` | Vision tools — fetch page images for multimodal models |
-| Search | `search.py`, `document_indexing.py`, `text_extracts.py` | Vector search, keyword search, sourced text-span retrieval |
-| Links | `links.py` | Create / read `OC_URL` link annotations |
-| CAML / corpus articles | `caml_article.py` | Read / write the corpus's markdown "README" article |
-| Memory | `memory.py` | Read the curated corpus memory document |
-| Descriptions | `descriptions.py` | Read / update corpus and document descriptions |
-| **PII** | `pii.py` | Scan documents for PII via the Privacy Filter microservice and persist results as annotations |
-| Privacy Filter client | `_privacy_filter_client.py` | HTTP client for the external Privacy Filter service |
+| Annotations | `core_tools/annotations.py` | Read / create annotations and labels |
+| Documents | `core_tools/documents.py` | Document metadata, summaries, file access |
+| Notes | `core_tools/notes.py` | Read / write per-document notes |
+| Document summaries | `core_tools/document_summaries.py`, `core_tools/md_summaries.py` | Generate and read markdown summaries |
+| Page images | `core_tools/page_images.py` | Vision tools — fetch page images for multimodal models |
+| Search | `core_tools/search.py`, `core_tools/document_indexing.py`, `core_tools/text_extracts.py` | Vector search, keyword search, sourced text-span retrieval |
+| Links | `core_tools/links.py` | Create / read `OC_URL` link annotations |
+| CAML / corpus articles | `core_tools/caml_article.py` | Read / write the corpus's markdown "README" article |
+| Memory | `core_tools/memory.py` | Read the curated corpus memory document |
+| Descriptions | `core_tools/descriptions.py` | Read / update corpus and document descriptions |
+| **PII** | `core_tools/pii.py` | Scan documents for PII via the Privacy Filter microservice and persist results as annotations |
+| Privacy Filter client | `core_tools/_privacy_filter_client.py` | HTTP client for the external Privacy Filter service |
 
 In addition, `opencontractserver/llms/tools/web_search_tools.py` exposes a
 real-time web search tool that agents can call mid-conversation. Set
