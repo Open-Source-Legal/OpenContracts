@@ -147,7 +147,7 @@
     "jsdom": "^31.3.0",
     "nyc": "^18.0.0",
     "playwright": "1.62.1",
-    "prettier": "^3.9.10",
+    "prettier": "^3.10.3",
     "vite-plugin-istanbul": "^9.0.1",
     "vitest": "^5.1.2"
   },
