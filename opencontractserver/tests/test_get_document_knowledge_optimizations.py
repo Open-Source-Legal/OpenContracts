@@ -393,8 +393,7 @@ class GetDocumentAnnotationsBranchTests(TestCase):
 
 class RequestCachedFetcherTests(TestCase):
     """
-    Direct coverage for ``row_by_id`` and
-    ``row_by_id`` — including the ``DoesNotExist`` paths and
+    Direct coverage for ``row_by_id``, for documents and corpuses — including the ``DoesNotExist`` paths and
     the fallback without a request that ``parent_rights``
     doesn't otherwise reach.
     """

@@ -1,7 +1,7 @@
 - **Each question about access has one name in the authorization package**, for many rows and for a loaded one. The table
   is in `docs/architecture/query_permission_patterns.md`. `tests/architecture/test_authorization_names.py` compares it
   with the modules about any model, and fails for a function elsewhere that only passes a question on.
-  - `standard.holds` answers for the row itself, ethical walls included. `standard.can_access` was the same with them.
+  - `standard.has_own_rights` answers for the row itself, ethical walls included. `standard.can_access` was the same with them.
   - `roles.owns` is the gate for what stays with an author. `authored` was the same with a record of the refusal, and
     `attempt=False` leaves that out, as with `may`.
   - `policies.can` has `readable=True` for a row that was just found among the readable ones, as `rights` does. That was

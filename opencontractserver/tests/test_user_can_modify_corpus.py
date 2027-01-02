@@ -6,7 +6,7 @@ centralization (issue #1655) deleted that helper and routes the same check
 through ``corpus.user_can(user, PermissionTypes.UPDATE)`` — a single source
 of truth that mirrors ``visible_to_user`` semantics and honors creator
 status (which the legacy helper did via an explicit shortcut, and which
-``holds`` now does as part of the standard rules).
+``has_own_rights`` now does as part of the standard rules).
 
 These tests pin the contract under the new API: creator, explicit guardian
 UPDATE (user- and group-level), and the no-access / anonymous denial

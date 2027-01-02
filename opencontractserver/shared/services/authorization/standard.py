@@ -229,7 +229,7 @@ def shared_with(row, users) -> Q:
 
 
 def readers_among(users, row):
-    """``readable`` the other way around: those of ``users`` who can read ``row``.
+    """``by_own_rights`` the other way around: those of ``users`` who can read ``row``.
 
     ``users`` is a query for active accounts, and ``row`` of a model with grants. The
     labels that a public corpus shows are left out.

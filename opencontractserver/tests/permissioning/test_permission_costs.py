@@ -27,6 +27,7 @@ from opencontractserver.shared.services.authorization.actions import (
     VERBS,
     components,
 )
+from opencontractserver.shared.services.authorization.corpuses import can_open
 from opencontractserver.shared.services.authorization.standard import (
     get_users_permissions_for_obj,
     is_locked_by_other,
@@ -379,6 +380,36 @@ class TreeWalkTests(TestCase):
         ):
             self.assertNotIn(self.WALK, self.paths(subquery))
         self.assertEqual(list(Corpus.objects.filter(pk__in=rows.none())), [])
+
+    def test_a_link_preview_leaves_the_walk_out(self):
+        Corpus.objects.filter(pk=self.corpus.pk).update(is_public=True)
+        document, *_ = self.corpus.add_document(
+            document=Document.objects.create(title="Lease", creator=self.owner),
+            user=self.owner,
+        )
+        names = {"user": self.owner.slug, "corpus": self.corpus.slug}
+        for preview, more in (
+            ("ogCorpusMetadata", ""),
+            ("ogDocumentInCorpusMetadata", f', documentSlug: "{document.slug}"'),
+        ):
+            query = (
+                "query ($user: String!, $corpus: String!) { found: "
+                f"{preview}(userSlug: $user, corpusSlug: $corpus{more}) {{ title }} }}"
+            )
+            with CaptureQueriesContext(connection) as captured:
+                found = execute_as(AnonymousUser(), query, **names)["found"]
+            self.assertIsNotNone(found)
+            self.assertFalse([q for q in captured if self.WALK in q["sql"]], preview)
+
+    def test_one_document_looks_at_its_own_paths(self):
+        """PostgreSQL reads the whole table of paths if that is only said outside."""
+        document = Document.objects.create(title="Lease", creator=self.owner)
+        with CaptureQueriesContext(connection) as captured:
+            self.assertTrue(can_open(self.owner, document))
+        paths = captured[-1]["sql"].partition('FROM "documents_documentpath"')[2]
+        self.assertIn(
+            f'"document_id" = {document.pk}', paths.partition(' OR "documents_doc')[0]
+        )
 
     def test_the_list_itself_keeps_its_order(self):
         """Dropping the walk in place would also change the caller's own list."""

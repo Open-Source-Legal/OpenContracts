@@ -761,7 +761,7 @@ class CorpusActionExecutionGroupVisibilityTest(TestCase):
     ``CorpusActionExecution`` is the model the issue calls out as reaching
     that body un-tuned: ``CorpusActionExecutionManager.visible_to_user``
     only re-wraps ``super().visible_to_user(...)`` in a custom QuerySet.
-    ``Manager.user_can`` resolves group grants (``holds`` asks
+    ``Manager.user_can`` resolves group grants (``has_own_rights`` asks
     for both), so before the fix a user
     whose sole READ grant on an execution was via a group passed
     ``user_can(READ)`` yet was excluded from ``visible_to_user`` — the

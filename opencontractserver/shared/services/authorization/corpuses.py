@@ -104,7 +104,11 @@ def on_one_of(paths, document_field="document_id"):
 
 def can_open(user, document):
     """READ on the document itself, or on a corpus that has it now."""
-    return covered_documents(user, own=True).filter(pk=document.pk).exists()
+    # The paths of this document only. PostgreSQL does not see by itself that the others
+    # make no difference.
+    here = readable_paths(user, among=DocumentPath.objects.filter(document=document))
+    shown = Q(pk__in=here.values("document_id")) | by_own_rights(Document, user)
+    return Document.objects.filter(shown, pk=document.pk).exists()
 
 
 def check_publication(corpus, *, lock=False):

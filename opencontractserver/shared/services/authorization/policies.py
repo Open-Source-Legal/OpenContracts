@@ -513,7 +513,7 @@ def visible(rows, user):
         return rows.none()
     policy = policy_for(rows.model)
     shown = policy.rows(rows, actor)
-    # ``readable`` leaves out the rows behind a wall by itself.
+    # ``by_own_rights`` leaves out the rows behind a wall by itself.
     return shown if policy is STANDARD else shown.filter(fence(rows.model, actor))
 
 

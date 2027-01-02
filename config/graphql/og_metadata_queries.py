@@ -47,6 +47,7 @@ from opencontractserver.conversations.services import ConversationService
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.documents.models import Document
+from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.shared.services.authorization.sources import previewed_extracts
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.utils.ids import primary_key
@@ -56,7 +57,7 @@ logger = logging.getLogger(__name__)
 
 def _published(model):
     """Rows a signed-out reader can see. A preview never shows more than that."""
-    return BaseService.filter_visible(model, AnonymousUser())
+    return without_tree_walk(BaseService.filter_visible(model, AnonymousUser()))
 
 
 @graphql_ratelimit(key="ip", rate="60/m", group="og_metadata")
