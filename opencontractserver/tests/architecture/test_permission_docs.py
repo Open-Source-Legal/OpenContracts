@@ -1,10 +1,12 @@
-"""The permission docs point at code. Every pointer has to lead somewhere.
+"""The docs listed in ``DOCS`` point at code. Every pointer has to lead somewhere.
 
-The guide once described classes that had been deleted long before. A pointer that
-no longer resolves is the first sign of that, so it fails here.
+The permissioning guide once described classes that had been deleted long before. A
+pointer that no longer resolves is the first sign of that, so it fails here.
 
 Checked are relative links with their headings, and Python and TypeScript files in
-backticks, with the symbol after ``::``. A symbol only has to occur in the file.
+backticks, with the symbol after ``::``. A symbol only has to occur in the file. Of a
+pointer with line numbers only the file is checked. Links that start with ``/`` are
+paths of the app, such as ``/c/john/my-corpus``, and no files.
 """
 
 import os
@@ -17,14 +19,18 @@ from django.test import SimpleTestCase
 ROOT = Path(__file__).resolve().parents[3]
 DOCS = (
     *sorted((ROOT / "docs/permissioning").glob("*.md")),
+    *sorted((ROOT / "docs/commenting_system").glob("*.md")),
+    ROOT / "docs/architecture/llms/README.md",
     ROOT / "docs/architecture/query_permission_patterns.md",
     ROOT / "docs/architecture/sharing.md",
     ROOT / "docs/development/architecture_invariants.md",
 )
 CODE = ("config", "opencontractserver", "frontend/src", "frontend/tests", "scripts")
 
-LINK = re.compile(r"\]\((?!https?:|mailto:)([^)\s#]*)(?:#([^)\s]*))?\)")
-POINTER = re.compile(r"`([\w/.-]*\w\.(?:py|tsx?))(?:::([\w.]+)(?:\(\))?)?`")
+LINK = re.compile(r"\]\((?!https?:|mailto:|/)([^)\s#]*)(?:#([^)\s]*))?\)")
+POINTER = re.compile(
+    r"`([\w/.-]*\w\.(?:py|tsx?))(?:::([\w.]+)(?:\(\))?|:\d+(?:-\d+)?)?`"
+)
 
 
 def anchors(text):
@@ -75,7 +81,8 @@ class PermissionDocsTests(SimpleTestCase):
         text = (
             f"[gone](nowhere.md) [heading]({doc.name}#no-such-heading) `gone.py` "
             "`policies.py::Gone` `policies.py::POLICIE` `policies.py::POLICIES` "
-            "`explain.py::explain_access()` [here](README.md)"
+            "`explain.py::explain_access()` [here](README.md) "
+            "`gone_lines.py:12-34` `policies.py:1` [@john](/users/john-doe)"
         )
         self.assertEqual(
             sorted(dangling(doc, text, self.files)),
@@ -84,6 +91,7 @@ class PermissionDocsTests(SimpleTestCase):
                     "nowhere.md",
                     f"{doc.name}#no-such-heading",
                     "gone.py",
+                    "gone_lines.py",
                     "policies.py::Gone",
                     "policies.py::POLICIE",
                 ]
