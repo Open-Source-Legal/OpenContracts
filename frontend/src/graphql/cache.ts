@@ -396,7 +396,13 @@ export const cache = new InMemoryCache({
           keyArgs: ["slug"],
         },
         documentInCorpusBySlugs: {
-          keyArgs: ["userSlug", "corpusSlug", "documentSlug", "versionNumber"],
+          keyArgs: [
+            "userSlug",
+            "corpusSlug",
+            "documentSlug",
+            "versionNumber",
+            "documentCreatorSlug",
+          ],
         },
         resolveCorpus: {
           keyArgs: ["userIdent", "corpusIdent"],

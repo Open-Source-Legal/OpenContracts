@@ -95,6 +95,48 @@ test.describe("DocumentVersionSelector", () => {
     );
   });
 
+  test("names the creator of the version that it switches to", async ({
+    mount,
+    page,
+  }) => {
+    const { document } = multiVersionMock.result.data;
+    const creators = ["bob", "bob", "testuser"];
+    const mock = {
+      ...multiVersionMock,
+      result: {
+        data: {
+          document: {
+            ...document,
+            corpusVersions: document.corpusVersions.map((version, index) => ({
+              ...version,
+              documentCreatorSlug: creators[index],
+            })),
+          },
+        },
+      },
+    };
+    await mount(
+      <DocumentVersionSelectorTestWrapper
+        mocks={[mock]}
+        initialRoute="/d/testuser/test-corpus/test-doc-v3?creator=testuser"
+      >
+        <DocumentVersionSelector documentId={DOC_ID} corpusId={CORPUS_ID} />
+      </DocumentVersionSelectorTestWrapper>
+    );
+    for (const [version, address] of [
+      ["Version 1", "test-doc-v1?creator=bob&v=1"],
+      ["Version 3", "test-doc-v3?creator=testuser"],
+    ]) {
+      await page
+        .getByRole("button", { name: /click to switch versions/ })
+        .click();
+      await page.getByRole("option", { name: new RegExp(version) }).click();
+      await expect(page.getByLabel("Current route")).toHaveText(
+        `/d/testuser/test-corpus/${address}`
+      );
+    }
+  });
+
   test("renders non-interactive pill for single-version document", async ({
     mount,
     page,

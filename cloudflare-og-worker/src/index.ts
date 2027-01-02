@@ -80,7 +80,7 @@ export default {
     }
 
     // Check if this is a deep-link URL we should handle
-    const route = parseRoute(url.pathname);
+    const route = parseRoute(url.pathname, url.search);
 
     if (!route) {
       // Not a recognized deep-link pattern

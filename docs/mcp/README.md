@@ -116,8 +116,11 @@ share a slug, and the short one for all others.
 
 The lookup is
 [`CorpusDocumentService.get_corpus_document_by_slug`](https://github.com/Open-Source-Legal/OpenContracts/blob/main/opencontractserver/corpuses/services/corpus_documents.py).
-The web app's `/d/{creator}/{corpus}/{document}` links cannot name the creator of the
-document. They open the oldest one with that slug
+In the web app's links the query names the creator of the document:
+`/d/{creator}/{corpus}/{document}?creator={document_creator}`. They always do, also where
+the slug is not shared, because a link is passed on to people who may see other documents
+than the one who made it. A link without it does not fail as it does here. It opens the
+oldest document with that slug that the reader can read there
 (`opencontractserver/documents/services/addresses.py::DocumentAddressService.resolve`).
 
 ---

@@ -31,7 +31,7 @@ import {
   ExtractGridEmbedColumn,
 } from "../../graphql/queries";
 import { formatCellValue } from "../../utils/formatters";
-import { getDocumentUrl, buildQueryParams } from "../../utils/navigationUtils";
+import { getDocumentUrl } from "../../utils/navigationUtils";
 
 // ---------------------------------------------------------------------------
 // Keyframes
@@ -207,7 +207,7 @@ function buildSourceLink(
   sourceId: string,
   corpus: { slug: string; creator: { slug: string } }
 ): string {
-  const docUrl = getDocumentUrl(
+  return getDocumentUrl(
     {
       slug: cell.document.slug,
       creator: { slug: cell.document.creator.slug },
@@ -215,10 +215,9 @@ function buildSourceLink(
     {
       slug: corpus.slug,
       creator: { slug: corpus.creator.slug },
-    }
+    },
+    { annotationIds: [sourceId] }
   );
-  const query = buildQueryParams({ annotationIds: [sourceId] });
-  return docUrl + query;
 }
 
 // ---------------------------------------------------------------------------

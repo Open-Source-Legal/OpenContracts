@@ -53,7 +53,7 @@ class MentionParserTestCase(TestCase):
         [@document:doc-slug](/d/user/doc-slug)
         """
         result = parse_mentions_from_content(markdown)
-        self.assertEqual(result["documents"], [("user", "doc-slug", None)])
+        self.assertEqual(result["documents"], [DocumentAddress("user", "doc-slug")])
         self.assertEqual(result["annotations"], set())
         self.assertEqual(result["users"], set())
 
@@ -105,7 +105,7 @@ class MentionParserTestCase(TestCase):
         """
         result = parse_mentions_from_content(markdown)
         self.assertEqual(result["users"], {"john-doe"})
-        self.assertEqual(result["documents"], [("user", "doc", None)])
+        self.assertEqual(result["documents"], [DocumentAddress("user", "doc")])
         self.assertEqual(result["annotations"], {"3"})
         self.assertEqual(result["corpuses"], {"corpus"})
 
@@ -118,8 +118,24 @@ class MentionParserTestCase(TestCase):
         """
         result = parse_mentions_from_content(markdown)
         self.assertEqual(
-            result["documents"], [("user", "doc-slug", None)]
+            result["documents"], [DocumentAddress("user", "doc-slug")]
         )  # Only one slug
+
+    def test_parse_document_in_a_corpus(self):
+        """The creator of the document is read where the link names them."""
+        for query, creator in (("", None), ("?creator=bob", "bob"), ("?v=2", None)):
+            with self.subTest(query):
+                result = parse_mentions_from_content(f"[NDA](/d/ann/deals/nda{query})")
+                self.assertEqual(
+                    result["documents"],
+                    [DocumentAddress("ann", "nda", "deals", creator)],
+                )
+        # Two links that only differ in the creator are two documents.
+        both = "[a](/d/ann/deals/nda?creator=ann) [b](/d/ann/deals/nda?creator=bob)"
+        self.assertEqual(len(parse_mentions_from_content(both)["documents"]), 2)
+        # Without a corpus the path names the creator already.
+        alone = parse_mentions_from_content("[NDA](/d/ann/nda?creator=bob)")
+        self.assertEqual(alone["documents"], [DocumentAddress("ann", "nda")])
 
     def test_parse_mention_with_incomplete_path(self):
         """Should skip mentions with incomplete URL paths."""
@@ -482,7 +498,7 @@ class AgentMentionParserTestCase(TestCase):
         result = parse_mentions_from_content(markdown)
         self.assertEqual(result["users"], {"john-doe"})
         self.assertEqual(result["agents"], {"helper-bot"})
-        self.assertEqual(result["documents"], [("user", "doc", None)])
+        self.assertEqual(result["documents"], [DocumentAddress("user", "doc")])
 
     def test_empty_content_has_empty_agents(self):
         """Empty content should have empty agents set."""

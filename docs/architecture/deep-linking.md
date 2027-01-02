@@ -59,7 +59,7 @@ Deep-linking in OpenContracts allows users to share URLs that restore the comple
 |------------|-------------|---------------------------|-------------------|
 | Corpus | `/c/:user/:corpus` | Phase 1: Fetch corpus | `openedCorpus` |
 | Document (standalone) | `/d/:user/:doc` | Phase 1: Fetch document | `openedDocument` |
-| Document (in corpus) | `/d/:user/:corpus/:doc` | Phase 1: Fetch both | `openedCorpus`, `openedDocument` |
+| Document (in corpus) | `/d/:user/:corpus/:doc?creator=:docCreator` ([why](../frontend/routing_system.md#query-parameters-all-routes)) | Phase 1: Fetch both | `openedCorpus`, `openedDocument` |
 | Extract | `/e/:user/:extractId` | Phase 1: Fetch extract | `openedExtract` |
 | Thread (full-page) | `/c/:user/:corpus/discussions/:threadId` | Phase 1: Fetch thread + corpus | `openedThread`, `openedCorpus` |
 

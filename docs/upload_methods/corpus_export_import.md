@@ -140,8 +140,8 @@ deployment's primary keys or slugs.
 
 | Placeholder | Resolves to |
 |-------------|-------------|
-| `oc-import://document/<filename-in-zip>` | `/d/<user-slug>/<corpus-slug>/<doc-slug>` |
-| `oc-import://annotation/<id-in-data.json>` | `/d/<user-slug>/<corpus-slug>/<doc-slug>?ann=<new-pk>` |
+| `oc-import://document/<filename-in-zip>` | `/d/<user-slug>/<corpus-slug>/<doc-slug>?creator=<doc-creator-slug>` |
+| `oc-import://annotation/<id-in-data.json>` | `/d/<user-slug>/<corpus-slug>/<doc-slug>?creator=<doc-creator-slug>&ann=<new-pk>` |
 
 `<filename-in-zip>` must match a key under `annotated_docs` in `data.json`
 (typically the path of the document file inside the zip, e.g.

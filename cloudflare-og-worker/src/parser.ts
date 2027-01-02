@@ -73,6 +73,8 @@ const ROUTE_PATTERNS: Array<{
  * Parse a URL pathname to extract deep-link route information
  *
  * @param pathname - The URL pathname (e.g., "/c/john/legal-contracts")
+ * @param search - The query of the URL. Two documents in a corpus can have the same
+ *   slug, and `?creator=` says which one a link means.
  * @returns Parsed route information or null if not a recognized deep-link
  *
  * @example
@@ -83,7 +85,7 @@ const ROUTE_PATTERNS: Array<{
  * parseRoute('/d/john/legal-contracts/my-document')
  * // { type: 'document_in_corpus', userSlug: 'john', corpusSlug: 'legal-contracts', documentSlug: 'my-document' }
  */
-export function parseRoute(pathname: string): ParsedRoute | null {
+export function parseRoute(pathname: string, search = ""): ParsedRoute | null {
   // Normalize pathname: remove trailing slash, handle encoded characters
   let normalizedPath: string;
   try {
@@ -97,10 +99,14 @@ export function parseRoute(pathname: string): ParsedRoute | null {
   for (const { pattern, type, extract } of ROUTE_PATTERNS) {
     const match = normalizedPath.match(pattern);
     if (match) {
+      const creator =
+        type === "document_in_corpus" &&
+        new URLSearchParams(search).get("creator");
       return {
         type,
         userSlug: "", // Will be overwritten by extract
         ...extract(match),
+        ...(creator && { documentCreatorSlug: creator }),
       } as ParsedRoute;
     }
   }
@@ -138,8 +144,11 @@ export function buildCanonicalUrl(route: ParsedRoute, baseUrl: string): string {
     case "document":
       return `${base}/d/${route.userSlug}/${route.documentSlug}`;
 
-    case "document_in_corpus":
-      return `${base}/d/${route.userSlug}/${route.corpusSlug}/${route.documentSlug}`;
+    case "document_in_corpus": {
+      const creator = route.documentCreatorSlug;
+      const query = creator ? `?creator=${encodeURIComponent(creator)}` : "";
+      return `${base}/d/${route.userSlug}/${route.corpusSlug}/${route.documentSlug}${query}`;
+    }
 
     case "extract":
       return `${base}/e/${route.userSlug}/${route.extractId}`;

@@ -76,7 +76,8 @@ class ReferenceVersioningTests(TestCase):
         ref = CorpusReference.objects.get(corpus=self.corpus, canonical_key="dgcl:145")
         original_url = ref.source_annotation.link_url
         assert original_url is not None
-        self.assertTrue(original_url.endswith("?v=1"), original_url)
+        named = f"?creator={law_v1.creator.slug}"
+        self.assertTrue(original_url.endswith(f"{named}&v=1"), original_url)
 
         law_v2 = self.import_text(
             self.authorities,
@@ -215,9 +216,9 @@ class ReferenceVersioningTests(TestCase):
         ref = CorpusReference.objects.get(corpus=self.corpus)
         original_url = ref.source_annotation.link_url
         assert original_url is not None
-        Annotation.objects.filter(pk=ref.source_annotation_id).update(
-            link_url=original_url.split("?")[0]
-        )
+        # The migration is from before links named the creator of the document.
+        path = original_url.split("?")[0]
+        Annotation.objects.filter(pk=ref.source_annotation_id).update(link_url=path)
         self.import_text(
             self.authorities,
             "/145.txt",
@@ -231,7 +232,7 @@ class ReferenceVersioningTests(TestCase):
             apps, SimpleNamespace(connection=connection)
         )
         ref.source_annotation.refresh_from_db()
-        self.assertEqual(ref.source_annotation.link_url, original_url)
+        self.assertEqual(ref.source_annotation.link_url, f"{path}?v=1")
 
     def test_current_target_does_not_leak_a_private_new_version(self):
         for corpus in (self.corpus, self.authorities):

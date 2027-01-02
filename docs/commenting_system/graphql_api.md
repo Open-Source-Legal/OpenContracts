@@ -975,7 +975,7 @@ When messages are created via mutations, the system parses Markdown content for 
 | `/users/{userSlug}` | User | `[@john](/users/john-doe)` |
 | `/c/{userIdent}/{corpusIdent}` | Corpus | `[@corpus](/c/john/my-corpus)` |
 | `/d/{userIdent}/{docIdent}` | Document | `[@doc](/d/john/contract-1)` |
-| `/d/{userIdent}/{corpusIdent}/{docIdent}` | Document (in corpus) | `[@doc](/d/john/corpus/doc)` |
+| `/d/{userIdent}/{corpusIdent}/{docIdent}?creator={userIdent}` | Document (in corpus) | `[@doc](/d/john/corpus/doc?creator=jane)` |
 | `/d/...?ann={annotationId}` | Annotation | `[@ann](/d/john/doc?ann=123)` |
 | `/agents/{agentSlug}` | Agent (global) | `[@agent](/agents/default-document-agent)` |
 | `/c/{userIdent}/{corpusIdent}/agents/{agentSlug}` | Agent (corpus-scoped) | `[@agent](/c/john/corpus/agents/my-agent)` |

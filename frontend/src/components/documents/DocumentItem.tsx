@@ -642,7 +642,7 @@ export const DocumentItem: React.FC<DocumentItemProps> = ({
       item as any,
       currentCorpus as any,
       navigate,
-      window.location.pathname
+      window.location.pathname + window.location.search
     );
     if (onClick) onClick(item);
   };

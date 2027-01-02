@@ -133,7 +133,10 @@ When a user navigates to a document URL:
 2. Sets `openedDocument(docData)` and `openedCorpus(null)`
 3. `DocumentLandingRoute` renders `DocumentKnowledgeBase` in standalone mode
 
-### Document in Corpus (`/d/:user/:corpus/:doc`)
+### Document in Corpus (`/d/:user/:corpus/:doc?creator=:docCreator`)
+
+`:user` is the creator of the corpus. `?creator=` names that of the document, because two
+documents there can share a slug ([details](routing_system.md#query-parameters-all-routes)).
 
 1. **CentralRouteManager Phase 1** resolves both corpus and document via `RESOLVE_DOCUMENT_IN_CORPUS_BY_SLUGS_FULL`
 2. Sets both `openedCorpus(corpusData)` and `openedDocument(docData)`

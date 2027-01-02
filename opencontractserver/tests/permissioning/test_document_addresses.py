@@ -88,14 +88,17 @@ class SharedSlugTests(TestCase):
 
     def test_a_message_links_to_the_document_of_the_owner_it_names(self):
         for owner in (self.alice, self.bob):
-            for address, document in (
-                (f"/d/{owner.slug}/memo", self.loose[owner]),
-                (f"/d/{owner.slug}/deals/lease", self.documents[owner]),
+            in_corpus = f"/d/{owner.slug}/deals/lease"
+            named = f"{in_corpus}?creator={owner.slug}"
+            for address, document, url in (
+                (f"/d/{owner.slug}/memo", self.loose[owner], f"/d/{owner.slug}/memo"),
+                (in_corpus, self.documents[owner], named),
+                (named, self.documents[owner], named),
             ):
                 with self.subTest(address):
                     self.assertEqual(self.linked_by(self.alice, address), document)
                     self.assertEqual(
-                        self.shown_to(self.reader), [(document.title, address)]
+                        self.shown_to(self.reader), [(document.title, url)]
                     )
 
     def test_a_corpus_mention_means_the_owner_it_names(self):
@@ -125,7 +128,7 @@ class SharedSlugTests(TestCase):
         )
 
     def test_each_link_leads_to_its_own_document(self):
-        """The server names the corpus, which a link without one leaves out."""
+        """The server names the corpus and the creator, which a link can leave out."""
         annotation = Annotation.objects.create(
             document=self.documents[self.bob],
             corpus=self.corpuses[self.bob],
@@ -138,8 +141,11 @@ class SharedSlugTests(TestCase):
         self.assertEqual(
             self.links,
             {
-                "/d/alice/lease": ("alice's lease", "/d/alice/deals/lease"),
-                "/d/bob/lease": ("bob's lease", "/d/bob/deals/lease"),
+                "/d/alice/lease": (
+                    "alice's lease",
+                    "/d/alice/deals/lease?creator=alice",
+                ),
+                "/d/bob/lease": ("bob's lease", "/d/bob/deals/lease?creator=bob"),
                 annotated: ("Annotation", annotated),
             },
         )
@@ -148,6 +154,30 @@ class SharedSlugTests(TestCase):
         with override_settings(WALLS_ENFORCE_WALLS=True):
             self.shown_to(self.reader)
         self.assertEqual(set(self.links), {"/d/bob/lease", annotated})
+
+    def test_a_document_without_an_address_keeps_the_one_in_the_message(self):
+        """Its creator has no slug, as in accounts from before there were slugs."""
+        annotation = Annotation.objects.create(
+            document=self.loose[self.bob], raw_text="Rent", creator=self.bob
+        )
+        links = ["@document:memo", f"[Rent](/d/bob/memo?ann={annotation.pk})"]
+        Document.objects.filter(pk=self.loose[self.alice].pk).delete()
+        User.objects.filter(pk=self.bob.pk).update(slug="")
+        self.message = ChatMessage.objects.create(
+            conversation=self.thread, creator=self.alice, content=" ".join(links)
+        )
+        message = to_global_id("MessageType", self.message.pk)
+        query = """query ($id: ID!) { chatMessage(id: $id) {
+            mentionedResources { url document { url } } } }"""
+        resources = execute_as(self.alice, query, id=message)["chatMessage"]
+        annotated = f"/d/bob/memo?ann={annotation.pk}"
+        self.assertCountEqual(
+            resources["mentionedResources"],
+            [
+                {"url": annotated, "document": {"url": annotated}},
+                {"url": "/d/_/memo", "document": None},
+            ],
+        )
 
     def test_more_links_take_no_more_queries(self):
         addresses = []
@@ -170,7 +200,8 @@ class SharedSlugTests(TestCase):
         self.assertEqual(count(addresses), count(addresses[:2]))
 
     def test_a_link_names_the_document_that_it_opens(self):
-        """Two documents in one corpus share a slug. The older one has the address."""
+        """Two documents in one corpus share a slug. An address that does not say whose
+        it means opens the older one. Links from the server say it."""
         corpus = self.corpuses[self.alice]
         older, newer = (
             self.add(corpus, user, f"{user.slug}'s plan", slug="plan")
@@ -178,33 +209,32 @@ class SharedSlugTests(TestCase):
         )
         Document.objects.filter(pk__in=[older.pk, newer.pk]).update(is_public=True)
         in_corpus = "/d/alice/deals/plan"
+        alices, bobs = (f"{in_corpus}?creator={name}" for name in ("alice", "bob"))
 
         def check(*expected):
             self.linked_by(self.alice, in_corpus, "/d/alice/plan", "/d/bob/plan")
             self.shown_to(self.reader)
             self.assertEqual(list(self.links.values()), list(expected))
             for title, url in expected:
-                *_, owner, slug = url.split("/")
+                path, _, creator = url.partition("?creator=")
+                *_, owner, slug = path.split("/")
                 opened = DocumentAddressService.resolve(
                     self.reader,
                     "alice" if owner == "deals" else owner,
                     slug,
                     "deals" if owner == "deals" else None,
+                    creator_slug=creator,
                 )
                 assert opened is not None
                 self.assertEqual(opened.title, title)
 
-        check(
-            ("alice's plan", in_corpus),
-            ("alice's plan", in_corpus),
-            ("bob's plan", "/d/bob/plan"),
-        )
+        check(("alice's plan", alices), ("alice's plan", alices), ("bob's plan", bobs))
         corpus.remove_document(document=older, user=self.alice)
         Document.objects.filter(pk=older.pk).update(is_public=True)
         check(
-            ("bob's plan", in_corpus),
+            ("bob's plan", bobs),
             ("alice's plan", "/d/alice/plan"),
-            ("bob's plan", in_corpus),
+            ("bob's plan", bobs),
         )
 
     def test_a_document_is_named_to_those_who_read_it_through_the_corpus(self):
@@ -214,7 +244,9 @@ class SharedSlugTests(TestCase):
         set_permissions_for_obj_to_user(self.alice, self.corpuses[self.bob], [P.READ])
         address = "/d/bob/deals/lease"
         self.linked_by(self.bob, address, "/d/bob/lease")
-        self.assertEqual(self.shown_to(self.alice), [("bob's lease", address)])
+        self.assertEqual(
+            self.shown_to(self.alice), [("bob's lease", f"{address}?creator=bob")]
+        )
         self.assertEqual(self.shown_to(self.reader), [])
 
     def test_what_the_author_may_not_read_is_not_linked(self):

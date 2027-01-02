@@ -1144,6 +1144,9 @@ export const AUTOMATION_CREDENTIAL_NAME_MAX_LENGTH = 100;
 export const LOGIN_PATH = "/login";
 /** Where CentralRouteManager sends visitors from a page that it cannot find. */
 export const NOT_FOUND_PATH = "/404";
+/** In a link into a corpus: whose document it means. The path names the creator of
+ * the corpus, and two documents there can share a slug. */
+export const DOCUMENT_CREATOR_PARAM = "creator";
 
 /** The `message` a mutation returns when it did everything asked; anything
  * else on an `ok` result reports a partial outcome worth showing. */

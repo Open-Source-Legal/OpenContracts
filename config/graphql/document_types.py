@@ -705,7 +705,7 @@ def _resolve_DocumentType_corpus_versions(root, info, corpus_id):
     path_records = (
         paths.filter(is_deleted=False)
         .exclude(version_number__in=deleted_version_numbers)
-        .select_related("document")
+        .select_related("document__creator")
         .order_by("version_number", "-created")
     )
 
@@ -721,6 +721,7 @@ def _resolve_DocumentType_corpus_versions(root, info, corpus_id):
                 version_number=path_record.version_number,
                 document_id=to_global_id("DocumentType", path_record.document_id),
                 document_slug=path_record.document.slug,
+                document_creator_slug=path_record.document.creator.slug,
                 created=path_record.created,
                 is_current=path_record.is_current,
             )
@@ -1315,7 +1316,7 @@ class DocumentType(Node):
 
     @strawberry.field(
         name="linkCorpus",
-        description="The corpus that a link to this document leads through: corpusId, or without it any that the viewer may read. Null where the slug of the document means another one.",
+        description="The corpus that a link to this document leads through: corpusId, or without it any that the viewer may read. The link names the creator of the document as well, because another document there can have the same slug.",
     )
     def link_corpus(
         self,

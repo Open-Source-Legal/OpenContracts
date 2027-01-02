@@ -12,12 +12,12 @@ identifiers that are stable inside the zip:
 After import, those placeholder URLs are rewritten to live, slug-based URLs
 that the existing mention parser (``utils/mention_parser.py``) understands:
 
-    [label](/d/<user-slug>/<corpus-slug>/<doc-slug>)
-    [label](/d/<user-slug>/<corpus-slug>/<doc-slug>?ann=<new-pk>)
+    [label](/d/<user-slug>/<corpus-slug>/<doc-slug>?creator=<doc-creator-slug>)
+    [label](/d/<user-slug>/<corpus-slug>/<doc-slug>?creator=<...>&ann=<new-pk>)
 
 Unresolved references (e.g., a filename not present in the zip, an annotation
-old-id with no entry in the import map) are left as-is and a warning is
-logged.  We deliberately do not strip them so authors can fix the source and
+old-id with no entry in the import map, a document without a slug) are left as-is
+and a warning is logged.  We deliberately do not strip them so authors can fix the source and
 re-import.
 """
 
@@ -28,6 +28,7 @@ import re
 from typing import TYPE_CHECKING
 
 from opencontractserver.annotations.models import Annotation
+from opencontractserver.utils.frontend_paths import document_url
 
 if TYPE_CHECKING:
     from opencontractserver.corpuses.models import Corpus
@@ -42,10 +43,6 @@ _ANNOTATION_PREFIX = f"{OC_IMPORT_SCHEME}://annotation/"
 # Markdown link pattern: [text](url) — captures text and url separately.
 # Matches the pattern used by utils/mention_parser.py for consistency.
 _LINK_PATTERN = re.compile(r"(\[[^\]]+\])\(([^)]+)\)")
-
-
-def _doc_url(user_slug: str, corpus_slug: str, doc_slug: str) -> str:
-    return f"/d/{user_slug}/{corpus_slug}/{doc_slug}"
 
 
 def rewrite_oc_import_links(
@@ -90,17 +87,6 @@ def rewrite_oc_import_links(
             "annotations_unresolved": 0,
         }
 
-    user_slug = getattr(getattr(corpus, "creator", None), "slug", None) or ""
-    corpus_slug = corpus.slug or ""
-
-    if not user_slug or not corpus_slug:
-        logger.warning(
-            "CAML rewrite: missing user_slug or corpus_slug "
-            "(user_slug=%r, corpus_slug=%r); rewritten URLs will be malformed.",
-            user_slug,
-            corpus_slug,
-        )
-
     # Normalize annotation map to string keys — the export always emits
     # ``"id": f"{annot.id}"`` as a string, but we accept int too.
     annot_str_map: dict[str, int] = {
@@ -108,14 +94,12 @@ def rewrite_oc_import_links(
     }
 
     # Pre-fetch every annotation that any reference might resolve to so we
-    # don't issue one query per regex match inside ``_replace``.  Only
-    # ``document.slug`` is read off the joined row, so a single ``document``
-    # join is sufficient.
+    # don't issue one query per regex match inside ``_replace``.
     referenced_pks = set(annot_str_map.values())
     annot_pk_to_obj: dict[int, Annotation] = (
         {
             a.pk: a
-            for a in Annotation.objects.select_related("document").filter(
+            for a in Annotation.objects.select_related("document__creator").filter(
                 pk__in=referenced_pks
             )
         }
@@ -158,16 +142,17 @@ def rewrite_oc_import_links(
         if url.startswith(_DOCUMENT_PREFIX):
             ref = _normalize_ref(url[len(_DOCUMENT_PREFIX) :])
             doc = normalized_doc_map.get(ref)
-            if doc is None:
+            address = doc and document_url(doc, corpus)
+            if not address:
                 stats["documents_unresolved"] += 1
                 logger.warning(
                     "CAML rewrite: document reference '%s' did not match any "
-                    "imported document filename; leaving link unchanged.",
+                    "imported document that has an address; leaving link unchanged.",
                     ref,
                 )
                 return match.group(0)
             stats["documents_resolved"] += 1
-            return f"{label}({_doc_url(user_slug, corpus_slug, doc.slug or '')})"
+            return f"{label}({address})"
 
         if url.startswith(_ANNOTATION_PREFIX):
             old_id = url[len(_ANNOTATION_PREFIX) :].strip()
@@ -181,28 +166,18 @@ def rewrite_oc_import_links(
                 )
                 return match.group(0)
             annot = annot_pk_to_obj.get(new_pk)
-            if annot is None:
+            doc = annot.document if annot else None
+            address = doc and document_url(doc, corpus, annotation_id=new_pk)
+            if not address:
                 stats["annotations_unresolved"] += 1
                 logger.warning(
-                    "CAML rewrite: annotation pk %s vanished between import "
-                    "and rewrite; leaving link unchanged.",
+                    "CAML rewrite: annotation pk %s vanished between import and "
+                    "rewrite, or its document has no address; leaving link unchanged.",
                     new_pk,
                 )
                 return match.group(0)
-            doc = annot.document
-            doc_slug = (doc.slug or "") if doc is not None else ""
-            if not doc_slug:
-                logger.warning(
-                    "CAML rewrite: annotation pk %s has no document slug "
-                    "(document=%r); rewritten URL will be malformed.",
-                    new_pk,
-                    getattr(doc, "pk", None),
-                )
             stats["annotations_resolved"] += 1
-            return (
-                f"{label}({_doc_url(user_slug, corpus_slug, doc_slug)}"
-                f"?ann={new_pk})"
-            )
+            return f"{label}({address})"
 
         return match.group(0)
 

@@ -1,8 +1,11 @@
 """Tools for generating markdown deep-links to OpenContracts entities."""
 
+from typing import cast
+
 from opencontractserver.constants.truncation import MAX_LINK_TITLE_LENGTH
+from opencontractserver.shared.services.authorization.corpuses import covered_documents
 from opencontractserver.shared.services.base import BaseService
-from opencontractserver.utils.frontend_paths import document_in_corpus_path
+from opencontractserver.utils.frontend_paths import document_url
 from opencontractserver.utils.text import truncate
 
 from ._helpers import _db_sync_to_async, get_user_or_none
@@ -39,15 +42,12 @@ def _corpus_url(corpus) -> str:
     return f"/c/{_require_creator_slug(corpus, 'Corpus')}/{_require_slug(corpus, 'Corpus')}"
 
 
-def _document_url(document, corpus) -> str:
+def _document_url(document, corpus, annotation_id: int | None = None) -> str:
     """The address in the selected readable corpus, or the standalone address."""
-    slug = _require_slug(document, "Document")
-    in_corpus = corpus and document_in_corpus_path(
-        corpus_creator_slug=corpus.creator.slug,
-        corpus_slug=corpus.slug,
-        document_slug=slug,
-    )
-    return in_corpus or f"/d/{_require_creator_slug(document, 'Document')}/{slug}"
+    _require_slug(document, "Document")
+    _require_creator_slug(document, "Document")
+    in_corpus = corpus and document_url(document, corpus, annotation_id=annotation_id)
+    return in_corpus or cast(str, document_url(document, annotation_id=annotation_id))
 
 
 def create_markdown_link(
@@ -72,9 +72,9 @@ def create_markdown_link(
         A markdown-formatted link string: [Entity Title](URL)
 
         Examples:
-            - Annotation: [Annotation 123](/d/john/my-corpus/my-doc?ann=123)
+            - Annotation: [Annotation 123](/d/john/my-corpus/my-doc?creator=john&ann=123)
             - Corpus: [Legal Contracts](/c/john-doe/legal-contracts)
-            - Document: [Contract.pdf](/d/john-doe/my-corpus/contract-pdf)
+            - Document: [Contract.pdf](/d/john-doe/my-corpus/contract-pdf?creator=jane)
             - Conversation: [Discussion about X](/c/john/corpus/discussions/thread-123)
 
     Raises:
@@ -99,7 +99,11 @@ def create_markdown_link(
         )
 
     user = get_user_or_none(user_id)
-    entity = BaseService.get_or_none(models[entity_type], entity_id, user)
+    if entity_type == "document":
+        # READ on its corpus is enough, because the link leads through that.
+        entity = BaseService.find(covered_documents(user, own=True), entity_id, user)
+    else:
+        entity = BaseService.get_or_none(models[entity_type], entity_id, user)
     if entity is None:
         raise ValueError(
             f"{entity_type.capitalize()} with id={entity_id} does not exist."
@@ -118,13 +122,14 @@ def create_markdown_link(
         # Annotation READ includes its own corpus. A different filing of the
         # document (or any filing for a standalone annotation) loses that scope.
         if entity.corpus_id is not None:
-            address = (entity.corpus_id, str(entity.document.slug))
-            opened = DocumentAddressService.opened_by(user, [address])
-            if opened.get(address) != entity.document:
+            leading = DocumentAddressService.corpuses_leading_to(
+                user, [entity.document], entity.corpus_id
+            )
+            if entity.document_id not in leading:
                 raise ValueError(
                     f"Annotation {entity_id} cannot be linked in its corpus."
                 )
-        url = f"{_document_url(entity.document, entity.corpus)}?ann={entity_id}"
+        url = _document_url(entity.document, entity.corpus, annotation_id=entity_id)
     elif entity_type == "corpus":
         title = entity.title or f"Corpus {entity_id}"
         url = _corpus_url(entity)

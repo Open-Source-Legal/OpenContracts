@@ -61,6 +61,7 @@ interface DocumentNode {
   description?: string;
   fileType?: string;
   slug?: string;
+  creator?: { slug?: string | null } | null;
   children: DocumentNode[];
 }
 
@@ -564,6 +565,7 @@ export const DocumentTableOfContents: React.FC<
           description?: string;
           fileType?: string;
           slug?: string;
+          creator?: { slug?: string | null } | null;
         }
       >();
 
@@ -576,6 +578,7 @@ export const DocumentTableOfContents: React.FC<
           description: doc.description || undefined,
           fileType: doc.fileType || undefined,
           slug: doc.slug,
+          creator: doc.creator,
         });
       });
 
@@ -646,6 +649,7 @@ export const DocumentTableOfContents: React.FC<
           description: docInfo.description,
           fileType: docInfo.fileType,
           slug: docInfo.slug,
+          creator: docInfo.creator,
           children,
         };
       };
@@ -770,17 +774,13 @@ export const DocumentTableOfContents: React.FC<
   };
 
   // Handle document click - uses shared utility for type safety
-  const handleDocumentClick = (doc: {
-    id: string;
-    title: string;
-    slug?: string;
-  }) => {
+  const handleDocumentClick = (doc: DocumentNode) => {
     const corpus = openedCorpus();
     navigateToRelationshipDocument(
       doc,
       corpus,
       navigate,
-      window.location.pathname
+      window.location.pathname + window.location.search
     );
   };
 
@@ -896,6 +896,7 @@ export const DocumentTableOfContents: React.FC<
           <DocumentAnnotationIndex
             documentId={node.id}
             documentSlug={node.slug}
+            documentCreatorSlug={node.creator?.slug}
             corpusId={corpusId}
             maxDepth={maxDepth}
             embedded

@@ -247,6 +247,36 @@ When `?v=N` is present in the URL:
 
 Without `?v=`, the current (latest) version is displayed.
 
+**Document Creator Parameter:**
+
+| Parameter   | Purpose                                 | Values         | Default                               | Set By                         |
+| ----------- | --------------------------------------- | -------------- | ------------------------------------- | ------------------------------ |
+| `?creator=` | Say whose document a link into a corpus means | Slug of a user | omit (the oldest with that slug) | Link builders, Phase 1/3/4 |
+
+In `/d/:userIdent/:corpusIdent/:docIdent` the first segment is the creator of the
+**corpus**. Document slugs are unique per creator only, and everyone who can write to a
+corpus can add documents to it, so two documents there can share a slug.
+
+- **Every link into a corpus names the creator**, also where the slug seems unique.
+  `getDocumentUrl()` and the backend's `opencontractserver/utils/frontend_paths.py` do
+  that. Use them rather than writing the path by hand. A link that is only named where
+  the reader sees two documents would either give away a document that is hidden from
+  them, or lead a colleague who sees both to the wrong one.
+- **Links without it keep working.** They open the oldest document with that slug that
+  the reader can read in the corpus, and the address stays as it is.
+- **A named document that is gone or hidden gives the 404 page**, not another document
+  with the same slug.
+- **Phase 1** passes it as `documentCreatorSlug` to `documentInCorpusBySlugs`. It is part
+  of the key of a lookup and of `keyArgs` in `graphql/cache.ts`, like `?v=`.
+- **Phase 3** sets it when it moves to a canonical path, because the version that is open
+  can have another slug and creator than the one in the URL.
+- **Phase 4** keeps it. No reactive var has it: it is part of the address, not state.
+- `isCanonicalPath()` compares it, so pass `navigateToDocument()` the current path *with*
+  its query.
+
+What an address opens is decided by
+`opencontractserver/documents/services/addresses.py::DocumentAddressService.resolve`.
+
 **Visualization Parameters (Document Viewer):**
 
 | Parameter         | Purpose                          | Values                      | Default      | Set By     |
@@ -281,6 +311,9 @@ Without `?v=`, the current (latest) version is displayed.
 
 # Deep link to annotation on a specific version
 /d/john/corpus/contract?v=2&ann=456&structural=true
+
+# The "contract" that jane added to john's corpus
+/d/john/corpus/contract?creator=jane
 
 # Corpus with tab selection (discussions tab)
 /c/john/legal-corpus?tab=discussions
@@ -339,7 +372,11 @@ CentralRouteManager automatically detects IDs and redirects to canonical slug UR
 
 ✅ `/c/john/Q29ycHVzOjEyMw==` → `/c/john-doe/my-corpus`
 ✅ `/d/jane/4567` → `/d/jane/my-document`
-✅ `/d/john/corpus/7890` → `/d/john/corpus/doc-slug`
+✅ `/d/john/corpus/7890` → `/d/john/corpus/doc-slug?creator=jane`
+
+In a corpus the ID is looked up there (`document(id:, corpusId:)`), so this also works for
+documents that the reader can read through the corpus only. To open a document by ID from
+a component, use `hooks/useNavigateToDocumentById.ts` and pass the corpus.
 
 **Detection Logic** (`utils/navigationUtils.ts:getIdentifierType()`):
 - Base64 strings (e.g., `Q29ycHVzOjEyMw==`)
@@ -875,8 +912,8 @@ getCorpusUrl({ id: "1", slug: "" }) // Missing slug
 
 **getDocumentUrl()** - Generate document URL
 ```typescript
-getDocumentUrl(document, corpus)
-// Returns: "/d/john/corpus/doc"
+getDocumentUrl(document, corpus) // john's corpus, jane's document
+// Returns: "/d/john/corpus/doc?creator=jane"
 
 getDocumentUrl(document, null)
 // Returns: "/d/jane/standalone-doc"
@@ -886,8 +923,11 @@ getDocumentUrl(document, corpus, {
   analysisIds: ["2"],
   extractIds: ["3"]
 })
-// Returns: "/d/john/corpus/doc?ann=1&analysis=2&extract=3"
+// Returns: "/d/john/corpus/doc?creator=jane&ann=1&analysis=2&extract=3"
 ```
+
+The result can already have a query. Pass parameters as the third argument, never append
+them with `?`. Queries that feed it have to select `creator { slug }` of the document.
 
 **getExtractUrl()** - Generate extract URL
 ```typescript
@@ -1021,7 +1061,8 @@ const handleClick = () => {
 
 // Smart navigation (checks if already there)
 const handleNavigate = () => {
-  navigateToDocument(document, corpus, navigate, location.pathname, {
+  const currentPath = location.pathname + location.search;
+  navigateToDocument(document, corpus, navigate, currentPath, {
     annotationIds: selectedAnnotationIds(),
     analysisIds: selectedAnalysesIds()
   });

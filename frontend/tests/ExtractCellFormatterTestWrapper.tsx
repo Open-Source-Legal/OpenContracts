@@ -4,6 +4,7 @@ import { MockedProvider } from "@apollo/client/testing";
 import { ExtractCellFormatter } from "../src/components/extracts/datagrid/ExtractCellFormatter";
 import { CellStatus } from "../src/types/extract-grid";
 import { DatacellType } from "../src/types/graphql-api";
+import { LocationProbe } from "./utils/LocationProbe";
 
 interface WrapperProps {
   value: any;
@@ -41,6 +42,7 @@ export const ExtractCellFormatterTestWrapper: React.FC<WrapperProps> = ({
           cell={cell}
         />
       </div>
+      <LocationProbe />
     </MemoryRouter>
   </MockedProvider>
 );

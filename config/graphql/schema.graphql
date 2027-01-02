@@ -2037,6 +2037,9 @@ type CorpusVersionInfoType {
   """Slug of the Document at this version (for URL building)"""
   documentSlug: String
 
+  """Slug of the creator of the Document at this version (for URL building)"""
+  documentCreatorSlug: String
+
   """When this version was created"""
   created: DateTime!
 
@@ -3995,7 +3998,7 @@ type DocumentType implements Node {
   processingStarted: DateTime
   processingFinished: DateTime
   """
-  The corpus that a link to this document leads through: corpusId, or without it any that the viewer may read. Null where the slug of the document means another one.
+  The corpus that a link to this document leads through: corpusId, or without it any that the viewer may read. The link names the creator of the document as well, because another document there can have the same slug.
   """
   linkCorpus(corpusId: ID): CorpusType
   memoryForCorpus: CorpusType
@@ -8010,7 +8013,14 @@ type Query {
   ogDocumentMetadata(userSlug: String!, documentSlug: String!): OGDocumentMetadataType
 
   """Public OG metadata for document in corpus - no auth required"""
-  ogDocumentInCorpusMetadata(userSlug: String!, corpusSlug: String!, documentSlug: String!): OGDocumentMetadataType
+  ogDocumentInCorpusMetadata(
+    userSlug: String!
+    corpusSlug: String!
+    documentSlug: String!
+
+    """Slug of the creator of the document, as in documentInCorpusBySlugs."""
+    documentCreatorSlug: String
+  ): OGDocumentMetadataType
 
   """Public OG metadata for discussion thread - no auth required"""
   ogThreadMetadata(userSlug: String!, corpusSlug: String!, threadId: String!): OGThreadMetadataType
@@ -8176,6 +8186,11 @@ type Query {
     Optional version number to resolve a specific historical version. When omitted, returns the current (latest) version.
     """
     versionNumber: Int
+
+    """
+    Slug of the creator of the document. userSlug is that of the corpus's creator, and several people can add documents with the same slug to a corpus. When omitted, returns the oldest of them that the viewer can read.
+    """
+    documentCreatorSlug: String
   ): DocumentType
   badges(offset: Int, before: String, after: String, first: Int, last: Int, badgeType: BadgesBadgeBadgeTypeChoices, isAutoAwarded: Boolean, name_Contains: String, name: String, corpusId: String): BadgeTypeConnection
   badge(

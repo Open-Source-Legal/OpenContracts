@@ -179,6 +179,11 @@ class CorpusVersionInfoType:
         description="Slug of the Document at this version (for URL building)",
         default=None,
     )
+    document_creator_slug: str | None = strawberry.field(
+        name="documentCreatorSlug",
+        description="Slug of the creator of the Document at this version (for URL building)",
+        default=None,
+    )
     created: datetime.datetime = strawberry.field(
         name="created", description="When this version was created", default=None
     )

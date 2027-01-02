@@ -84,7 +84,8 @@ class EnrichmentWriter:
         self._label_cache: dict[tuple[str, str], object] = {}
         # Target-document slugs, prefetched once per write() so mention links
         # can carry the canonical /d/ path without a per-mention query.
-        self._doc_slugs: dict[int, str | None] = {}
+        # The slugs of each target document and of its creator.
+        self._doc_slugs: dict[int, tuple[str | None, str | None]] = {}
         # Per-source-document PlasmaPDF layers (None = not a PDF / unavailable
         # → span fallback). Built lazily and kept for the run: resolutions
         # arrive grouped per document, and a layer is reused by every mention
@@ -347,10 +348,14 @@ class EnrichmentWriter:
         if res.target_document_id:
             # Canonical slug path — the only shape the frontend router serves
             # (any other form falls into the catch-all 404).
+            slug, creator_slug = self._doc_slugs.get(
+                res.target_document_id, (None, None)
+            )
             link_url = document_in_corpus_path(
                 corpus_creator_slug=self.corpus.creator.slug,
                 corpus_slug=self.corpus.slug,
-                document_slug=self._doc_slugs.get(res.target_document_id),
+                document_slug=slug,
+                document_creator_slug=creator_slug,
             )
 
         if projected is not None:
@@ -411,9 +416,12 @@ class EnrichmentWriter:
         rel_label = self._label(C.LABEL_RELATIONSHIP, RELATIONSHIP_LABEL)
 
         target_ids = {r.target_document_id for r in resolutions if r.target_document_id}
-        self._doc_slugs = dict(
-            Document.objects.filter(id__in=target_ids).values_list("id", "slug")
-        )
+        self._doc_slugs = {
+            pk: (slug, creator_slug)
+            for pk, slug, creator_slug in Document.objects.filter(
+                id__in=target_ids
+            ).values_list("id", "slug", "creator__slug")
+        }
         # Prefetch the AuthorityNamespace classification for every law-ref prefix
         # in one query so persist-time backfill (_ensure_corpus_reference) never
         # hits the DB per row.

@@ -224,10 +224,7 @@ test.describe("DocumentTableOfContents", () => {
     expect(ariaLabel).toContain("Parent Document");
   });
 
-  test("clicking document navigates (calls handler)", async ({
-    mount,
-    page,
-  }) => {
+  test("clicking document navigates to it", async ({ mount, page }) => {
     await mount(<DocumentTableOfContentsTestWrapper mockType="default" />);
 
     await page.waitForSelector('text="Parent Document"', {
@@ -238,8 +235,9 @@ test.describe("DocumentTableOfContents", () => {
     // the substring "Parent Document").
     await page.getByText("Parent Document", { exact: true }).click();
 
-    // Navigation would happen via React Router - we can't easily test the actual navigation
-    // but we can verify the click handler is called (no errors thrown)
+    await expect(page.getByTestId("router-location")).toHaveText(
+      "/d/test-user/test-corpus/parent-document?creator=bob"
+    );
   });
 
   test("max depth limit prevents infinite recursion with deep hierarchies", async ({

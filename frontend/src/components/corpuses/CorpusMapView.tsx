@@ -1,15 +1,13 @@
 import React, { useCallback, useMemo } from "react";
-import { useLazyQuery, useQuery, useReactiveVar } from "@apollo/client";
+import { useQuery, useReactiveVar } from "@apollo/client";
 import { useLocation, useNavigate } from "react-router-dom";
 import styled from "styled-components";
 import { ArrowLeft, Compass, MapPin } from "lucide-react";
 
 import { CorpusType } from "../../types/graphql-api";
 import { corpusMapPin } from "../../graphql/cache";
-import {
-  getDocumentUrl,
-  updateCorpusMapPinParam,
-} from "../../utils/navigationUtils";
+import { useNavigateToDocumentById } from "../../hooks/useNavigateToDocumentById";
+import { updateCorpusMapPinParam } from "../../utils/navigationUtils";
 import { pluralizePlaces } from "../../utils/formatters";
 import { AnnotationMap } from "../maps/AnnotationMap";
 import { GeographicAnnotationPin } from "../maps/types";
@@ -19,11 +17,6 @@ import {
   GetGeographicAnnotationsForCorpusInput,
   GetGeographicAnnotationsForCorpusOutput,
 } from "../../graphql/queries/geographicAnnotations";
-import {
-  GET_DOCUMENT_BY_ID_FOR_REDIRECT,
-  GetDocumentByIdForRedirectInput,
-  GetDocumentByIdForRedirectOutput,
-} from "../../graphql/queries";
 import { OS_LEGAL_COLORS } from "../../assets/configurations/osLegalStyles";
 import { CORPUS_BREAKPOINTS, CORPUS_RADII } from "./styles/corpusDesignTokens";
 import {
@@ -134,9 +127,9 @@ export interface CorpusMapViewProps {
  * extra round-trip.
  *
  * Permissions: `geographicAnnotationsForCorpus` already filters to documents
- * visible to the user under MIN(document, corpus) server-side, and the
- * sample-document links resolve through the permission-filtered `document(id:)`
- * resolver — the pin panel can only reveal corpus documents the user may see.
+ * visible to the user in this corpus server-side, and the sample-document links
+ * resolve through the permission-filtered `document(id:, corpusId:)` resolver —
+ * the pin panel can only reveal corpus documents the user may see.
  */
 export const CorpusMapView: React.FC<CorpusMapViewProps> = ({
   corpus,
@@ -169,34 +162,20 @@ export const CorpusMapView: React.FC<CorpusMapViewProps> = ({
   );
 
   // A pin carries only its sample documents' Relay global ids. Resolve one to
-  // its canonical slug URL on demand (the lookup is permission-filtered) and
-  // navigate — mirrors DiscoverMapPanel's id→URL fallback.
-  const [resolveDocumentById] = useLazyQuery<
-    GetDocumentByIdForRedirectOutput,
-    GetDocumentByIdForRedirectInput
-  >(GET_DOCUMENT_BY_ID_FOR_REDIRECT, { fetchPolicy: "cache-first" });
+  // its URL in this corpus on demand (the lookup is permission-filtered).
+  const navigateToDocument = useNavigateToDocumentById();
 
   const handleSelectDocument = useCallback(
     async (documentId: string) => {
       try {
-        const { data: docData } = await resolveDocumentById({
-          variables: { id: documentId },
-        });
-        const resolvedDoc = docData?.document;
-        if (!resolvedDoc) {
-          return;
-        }
-        const url = getDocumentUrl(resolvedDoc);
-        if (url !== "#") {
-          navigate(url);
-        }
+        await navigateToDocument(documentId, corpus.id);
       } catch (err) {
         // A network/GraphQL failure shouldn't become an unhandled rejection —
         // the click simply doesn't navigate.
         console.error("Failed to resolve document for map navigation:", err);
       }
     },
-    [navigate, resolveDocumentById]
+    [corpus.id, navigateToDocument]
   );
 
   // Reflect the selected place into the URL so the map is shareable and

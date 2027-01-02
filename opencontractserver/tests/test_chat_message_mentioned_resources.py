@@ -329,7 +329,7 @@ class CorpusOfAMentionTests(TestCase):
             )
             return data["chatMessage"]["mentionedResources"]
 
-        inside = f"/d/partner/{corpus.slug}/{document.slug}"
+        inside = f"/d/partner/{corpus.slug}/{document.slug}?creator=partner"
         for reader in (partner, associate):
             with self.subTest(reader=reader.username):
                 self.assertEqual(

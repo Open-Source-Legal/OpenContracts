@@ -72,11 +72,11 @@ describe("buildMentionLink", () => {
   );
 
   it.each([
-    ["document", "Lease", "/d/partner/acme-v-beta/lease"],
+    ["document", "Lease", "/d/partner/acme-v-beta/lease?creator=associate"],
     [
       "annotation",
       '"Rent is due" (Clause)',
-      "/d/partner/acme-v-beta/lease?ann=ann-1&structural=true",
+      "/d/partner/acme-v-beta/lease?creator=associate&ann=ann-1&structural=true",
     ],
     ["agent", "@agent:helper", "/c/corpus-acme/acme-v-beta/agents/helper"],
   ] as const)(
@@ -193,6 +193,25 @@ describe("the way a mention leads", () => {
       const href = `/d/associate/lease${rest}`;
       expect(follow(href, [{ ...document, link: href }])).toBe(inCorpus + rest);
     }
+  });
+
+  it("names the document that the server names, also when the link names none", () => {
+    const named = { ...document, url: `${inCorpus}?creator=associate` };
+    for (const [query, expected] of [
+      ["", "?creator=associate"],
+      ["?ann=7&v=2", "?ann=7&v=2&creator=associate"],
+      ["?creator=associate&ann=7", "?creator=associate&ann=7"],
+      // The corpus stays hidden from this reader, so the path names the creator.
+      ["?creator=somebody&ann=7#page-3", "?creator=associate&ann=7#page-3"],
+    ]) {
+      const href = `/d/partner/acme-v-beta/lease${query}`;
+      expect(follow(href, [{ ...named, link: href }])).toBe(
+        inCorpus + expected
+      );
+    }
+    const href = `${inCorpus}?creator=associate&ann=7`;
+    const alone = { ...document, url: "/d/associate/lease", link: href };
+    expect(follow(href, [alone])).toBe("/d/associate/lease?ann=7");
   });
 
   it("keeps two documents with the same slug apart", () => {

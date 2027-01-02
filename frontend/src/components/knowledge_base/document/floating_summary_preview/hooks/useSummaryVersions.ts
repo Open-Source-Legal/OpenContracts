@@ -78,7 +78,7 @@ export function useSummaryVersions(
   const revertToVersion = useCallback(
     async (version: number) => {
       // Find the version to revert to
-      const targetVersion = data?.document.summaryRevisions.find(
+      const targetVersion = data?.document?.summaryRevisions.find(
         (rev) => rev.version === version
       );
 
@@ -96,13 +96,13 @@ export function useSummaryVersions(
   );
 
   return {
-    versions: data?.document.summaryRevisions
+    versions: data?.document?.summaryRevisions
       ? [...data.document.summaryRevisions].sort(
           (a, b) => b.version - a.version
         )
       : [],
-    currentVersion: data?.document.currentSummaryVersion || null,
-    currentContent: data?.document.summaryContent || "",
+    currentVersion: data?.document?.currentSummaryVersion || null,
+    currentContent: data?.document?.summaryContent || "",
     loading: loading || updating,
     error,
     updateSummary,

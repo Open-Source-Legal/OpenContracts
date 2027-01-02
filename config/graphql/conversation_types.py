@@ -65,6 +65,7 @@ from opencontractserver.llms.agents.mention_extractor import (
 )
 from opencontractserver.notifications.models import Notification
 from opencontractserver.shared.services.base import BaseService
+from opencontractserver.utils.frontend_paths import document_url
 from opencontractserver.utils.ids import to_global_id
 
 logger = logging.getLogger(__name__)
@@ -87,8 +88,9 @@ def resolve_mentions_for_user(
 
     The number of queries does not depend on the number of mentions. Several
     creators can use the same slug, so rows are grouped by slug and the creator in
-    the link picks one of them. A text pattern (``@corpus:slug``) names no creator
-    and gets the oldest row.
+    the link picks one of them. A link into a corpus can name the creator of the
+    document as well (``DocumentAddressService.opened_by``). A text pattern
+    (``@corpus:slug``) names no creator and gets the oldest row.
     """
     from opencontractserver.agents.services import AgentConfigurationService
     from opencontractserver.annotations.models import Annotation
@@ -175,7 +177,7 @@ def resolve_mentions_for_user(
 
     # Documents by the corpus in their link, and the way to the others.
     addresses = {
-        (corpus.pk, m.slug)
+        (corpus.pk, m.slug, m.document_creator_slug)
         for m in mentions
         if m.type == "document"
         and m.slug
@@ -198,11 +200,6 @@ def resolve_mentions_for_user(
             ),
         ),
     )
-
-    def document_url(document: Any, corpus: Any) -> str:
-        if corpus is None:
-            return f"/d/{document.creator.slug}/{document.slug}"
-        return f"/d/{corpus.creator.slug}/{corpus.slug}/{document.slug}"
 
     # ------------------------------------------------------------------
     # 3. Build the resolved list using only dict lookups.
@@ -234,7 +231,7 @@ def resolve_mentions_for_user(
                 if mention.corpus_slug:
                     corpus = corpus_of_mention(mention, mention.corpus_slug)
                     document = corpus and documents_by_address.get(
-                        (corpus.pk, mention.slug)
+                        (corpus.pk, mention.slug, mention.document_creator_slug)
                     )
                 else:
                     document = standalone(mention)
@@ -259,7 +256,7 @@ def resolve_mentions_for_user(
                         id=document.id,
                         slug=document.slug,
                         title=document.title,
-                        url=document_url(document, corpus),
+                        url=document_url(document, corpus) or mention.url,
                         link=mention.url,
                         corpus=corpus_resource,
                     )
@@ -288,7 +285,8 @@ def resolve_mentions_for_user(
                             id=doc.id,
                             slug=doc.slug,
                             title=doc.title,
-                            url=document_url(doc, corpus_by_document.get(doc.pk)),
+                            url=document_url(doc, corpus_by_document.get(doc.pk))
+                            or mention.url,
                         ),
                     )
                 )

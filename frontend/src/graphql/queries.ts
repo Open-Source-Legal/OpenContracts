@@ -333,6 +333,7 @@ export interface CollectionOverviewDocNode {
   description?: string | null;
   pageCount?: number | null;
   fileType?: string | null;
+  creator?: { id: string; slug?: string | null } | null;
 }
 
 export interface GetCorpusCollectionDocsInput {
@@ -368,6 +369,10 @@ export const GET_CORPUS_COLLECTION_DOCS = gql`
           description
           pageCount
           fileType
+          creator {
+            id
+            slug
+          }
         }
       }
     }
@@ -654,6 +659,7 @@ export const RESOLVE_DOCUMENT_IN_CORPUS_BY_SLUGS_FULL = gql`
     $corpusSlug: String!
     $documentSlug: String!
     $versionNumber: Int
+    $documentCreatorSlug: String
   ) {
     corpusBySlugs(userSlug: $userSlug, corpusSlug: $corpusSlug) {
       id
@@ -677,6 +683,7 @@ export const RESOLVE_DOCUMENT_IN_CORPUS_BY_SLUGS_FULL = gql`
       corpusSlug: $corpusSlug
       documentSlug: $documentSlug
       versionNumber: $versionNumber
+      documentCreatorSlug: $documentCreatorSlug
     ) {
       id
       slug
@@ -705,6 +712,7 @@ export const GET_CORPUS_VERSIONS = gql`
         versionNumber
         documentId
         documentSlug
+        documentCreatorSlug
         created
         isCurrent
       }
@@ -1172,6 +1180,7 @@ export interface CorpusReferenceRow {
     id: string;
     title?: string | null;
     slug?: string | null;
+    creator?: { slug?: string | null } | null;
   } | null;
   targetCorpus?: {
     slug?: string | null;
@@ -1220,6 +1229,9 @@ export const GET_CORPUS_REFERENCES_FOR_DOCUMENT = gql`
             id
             title
             slug
+            creator {
+              slug
+            }
           }
           targetCorpus {
             slug
@@ -5969,9 +5981,10 @@ export interface GetCorpusByIdForRedirectOutput {
   } | null;
 }
 
+// With ``corpusId`` also a document that the viewer can read only in that corpus.
 export const GET_DOCUMENT_BY_ID_FOR_REDIRECT = gql`
-  query GetDocumentByIdForRedirect($id: ID!) {
-    document(id: $id) {
+  query GetDocumentByIdForRedirect($id: ID!, $corpusId: ID) {
+    document(id: $id, corpusId: $corpusId) {
       id
       slug
       title
@@ -5981,12 +5994,21 @@ export const GET_DOCUMENT_BY_ID_FOR_REDIRECT = gql`
         username
         email
       }
+      linkCorpus(corpusId: $corpusId) {
+        id
+        slug
+        creator {
+          id
+          slug
+        }
+      }
     }
   }
 `;
 
 export interface GetDocumentByIdForRedirectInput {
   id: string;
+  corpusId?: string;
 }
 
 export interface GetDocumentByIdForRedirectOutput {
@@ -6000,6 +6022,12 @@ export interface GetDocumentByIdForRedirectOutput {
       username: string;
       email: string;
     };
+    /** The corpus to open it in. */
+    linkCorpus?: {
+      id: string;
+      slug: string;
+      creator: { id: string; slug: string };
+    } | null;
   } | null;
 }
 
@@ -7285,8 +7313,8 @@ export const GET_DOCUMENT_RELATIONSHIPS = gql`
 
 // Lightweight query for TOC - gets all documents in a corpus with minimal fields.
 // Intentionally omits `icon` (the TOC renders an icon derived from `fileType`
-// on the frontend) and `creator` (unused). Dropping these avoids one file-URL
-// resolver call per document plus an extra join on every page load.
+// on the frontend), which avoids one file-URL resolver call per document on every
+// page load. `creator` is there for the links, which name whose document they mean.
 export interface GetCorpusDocumentsForTocInput {
   corpusId: string;
   first?: number;
@@ -7299,6 +7327,7 @@ export interface CorpusDocumentForToc {
   description: string | null;
   slug: string;
   fileType: string | null;
+  creator?: { id: string; slug?: string | null } | null;
 }
 
 export interface GetCorpusDocumentsForTocOutput {
@@ -7334,6 +7363,10 @@ export const GET_CORPUS_DOCUMENTS_FOR_TOC = gql`
           description
           slug
           fileType
+          creator {
+            id
+            slug
+          }
         }
       }
       totalCount

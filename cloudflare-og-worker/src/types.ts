@@ -32,6 +32,8 @@ export interface ParsedRoute {
   userSlug: string;
   corpusSlug?: string;
   documentSlug?: string;
+  /** Who a document in a corpus is by, if the link says so (`?creator=`). */
+  documentCreatorSlug?: string;
   extractId?: string;
   threadId?: string;
 }

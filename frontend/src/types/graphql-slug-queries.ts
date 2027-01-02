@@ -122,4 +122,5 @@ export interface ResolveDocumentInCorpusFullVariables {
   corpusSlug: string;
   documentSlug: string;
   versionNumber?: number | null;
+  documentCreatorSlug?: string | null;
 }

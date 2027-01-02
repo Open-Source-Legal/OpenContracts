@@ -78,6 +78,8 @@ interface DocumentAnnotationIndexProps {
   documentId: string;
   /** Document slug for canonical URL navigation */
   documentSlug?: string;
+  /** Slug of its creator, which a link into the corpus names as well */
+  documentCreatorSlug?: string | null;
   /** Optional corpus ID for scoping */
   corpusId?: string;
   /** Maximum tree depth */
@@ -412,6 +414,7 @@ export const DocumentAnnotationIndex: React.FC<
 > = ({
   documentId,
   documentSlug,
+  documentCreatorSlug,
   corpusId,
   maxDepth = DOCUMENT_ANNOTATION_INDEX_MAX_DEPTH,
   embedded = false,
@@ -644,10 +647,15 @@ export const DocumentAnnotationIndex: React.FC<
       // Corpus-level TOC — navigate to the document page with annotation selected
       const corpus = openedCorpus();
       navigateToRelationshipDocument(
-        { id: documentId, title: node.title, slug: documentSlug },
+        {
+          id: documentId,
+          title: node.title,
+          slug: documentSlug,
+          creator: { slug: documentCreatorSlug },
+        },
         corpus,
         navigate,
-        window.location.pathname,
+        window.location.pathname + window.location.search,
         { annotationIds: [node.id] }
       );
     }

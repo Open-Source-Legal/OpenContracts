@@ -187,6 +187,13 @@ describe("buildCanonicalUrl", () => {
     );
   });
 
+  it("builds document in corpus URL that names the document's creator", () => {
+    const route = parseRoute("/d/john/legal/doc1", "?creator=jane&v=2");
+    expect(buildCanonicalUrl(route!, baseUrl)).toBe(
+      "https://contracts.example.com/d/john/legal/doc1?creator=jane"
+    );
+  });
+
   it("builds thread URL", () => {
     const route = {
       type: "thread" as const,

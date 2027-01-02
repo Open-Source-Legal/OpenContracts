@@ -184,8 +184,10 @@ export const DocumentModals: React.FC<DocumentModalsProps> = ({
         onSuccess={(newCorpusId, newCorpus) => {
           // Navigate with corpus context using proper SPA navigation
           if (combinedDocumentData && newCorpus) {
+            // The corpus got a copy, which belongs to whoever added it. So this
+            // does not name the creator of the document that is open.
             const url = getDocumentUrl(
-              combinedDocumentData as Parameters<typeof getDocumentUrl>[0],
+              { slug: combinedDocumentData.slug },
               newCorpus
             );
             if (url !== "#") {
