@@ -503,11 +503,13 @@ def _mutate_UpdatePipelineSettingsMutation(
 
     user = info.context.user
 
-    allowed = PipelineSettingsService.for_change(user, to="update pipeline settings")
-    if allowed.value is None:
-        return payload_cls(ok=False, message=allowed.error, pipeline_settings=None)
-
     try:
+        allowed = PipelineSettingsService.for_change(
+            user, to="update pipeline settings"
+        )
+        if allowed.value is None:
+            return payload_cls(ok=False, message=allowed.error, pipeline_settings=None)
+
         settings_instance = allowed.value
         registry = get_registry()
 
@@ -1126,11 +1128,11 @@ def _mutate_ResetPipelineSettingsMutation(payload_cls, root, info):
 
     user = info.context.user
 
-    allowed = PipelineSettingsService.for_change(user, to="reset pipeline settings")
-    if allowed.value is None:
-        return payload_cls(ok=False, message=allowed.error, pipeline_settings=None)
-
     try:
+        allowed = PipelineSettingsService.for_change(user, to="reset pipeline settings")
+        if allowed.value is None:
+            return payload_cls(ok=False, message=allowed.error, pipeline_settings=None)
+
         settings_instance = allowed.value
 
         for field, value in singleton_defaults().items():
@@ -1187,23 +1189,25 @@ def _mutate_UpdateComponentSecretsMutation(
 
     user = info.context.user
 
-    allowed = PipelineSettingsService.for_change(user, to="update component secrets")
-    if allowed.value is None:
-        return payload_cls(
-            ok=False, message=allowed.error, components_with_secrets=None
-        )
-
-    # Validate component path
-    error = validate_component_path(component_path)
-    if error:
-        return payload_cls(ok=False, message=error, components_with_secrets=None)
-
-    # Validate secrets structure
-    error = validate_secrets_input(secrets)
-    if error:
-        return payload_cls(ok=False, message=error, components_with_secrets=None)
-
     try:
+        allowed = PipelineSettingsService.for_change(
+            user, to="update component secrets"
+        )
+        if allowed.value is None:
+            return payload_cls(
+                ok=False, message=allowed.error, components_with_secrets=None
+            )
+
+        # Validate component path
+        error = validate_component_path(component_path)
+        if error:
+            return payload_cls(ok=False, message=error, components_with_secrets=None)
+
+        # Validate secrets structure
+        error = validate_secrets_input(secrets)
+        if error:
+            return payload_cls(ok=False, message=error, components_with_secrets=None)
+
         settings_instance = allowed.value
 
         if merge:
@@ -1299,15 +1303,15 @@ def _mutate_DeleteComponentSecretsMutation(payload_cls, root, info, component_pa
 
     user = info.context.user
 
-    allowed = PipelineSettingsService.for_change(
-        user, to="delete component secrets", action=PermissionTypes.DELETE
-    )
-    if allowed.value is None:
-        return payload_cls(
-            ok=False, message=allowed.error, components_with_secrets=None
-        )
-
     try:
+        allowed = PipelineSettingsService.for_change(
+            user, to="delete component secrets", action=PermissionTypes.DELETE
+        )
+        if allowed.value is None:
+            return payload_cls(
+                ok=False, message=allowed.error, components_with_secrets=None
+            )
+
         settings_instance = allowed.value
         settings_instance.delete_component_secrets(component_path)
         settings_instance.modified_by = user
@@ -1371,68 +1375,68 @@ def _mutate_UpdateToolSecretsMutation(
 
     user = info.context.user
 
-    allowed = PipelineSettingsService.for_change(user, to="update tool secrets")
-    if allowed.value is None:
-        return payload_cls(ok=False, message=allowed.error, tools_with_secrets=None)
+    try:
+        allowed = PipelineSettingsService.for_change(user, to="update tool secrets")
+        if allowed.value is None:
+            return payload_cls(ok=False, message=allowed.error, tools_with_secrets=None)
 
-    # Validate tool key format
-    if not tool_key or not tool_key.startswith(TOOL_SETTINGS_PREFIX):
-        return payload_cls(
-            ok=False,
-            message=f"Tool key must start with '{TOOL_SETTINGS_PREFIX}'.",
-            tools_with_secrets=None,
-        )
-
-    # Validate key length and characters
-    if len(tool_key) > MAX_COMPONENT_PATH_LENGTH:
-        return payload_cls(
-            ok=False,
-            message=f"Tool key exceeds maximum length of {MAX_COMPONENT_PATH_LENGTH}.",
-            tools_with_secrets=None,
-        )
-
-    if not secrets and not settings:
-        return payload_cls(
-            ok=False,
-            message="At least one of 'secrets' or 'settings' must be provided.",
-            tools_with_secrets=None,
-        )
-
-    # Validate secrets structure
-    if secrets is not None:
-        error = validate_secrets_input(secrets)
-        if error:
-            return payload_cls(ok=False, message=error, tools_with_secrets=None)
-
-    # Validate settings structure
-    if settings is not None and not isinstance(settings, dict):
-        return payload_cls(
-            ok=False,
-            message="settings must be a dictionary.",
-            tools_with_secrets=None,
-        )
-
-    # Validate provider value for web_search tool
-    if settings and "provider" in settings:
-        from opencontractserver.constants.web_search import (
-            SUPPORTED_PROVIDERS,
-            WEB_SEARCH_SETTINGS_KEY,
-        )
-
-        if (
-            tool_key == WEB_SEARCH_SETTINGS_KEY
-            and settings["provider"] not in SUPPORTED_PROVIDERS
-        ):
+        # Validate tool key format
+        if not tool_key or not tool_key.startswith(TOOL_SETTINGS_PREFIX):
             return payload_cls(
                 ok=False,
-                message=(
-                    f"Unsupported provider '{settings['provider']}'. "
-                    f"Supported: {', '.join(sorted(SUPPORTED_PROVIDERS))}."
-                ),
+                message=f"Tool key must start with '{TOOL_SETTINGS_PREFIX}'.",
                 tools_with_secrets=None,
             )
 
-    try:
+        # Validate key length and characters
+        if len(tool_key) > MAX_COMPONENT_PATH_LENGTH:
+            return payload_cls(
+                ok=False,
+                message=f"Tool key exceeds maximum length of {MAX_COMPONENT_PATH_LENGTH}.",
+                tools_with_secrets=None,
+            )
+
+        if not secrets and not settings:
+            return payload_cls(
+                ok=False,
+                message="At least one of 'secrets' or 'settings' must be provided.",
+                tools_with_secrets=None,
+            )
+
+        # Validate secrets structure
+        if secrets is not None:
+            error = validate_secrets_input(secrets)
+            if error:
+                return payload_cls(ok=False, message=error, tools_with_secrets=None)
+
+        # Validate settings structure
+        if settings is not None and not isinstance(settings, dict):
+            return payload_cls(
+                ok=False,
+                message="settings must be a dictionary.",
+                tools_with_secrets=None,
+            )
+
+        # Validate provider value for web_search tool
+        if settings and "provider" in settings:
+            from opencontractserver.constants.web_search import (
+                SUPPORTED_PROVIDERS,
+                WEB_SEARCH_SETTINGS_KEY,
+            )
+
+            if (
+                tool_key == WEB_SEARCH_SETTINGS_KEY
+                and settings["provider"] not in SUPPORTED_PROVIDERS
+            ):
+                return payload_cls(
+                    ok=False,
+                    message=(
+                        f"Unsupported provider '{settings['provider']}'. "
+                        f"Supported: {', '.join(sorted(SUPPORTED_PROVIDERS))}."
+                    ),
+                    tools_with_secrets=None,
+                )
+
         ps = allowed.value
 
         if not merge:
@@ -1534,20 +1538,20 @@ def _mutate_DeleteToolSecretsMutation(payload_cls, root, info, tool_key):
 
     user = info.context.user
 
-    allowed = PipelineSettingsService.for_change(
-        user, to="delete tool secrets", action=PermissionTypes.DELETE
-    )
-    if allowed.value is None:
-        return payload_cls(ok=False, message=allowed.error, tools_with_secrets=None)
-
-    if not tool_key or not tool_key.startswith(TOOL_SETTINGS_PREFIX):
-        return payload_cls(
-            ok=False,
-            message=f"Tool key must start with '{TOOL_SETTINGS_PREFIX}'.",
-            tools_with_secrets=None,
-        )
-
     try:
+        allowed = PipelineSettingsService.for_change(
+            user, to="delete tool secrets", action=PermissionTypes.DELETE
+        )
+        if allowed.value is None:
+            return payload_cls(ok=False, message=allowed.error, tools_with_secrets=None)
+
+        if not tool_key or not tool_key.startswith(TOOL_SETTINGS_PREFIX):
+            return payload_cls(
+                ok=False,
+                message=f"Tool key must start with '{TOOL_SETTINGS_PREFIX}'.",
+                tools_with_secrets=None,
+            )
+
         ps = allowed.value
         ps.delete_tool_settings(tool_key)
         ps.modified_by = user

@@ -80,8 +80,8 @@ class CorpusSerializer(serializers.ModelSerializer):
         """A public corpus shows its label set, so that takes more than READ."""
         corpus = self.instance
         if corpus is not None and corpus.is_public:
-            request = self.context["request"]
-            error = CorpusVisibilityService.label_set_error(request.user, corpus, value)
+            user = self.context["user"]
+            error = CorpusVisibilityService.label_set_error(user, corpus, value)
             if error:
                 raise serializers.ValidationError(error)
         return value
@@ -96,8 +96,12 @@ class CorpusSerializer(serializers.ModelSerializer):
 
     def validate_preferred_embedder(self, value: str | None) -> str | None:
         """Another embedder has to be enabled. The one that the corpus has can stay."""
-        if value != getattr(self.instance, "preferred_embedder", None):
-            if error := CorpusService.embedder_error(value):
+        corpus = self.instance
+        if value != getattr(corpus, "preferred_embedder", None):
+            error = CorpusService.embedder_error(value)
+            if not error and corpus is not None:
+                error = CorpusService.assert_embedder_change_allowed(corpus, value)
+            if error:
                 raise serializers.ValidationError(error)
         return value
 
@@ -271,7 +275,7 @@ class AnnotationSerializer(serializers.ModelSerializer):
         row = self.instance
         if row is not None and row.annotation_label_id == value.pk:
             return value
-        user, corpus = self.context["request"].user, row.corpus if row else None
+        user, corpus = self.context["user"], row.corpus if row else None
         if not CorpusLabelService.can_use(user, corpus, value.pk):
             raise serializers.ValidationError(REFERENCE_NOT_FOUND)
         return value

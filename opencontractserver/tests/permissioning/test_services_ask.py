@@ -3,6 +3,7 @@
 from typing import Any
 from unittest.mock import patch
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from rest_framework.serializers import ValidationError
@@ -11,15 +12,20 @@ from config.graphql.serializers import CorpusSerializer
 from opencontractserver.annotations.models import AuthorityFrontier, LabelSet
 from opencontractserver.corpuses.models import Corpus, CorpusCategory
 from opencontractserver.corpuses.services import CorpusCategoryService
-from opencontractserver.documents.models import IngestionSource
+from opencontractserver.documents.models import Document, IngestionSource
 from opencontractserver.documents.services import IngestionSourceService
 from opencontractserver.enrichment.services.authority_permissions import DENIED
 from opencontractserver.enrichment.services.enrichment_runs import EnrichmentRunService
 from opencontractserver.extracts.models import Column, Fieldset
 from opencontractserver.extracts.services import ExtractService
+from opencontractserver.shared.access_events import set_public
 from opencontractserver.shared.services.records import RecordService
+from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.users.models import UserExport
 from opencontractserver.users.services.exports import UserExportService
+from opencontractserver.utils.permissioning import (
+    set_permissions_for_obj_to_user as grant,
+)
 
 User = get_user_model()
 DISCOVER = "opencontractserver.tasks.corpus_tasks.discover_selected_authorities.delay"
@@ -53,6 +59,29 @@ class ServicesAskTests(TestCase):
         own = LabelSet.objects.create(title="Own", creator=self.owner)
         changed = self.change_corpus(title="Leases", label_set=own.pk)
         self.assertEqual((changed.title, changed.label_set), ("Leases", own))
+
+    def test_a_public_corpus_gets_no_private_label_set(self):
+        """That takes more than READ, and the serializer has to know who asks."""
+        private = LabelSet.objects.create(title="Shared", creator=self.other)
+        grant(self.owner, private, [PermissionTypes.READ])
+        set_public(Corpus.objects.filter(pk=self.corpus.pk), True)
+        with self.assertRaises(ValidationError):
+            self.change_corpus(label_set=private.pk)
+        own = LabelSet.objects.create(title="Own", creator=self.owner)
+        self.assertEqual(self.change_corpus(label_set=own.pk).label_set, own)
+
+    def test_a_corpus_with_documents_keeps_its_embedder(self):
+        embedder = settings.DEFAULT_EMBEDDER
+        self.assertEqual(
+            self.change_corpus(preferred_embedder=embedder).preferred_embedder, embedder
+        )
+        self.corpus.add_document(
+            document=Document.objects.create(title="Lease", creator=self.owner),
+            user=self.owner,
+        )
+        self.change_corpus(preferred_embedder=embedder)
+        with self.assertRaises(ValidationError):
+            self.change_corpus(preferred_embedder=None)
 
     def test_only_administrators_change_a_category(self):
         category = CorpusCategory.objects.create(name="Tax", creator=self.admin)

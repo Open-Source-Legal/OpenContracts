@@ -32,7 +32,7 @@ class RecordService(BaseService):
     def create(cls, user: Any, serializer: Any, data: dict[str, Any]) -> Any:
         """A new row of ``user``, who gets the rights to it."""
         cls._check_references(user, serializer, data)
-        checked = serializer(data={**data, "creator": user.pk})
+        checked = serializer(data={**data, "creator": user.pk}, context={"user": user})
         checked.is_valid(raise_exception=True)
         row = checked.save()
         set_permissions_for_obj_to_user(user, row, [PermissionTypes.CRUD], is_new=True)
@@ -46,8 +46,6 @@ class RecordService(BaseService):
         pk: Any,
         serializer: Any,
         data: dict[str, Any],
-        *,
-        serializer_context: dict[str, Any] | None = None,
     ) -> Any:
         """Change a row. It stays with whoever made it: UPDATE makes nobody its owner."""
         cls._check_references(user, serializer, data)
@@ -73,9 +71,7 @@ class RecordService(BaseService):
             )
             if refusal:
                 raise PermissionError(refusal)
-            checked = serializer(
-                row, data=kept, partial=True, context=serializer_context or {}
-            )
+            checked = serializer(row, data=kept, partial=True, context={"user": user})
             checked.is_valid(raise_exception=True)
             return checked.save()
 

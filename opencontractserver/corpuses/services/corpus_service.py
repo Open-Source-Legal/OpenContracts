@@ -730,7 +730,7 @@ class CorpusService(BaseService):
     def assert_embedder_change_allowed(
         cls,
         corpus: Corpus,
-        new_embedder: str,
+        new_embedder: str | None,
     ) -> str:
         """Return ``""`` when changing ``preferred_embedder`` is allowed.
 
