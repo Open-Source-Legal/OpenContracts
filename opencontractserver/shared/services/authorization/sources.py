@@ -21,16 +21,16 @@ from .standard import authorized_rows, readable, readable_rows
 _CORPUS_OF_CELL = "column__fieldset__corpus"
 
 
-def analyses_by_own_rights(user, action=P.READ):
+def analyses_by_own_rights(user):
     """Not asked here is their corpus, as ``analysis_details`` does."""
-    return authorized_rows(Analysis, user, action)
+    return readable_rows(Analysis, user)
 
 
-def extracts_by_own_rights(user, action=P.READ):
+def extracts_by_own_rights(user):
     """Not asked here is their corpus, as ``extract_details`` does."""
     if getattr(user, "is_anonymous", True):
         return Extract.objects.none()
-    return authorized_rows(Extract, user, action)
+    return readable_rows(Extract, user)
 
 
 def source_details(rows, user, corpus_field, corpus_id=None):

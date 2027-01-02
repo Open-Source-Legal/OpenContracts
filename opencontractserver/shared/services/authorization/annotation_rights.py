@@ -18,6 +18,7 @@ from . import ethical_walls, not_found, opened
 from .actions import INHERITED
 from .corpuses import covered_paths
 from .parents import BY_ID, row_by_id
+from .roles import site_admin
 from .rules import (
     ADMINISTRATOR,
     AUTHOR,
@@ -58,17 +59,28 @@ class _SharedOutput(Rule):
 
     def allows(self, user, row, action):
         pk = row.structural_set_id
-        if pk is None or not ethical_walls.applies(user, Document, action):
-            return True
-        memo = request_memo("shared output behind walls")
-        key = (user.pk, pk, action)
-        if key not in memo:
-            walled = ethical_walls.walled_rows(Document, user, action)
-            memo[key] = walled.filter(structural_annotation_set=pk).exists()
-        return not memo[key]
+        return pk is None or not self._behind_walls({pk}, user, action)[pk]
 
     def facts(self):
         return frozenset({"structural_set_id"})
+
+    def prepare(self, rows, user):
+        sets = {row.structural_set_id for row in rows} - {None}
+        if sets and site_admin(user):  # Nobody else corrects it.
+            for action in INHERITED:
+                self._behind_walls(sets, user, action)
+
+    def _behind_walls(self, sets, user, action):
+        """Whether a wall is around a document with one of ``sets``, by its ID."""
+        if not ethical_walls.applies(user, Document, action):
+            return dict.fromkeys(sets, False)
+        memo = request_memo("shared output behind walls")
+        if new := {pk for pk in sets if (user.pk, pk, action) not in memo}:
+            walled = ethical_walls.walled_rows(Document, user, action)
+            walled = walled.filter(structural_annotation_set__in=new)
+            found = set(walled.values_list("structural_annotation_set_id", flat=True))
+            memo.update({(user.pk, pk, action): pk in found for pk in new})
+        return {pk: memo[user.pk, pk, action] for pk in sets}
 
 
 _BOTH_PARENTS = Via("document", parents=BY_ID) & via_any("corpus", parents=BY_ID)

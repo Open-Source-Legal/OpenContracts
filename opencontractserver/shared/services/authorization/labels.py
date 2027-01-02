@@ -109,7 +109,7 @@ class _InUse(Rule):
 
 
 # What somebody may do with a label set, READ included.
-RIGHTS = OWN_RIGHTS | For(FOLLOWS_CORPUS, Via("corpus") & _InUse(), NOBODY)
+RIGHTS = OWN_RIGHTS | For(FOLLOWS_CORPUS, _InUse() & Via("corpus"), NOBODY)
 
 
 def label_sets(user, action):
