@@ -141,38 +141,10 @@ mutation {
 }
 ```
 
-**Implementation** (`config/graphql/voting_mutations.py:27-122`):
-
-```python
-@staticmethod
-@graphql_ratelimit(rate=RateLimits.VOTE)
-def mutate(root, info, message_id, vote_type):
-    user = info.context.user
-    message = ChatMessage.objects.get(id=message_id)
-
-    # Prevent self-voting
-    if message.creator == user:
-        return VoteMessageMutation(
-            ok=False,
-            message="Cannot vote on your own message"
-        )
-
-    # Create or update vote
-    vote, created = MessageVote.objects.update_or_create(
-        message=message,
-        creator=user,
-        defaults={"vote_type": vote_type}
-    )
-
-    # Vote counts updated automatically via signals
-    # Reputation updated automatically via signals
-
-    return VoteMessageMutation(
-        ok=True,
-        message="Vote recorded",
-        obj=message
-    )
-```
+**Implementation**: `DiscussionVoteService.vote_on_message`
+(`opencontractserver/conversations/services/votes.py`) checks that the user can read the
+message and did not write it, saves or changes the vote, and returns the message with its
+new counts.
 
 ### 2. Vote Count Update (Automatic)
 
@@ -343,30 +315,8 @@ mutation {
 }
 ```
 
-**Implementation** (`voting_mutations.py:125-187`):
-
-```python
-@staticmethod
-@graphql_ratelimit(rate=RateLimits.VOTE)
-def mutate(root, info, message_id):
-    user = info.context.user
-    message = ChatMessage.objects.get(id=message_id)
-
-    try:
-        vote = MessageVote.objects.get(message=message, creator=user)
-        vote.delete()  # Triggers signal to update counts
-
-        return RemoveVoteMutation(
-            ok=True,
-            message="Vote removed",
-            obj=message
-        )
-    except MessageVote.DoesNotExist:
-        return RemoveVoteMutation(
-            ok=False,
-            message="No vote to remove"
-        )
-```
+**Implementation**: `DiscussionVoteService.take_back_from_message`. Without a vote to
+remove, `ok` is still true and nothing changes.
 
 ### 4. Rate Limiting
 
