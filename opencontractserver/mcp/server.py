@@ -497,13 +497,18 @@ class URIParser:
     # segments, so the two forms cannot be confused.
     CORPUS_ADDRESS_PATTERN = rf"(?:{SLUG_PATTERN}/)?{SLUG_PATTERN}"
 
+    # ``{document_creator_slug}:{document_slug}`` or a bare document slug (see
+    # ``parse_document_address``).
+    DOCUMENT_ADDRESS_PATTERN = rf"(?:{SLUG_PATTERN}:)?{SLUG_PATTERN}"
+
     PATTERNS = {
         "corpus": re.compile(rf"^corpus://({CORPUS_ADDRESS_PATTERN})$"),
         "document": re.compile(
-            rf"^document://({CORPUS_ADDRESS_PATTERN})/({SLUG_PATTERN})$"
+            rf"^document://({CORPUS_ADDRESS_PATTERN})/({DOCUMENT_ADDRESS_PATTERN})$"
         ),
         "annotation": re.compile(
-            rf"^annotation://({CORPUS_ADDRESS_PATTERN})/({SLUG_PATTERN})/(\d+)$"
+            rf"^annotation://({CORPUS_ADDRESS_PATTERN})/"
+            rf"({DOCUMENT_ADDRESS_PATTERN})/(\d+)$"
         ),
         "thread": re.compile(rf"^thread://({CORPUS_ADDRESS_PATTERN})/threads/(\d+)$"),
     }
@@ -532,13 +537,13 @@ class URIParser:
 
     @classmethod
     def parse_document(cls, uri: str) -> tuple[str, str] | None:
-        """Parse document URI, returns (corpus_address, document_slug) or None."""
+        """Parse document URI, returns (corpus_address, document_address) or None."""
         match = cls.PATTERNS["document"].match(uri)
         return (match.group(1), match.group(2)) if match else None
 
     @classmethod
     def parse_annotation(cls, uri: str) -> tuple[str, str, int] | None:
-        """Parse annotation URI, returns (corpus_address, document_slug, annotation_id) or None."""
+        """Parse annotation URI, returns (corpus_address, document_address, annotation_id) or None."""
         match = cls.PATTERNS["annotation"].match(uri)
         return (match.group(1), match.group(2), int(match.group(3))) if match else None
 
@@ -599,9 +604,9 @@ async def read_resource_handler(uri: str) -> str:
         doc_parts = URIParser.parse_document(uri_str)
         if doc_parts:
             resource_type = "document"
-            corpus_address, document_slug = doc_parts
+            corpus_address, document_address = doc_parts
             result = await _answer(
-                get_document_resource, corpus_address, document_slug, user=user
+                get_document_resource, corpus_address, document_address, user=user
             )
             await arecord_mcp_resource_read(
                 resource_type,
@@ -613,11 +618,11 @@ async def read_resource_handler(uri: str) -> str:
         ann_parts = URIParser.parse_annotation(uri_str)
         if ann_parts:
             resource_type = "annotation"
-            corpus_address, document_slug, annotation_id = ann_parts
+            corpus_address, document_address, annotation_id = ann_parts
             result = await _answer(
                 get_annotation_resource,
                 corpus_address,
-                document_slug,
+                document_address,
                 annotation_id,
                 user=user,
             )
@@ -673,7 +678,8 @@ def _format_tool_error_text(e: BaseException) -> str:
         if isinstance(e, Document.DoesNotExist):
             return (
                 "No matching document was found in this corpus. Call "
-                "list_documents to see valid document_slug values."
+                "list_documents to see valid document_slug values, each with its "
+                "document_creator_slug."
             )
         if isinstance(e, Corpus.DoesNotExist):
             return (
@@ -998,7 +1004,7 @@ async def _on_read_resource(
     ``read_resource_handler`` returns the JSON payload as a string; this wraps
     it in the ``TextResourceContents`` envelope. Caller-side failures (a URI
     that matches no pattern, a corpus/document the caller cannot see, a
-    missing object, an ambiguous corpus slug) are surfaced as ``INVALID_PARAMS``
+    missing object, an ambiguous slug) are surfaced as ``INVALID_PARAMS``
     JSON-RPC errors carrying the human-readable message — anything else is left
     to the SDK, which reports a generic internal error without leaking the
     exception text.
@@ -1029,7 +1035,8 @@ def get_resource_template_definitions() -> list[ResourceTemplate]:
     """Resource URI templates advertised by the global (non-scoped) server.
 
     Each resource is advertised under the full corpus address and under the
-    corpus slug alone, which ``CorpusService.get_by_slug`` may refuse.
+    corpus slug alone, which ``CorpusService.get_by_slug`` may refuse. What is in a
+    document is also advertised with the creator of the document.
     """
     templates: list[ResourceTemplate] = []
     for corpus_address, qualifier in (
@@ -1066,7 +1073,27 @@ def get_resource_template_definitions() -> list[ResourceTemplate]:
                 mime_type=MCP_RESOURCE_MIME_TYPE,
             ),
         ]
-    return templates
+    return templates + _document_resource_templates("{creator_slug}/{corpus_slug}")
+
+
+def _document_resource_templates(corpus_address: str) -> list[ResourceTemplate]:
+    """Templates that name one document, whoever else in the corpus has its slug."""
+    document = f"{corpus_address}/{{document_creator_slug}}:{{document_slug}}"
+    qualifier = "for when several documents in the corpus share the slug"
+    return [
+        ResourceTemplate(
+            uri_template=f"document://{document}",
+            name="Document by Creator",
+            description=f"Access document with extracted text, {qualifier}",
+            mime_type=MCP_RESOURCE_MIME_TYPE,
+        ),
+        ResourceTemplate(
+            uri_template=f"annotation://{document}/{{annotation_id}}",
+            name="Annotation by Document Creator",
+            description=f"Access specific annotation on a document, {qualifier}",
+            mime_type=MCP_RESOURCE_MIME_TYPE,
+        ),
+    ]
 
 
 # Shared by every global tool that takes a ``corpus_slug``.
@@ -1077,6 +1104,21 @@ _CREATOR_SLUG_SCHEMA = {
         "unique per creator only, so pass it whenever you know it"
     ),
 }
+
+
+# Shared by every tool that takes a ``document_slug``, global and scoped.
+_DOCUMENT_CREATOR_SLUG_SCHEMA = {
+    "type": "string",
+    "description": (
+        "document_creator_slug of the document, from list_documents. Document slugs "
+        "are unique per creator only, so pass it with document_slug when several "
+        "documents in the corpus share the slug"
+    ),
+}
+_LIST_DOCUMENTS_DETAILS = (
+    "The slug and document_creator_slug of a result together name that document to "
+    "the other tools, as document_slug and document_creator_slug."
+)
 
 
 # Shared by the global and the scoped definitions of the memory tools.
@@ -1166,7 +1208,7 @@ def get_tool_definitions() -> list[Tool]:
         ),
         Tool(
             name="list_documents",
-            description="List documents in a corpus",
+            description=f"List documents in a corpus. {_LIST_DOCUMENTS_DETAILS}",
             input_schema={
                 "type": "object",
                 "properties": {
@@ -1197,6 +1239,7 @@ def get_tool_definitions() -> list[Tool]:
                         "type": "string",
                         "description": "Document identifier",
                     },
+                    "document_creator_slug": _DOCUMENT_CREATOR_SLUG_SCHEMA,
                     "char_offset": {
                         "type": "integer",
                         "default": 0,
@@ -1222,6 +1265,7 @@ def get_tool_definitions() -> list[Tool]:
                     "corpus_slug": {"type": "string"},
                     "creator_slug": _CREATOR_SLUG_SCHEMA,
                     "document_slug": {"type": "string"},
+                    "document_creator_slug": _DOCUMENT_CREATOR_SLUG_SCHEMA,
                     "page": {
                         "type": "integer",
                         "description": "Filter to page number",
@@ -1259,6 +1303,7 @@ def get_tool_definitions() -> list[Tool]:
                         "type": "string",
                         "description": "Optional document filter (corpus-wide when omitted)",
                     },
+                    "document_creator_slug": _DOCUMENT_CREATOR_SLUG_SCHEMA,
                     "structural": {
                         "type": "boolean",
                         "description": "Filter: omit=all, true=structural only, false=human/analysis only",
@@ -1319,6 +1364,7 @@ def get_tool_definitions() -> list[Tool]:
                         "type": "string",
                         "description": "Optional document filter",
                     },
+                    "document_creator_slug": _DOCUMENT_CREATOR_SLUG_SCHEMA,
                     "limit": {"type": "integer", "default": 20},
                     "offset": {"type": "integer", "default": 0},
                 },
@@ -1456,7 +1502,10 @@ def get_scoped_tool_definitions(corpus_address: str) -> list[Tool]:
         ),
         Tool(
             name="list_documents",
-            description=f"List documents in the '{corpus_address}' corpus",
+            description=(
+                f"List documents in the '{corpus_address}' corpus. "
+                f"{_LIST_DOCUMENTS_DETAILS}"
+            ),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -1476,6 +1525,7 @@ def get_scoped_tool_definitions(corpus_address: str) -> list[Tool]:
                         "type": "string",
                         "description": "Document identifier",
                     },
+                    "document_creator_slug": _DOCUMENT_CREATOR_SLUG_SCHEMA,
                     "char_offset": {
                         "type": "integer",
                         "default": 0,
@@ -1499,6 +1549,7 @@ def get_scoped_tool_definitions(corpus_address: str) -> list[Tool]:
                 "type": "object",
                 "properties": {
                     "document_slug": {"type": "string"},
+                    "document_creator_slug": _DOCUMENT_CREATOR_SLUG_SCHEMA,
                     "page": {
                         "type": "integer",
                         "description": "Filter to page number",
@@ -1534,6 +1585,7 @@ def get_scoped_tool_definitions(corpus_address: str) -> list[Tool]:
                         "type": "string",
                         "description": "Optional document filter (corpus-wide when omitted)",
                     },
+                    "document_creator_slug": _DOCUMENT_CREATOR_SLUG_SCHEMA,
                     "structural": {
                         "type": "boolean",
                         "description": "Filter: omit=all, true=structural only, false=human/analysis only",
@@ -1593,6 +1645,7 @@ def get_scoped_tool_definitions(corpus_address: str) -> list[Tool]:
                         "type": "string",
                         "description": "Optional document filter",
                     },
+                    "document_creator_slug": _DOCUMENT_CREATOR_SLUG_SCHEMA,
                     "limit": {"type": "integer", "default": 20},
                     "offset": {"type": "integer", "default": 0},
                 },
@@ -1685,13 +1738,18 @@ def get_scoped_resource_definitions(
     )
 
     # Add document resources using CorpusDocumentService
-    documents = CorpusDocumentService.get_corpus_documents(
-        user=effective_user, corpus=corpus, include_deleted=False
-    )[:limit]
+    documents = list(
+        CorpusDocumentService.get_corpus_documents(
+            user=effective_user, corpus=corpus, include_deleted=False
+        ).select_related("creator")[:limit]
+    )
+    addresses = CorpusDocumentService.get_document_addresses(
+        effective_user, corpus, documents
+    )
     for doc in documents:
         resources.append(
             Resource(
-                uri=f"document://{corpus_address}/{doc.slug}",
+                uri=f"document://{corpus_address}/{addresses[doc.pk]}",
                 name=f"Document: {doc.title or doc.slug}",
                 description=doc.description[:100] if doc.description else "Document",
                 mime_type=MCP_RESOURCE_MIME_TYPE,
@@ -1750,6 +1808,7 @@ def get_scoped_resource_template_definitions(
             description="Access discussion thread with messages",
             mime_type=MCP_RESOURCE_MIME_TYPE,
         ),
+        *_document_resource_templates(corpus_address),
     ]
 
 

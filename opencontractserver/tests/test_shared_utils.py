@@ -21,10 +21,13 @@ from opencontractserver.shared.mixins import (
     VectorSearchViaEmbeddingMixin,
 )
 from opencontractserver.shared.slug_utils import (
+    ambiguous_slug_message,
     format_corpus_address,
+    format_document_address,
     generate_unique_slug,
     get_reserved_user_slugs,
     parse_corpus_address,
+    parse_document_address,
     sanitize_slug,
     validate_user_slug_or_raise,
 )
@@ -340,6 +343,42 @@ class TestCorpusAddress(TestCase):
             with self.subTest(creator=no_creator):
                 self.assertEqual(format_corpus_address("leases", no_creator), "leases")
         self.assertEqual(parse_corpus_address("leases"), ("leases", None))
+
+
+class TestDocumentAddress(TestCase):
+    """Tests for shared/slug_utils.py addresses of documents in a corpus."""
+
+    def test_creator_and_document_round_trip(self):
+        address = format_document_address("nda", "jane")
+        self.assertEqual(address, "jane:nda")
+        self.assertEqual(parse_document_address(address), ("nda", "jane"))
+
+    def test_document_slug_alone_round_trips(self):
+        for no_creator in (None, ""):
+            with self.subTest(creator=no_creator):
+                self.assertEqual(format_document_address("nda", no_creator), "nda")
+        self.assertEqual(parse_document_address("nda"), ("nda", None))
+
+
+class TestAmbiguousSlugMessage(TestCase):
+    """Tests for shared/slug_utils.py::ambiguous_slug_message."""
+
+    def message(self, *addresses):
+        return ambiguous_slug_message(
+            "Two share it",
+            creator_field="creator_slug",
+            form="creator/slug",
+            addresses=addresses,
+            limit=2,
+        )
+
+    def test_others_are_mentioned_only_when_there_are_more_than_the_limit(self):
+        shown = (
+            "Two share it. Name the creator too, by their creator_slug. "
+            "The matches, as creator/slug: a/x, b/x"
+        )
+        self.assertEqual(self.message("a/x", "b/x"), shown)
+        self.assertEqual(self.message("a/x", "b/x", "c/x"), f"{shown}, and others")
 
 
 class TestCalcOcFilePath(TestCase):

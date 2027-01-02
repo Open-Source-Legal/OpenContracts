@@ -47,10 +47,15 @@ CREATOR_SLUG_PARAMETER = (
     "- creator_slug (string, optional): Creator of the corpus, from "
     "`list_public_corpuses`. Needed when several corpuses have the slug"
 )
-CORPUS_SLUG_URI_NOTE = (
+DOCUMENT_CREATOR_SLUG_PARAMETER = (
+    "- document_creator_slug (string, optional): Creator of the document, from "
+    "`list_documents`. Needed when several documents in the corpus have the slug"
+)
+SLUGS_IN_URIS_NOTE = (
     "Write `{creator_slug}/{corpus_slug}` in place of `{corpus_slug}` to name one "
     "corpus. The corpus slug alone means your own corpus, or else the only one "
-    "you can access with that slug."
+    "you can access with that slug. Write `{document_creator_slug}:{document_slug}` "
+    "in place of `{document_slug}` when several documents in the corpus have the slug."
 )
 
 # Budget for ``/api/search/``, which can embed a query on every request.
@@ -239,7 +244,8 @@ def llms_txt(request: HttpRequest) -> HttpResponse:
         "",
         (
             "Corpus slugs are unique per creator only. Pass the `creator_slug` and "
-            "`slug` of a corpus together to name it."
+            "`slug` of a corpus together to name it. The same goes for the "
+            "`document_creator_slug` and `slug` of a document in a corpus."
         ),
         "",
         "### Available Resources (URI-based)",
@@ -249,7 +255,7 @@ def llms_txt(request: HttpRequest) -> HttpResponse:
         "- `annotation://{corpus_slug}/{document_slug}/{annotation_id}` - Annotation details",
         "- `thread://{corpus_slug}/threads/{thread_id}` - Discussion thread",
         "",
-        CORPUS_SLUG_URI_NOTE,
+        SLUGS_IN_URIS_NOTE,
         "",
         "## REST Search API",
         "",
@@ -448,8 +454,8 @@ def llms_full_txt(request: HttpRequest) -> HttpResponse:
         "- search (string, optional): Filter by title or description",
         "",
         (
-            "Returns: { total_count, documents: [{ slug, title, description, "
-            "file_type, page_count, created }] }"
+            "Returns: { total_count, documents: [{ slug, document_creator_slug, "
+            "title, description, file_type, page_count, created }] }"
         ),
         "",
         "### get_document_text",
@@ -460,8 +466,9 @@ def llms_full_txt(request: HttpRequest) -> HttpResponse:
         "- corpus_slug (string, required): Corpus identifier",
         CREATOR_SLUG_PARAMETER,
         "- document_slug (string, required): Document identifier",
+        DOCUMENT_CREATOR_SLUG_PARAMETER,
         "",
-        "Returns: { document_slug, page_count, text }",
+        "Returns: { document_slug, document_creator_slug, page_count, text }",
         "",
         "### list_annotations",
         "",
@@ -471,6 +478,7 @@ def llms_full_txt(request: HttpRequest) -> HttpResponse:
         "- corpus_slug (string, required): Corpus identifier",
         CREATOR_SLUG_PARAMETER,
         "- document_slug (string, required): Document identifier",
+        DOCUMENT_CREATOR_SLUG_PARAMETER,
         "- page (int, optional): Filter by page number",
         "- label_text (string, optional): Filter by label text",
         "- limit (int, default 100, max 100): Number of results",
@@ -504,6 +512,7 @@ def llms_full_txt(request: HttpRequest) -> HttpResponse:
         "- corpus_slug (string, required): Corpus identifier",
         CREATOR_SLUG_PARAMETER,
         "- document_slug (string, optional): Filter to a specific document",
+        DOCUMENT_CREATOR_SLUG_PARAMETER,
         "- limit (int, default 20, max 100): Number of results",
         "- offset (int, default 0): Pagination offset",
         "",
@@ -534,7 +543,7 @@ def llms_full_txt(request: HttpRequest) -> HttpResponse:
             "`resources/read` method."
         ),
         "",
-        CORPUS_SLUG_URI_NOTE,
+        SLUGS_IN_URIS_NOTE,
         "",
         "### corpus://{corpus_slug}",
         "",
@@ -547,7 +556,8 @@ def llms_full_txt(request: HttpRequest) -> HttpResponse:
         "",
         (
             "Document metadata and full extracted text. Returns JSON with fields: "
-            "slug, title, description, file_type, page_count, text_preview "
+            "slug, document_creator_slug, title, description, file_type, "
+            "page_count, text_preview "
             "(first 500 characters of extracted text), full_text (complete "
             "extracted text), created (ISO 8601 timestamp), corpus (corpus slug), "
             "corpus_creator_slug. "

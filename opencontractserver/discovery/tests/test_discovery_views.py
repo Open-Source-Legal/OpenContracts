@@ -204,6 +204,20 @@ class LlmsFullTxtTest(TestCase):
         self.assertIn("corpus://{corpus_slug}", content)
         self.assertIn("document://{corpus_slug}/{document_slug}", content)
 
+    def test_says_how_to_name_a_document_whose_slug_is_shared(self):
+        tools, resources = (
+            self.client.get("/llms-full.txt")
+            .content.decode()
+            .split("## Resources Reference")
+        )
+        for section in tools.split("\n### ")[1:]:
+            with self.subTest(tool=section.splitlines()[0]):
+                self.assertEqual(
+                    "- document_creator_slug (string, optional)" in section,
+                    "- document_slug (string" in section,
+                )
+        self.assertIn("`{document_creator_slug}:{document_slug}`", resources)
+
     def test_includes_example_request(self):
         response = self.client.get("/llms-full.txt")
         content = response.content.decode()

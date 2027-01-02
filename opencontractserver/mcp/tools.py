@@ -21,6 +21,8 @@ from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.files import read_field_file_text
 
 from .formatters import (
+    DOCUMENT_NAME_COLUMNS,
+    DocumentName,
     _dedupe_search_hits,
     format_annotation,
     format_corpus_summary,
@@ -117,7 +119,9 @@ def list_documents(
             corpuses with this slug
 
     Returns:
-        Dict with total_count and list of document summaries
+        Dict with total_count and list of document summaries. The ``slug`` and
+        ``document_creator_slug`` of a summary together name that document to the
+        other tools.
     """
     from opencontractserver.corpuses.services import (
         CorpusDocumentService,
@@ -140,7 +144,9 @@ def list_documents(
         qs = qs.filter(Q(title__icontains=search) | Q(description__icontains=search))
 
     total_count = qs.count()
-    documents = list(qs.order_by("pk")[offset : offset + limit])
+    documents = list(
+        qs.select_related("creator").order_by("pk")[offset : offset + limit]
+    )
 
     return {
         "total_count": total_count,
@@ -154,6 +160,7 @@ def get_document_text(
     char_offset: int = 0,
     max_chars: int | None = None,
     creator_slug: str | None = None,
+    document_creator_slug: str | None = None,
     user: UserOrAnonymous | None = None,
 ) -> dict:
     """
@@ -174,10 +181,13 @@ def get_document_text(
             ``MCP_DOCUMENT_TEXT_MAX_CHARS``)
         creator_slug: Creator of the corpus. Needed when the caller can read several
             corpuses with this slug
+        document_creator_slug: Creator of the document. Needed when several documents
+            in the corpus share ``document_slug``
 
     Returns:
-        Dict with slug, page_count, total_chars, char_offset, text,
-        next_offset (None when the window reaches the end) and truncated.
+        Dict with the slugs of the document and its creator, page_count,
+        total_chars, char_offset, text, next_offset (None when the window reaches
+        the end) and truncated.
     """
     from opencontractserver.constants.mcp import (
         MCP_DOCUMENT_TEXT_DEFAULT_CHARS,
@@ -196,7 +206,7 @@ def get_document_text(
     # corpus membership) and IDOR-safely raises Document.DoesNotExist
     # for slug-misses, hidden corpora, and cross-corpus lookups alike.
     document = CorpusDocumentService.get_corpus_document_by_slug(
-        user=user, corpus=corpus, slug=document_slug
+        user, corpus, document_slug, creator_slug=document_creator_slug
     )
 
     full_text = ""
@@ -221,6 +231,7 @@ def get_document_text(
 
     return {
         "document_slug": document.slug,
+        "document_creator_slug": document.creator.slug,
         "page_count": document.page_count or 0,
         "total_chars": total,
         "char_offset": char_offset,
@@ -240,6 +251,7 @@ def list_annotations(
     limit: int = 100,
     offset: int = 0,
     creator_slug: str | None = None,
+    document_creator_slug: str | None = None,
     user: UserOrAnonymous | None = None,
 ) -> dict:
     """
@@ -257,6 +269,8 @@ def list_annotations(
         offset: Pagination offset
         creator_slug: Creator of the corpus. Needed when the caller can read several
             corpuses with this slug
+        document_creator_slug: Creator of the document. Needed when several documents
+            in the corpus share ``document_slug``
 
     Returns:
         Dict with total_count and list of annotations (ordered by page)
@@ -272,7 +286,7 @@ def list_annotations(
 
     corpus = CorpusService.get_by_slug(user, corpus_slug, creator_slug)
     document = CorpusDocumentService.get_corpus_document_by_slug(
-        user=user, corpus=corpus, slug=document_slug
+        user, corpus, document_slug, creator_slug=document_creator_slug
     )
 
     # Use query optimizer - eliminates N+1 permission queries
@@ -313,6 +327,7 @@ def list_relationships(
     limit: int = 50,
     offset: int = 0,
     creator_slug: str | None = None,
+    document_creator_slug: str | None = None,
     user: UserOrAnonymous | None = None,
 ) -> dict:
     """
@@ -331,6 +346,8 @@ def list_relationships(
         offset: Pagination offset
         creator_slug: Creator of the corpus. Needed when the caller can read several
             corpuses with this slug
+        document_creator_slug: Creator of the document. Needed when several documents
+            in the corpus share ``document_slug``
 
     Returns:
         Dict with total_count and list of relationships (source/target edges)
@@ -349,9 +366,10 @@ def list_relationships(
     user = user or AnonymousUser()
     corpus = CorpusService.get_by_slug(user, corpus_slug, creator_slug)
 
-    if document_slug:
+    # A creator without a slug names no document, so it is not found.
+    if document_slug or document_creator_slug:
         document = CorpusDocumentService.get_corpus_document_by_slug(
-            user=user, corpus=corpus, slug=document_slug
+            user, corpus, document_slug or "", creator_slug=document_creator_slug
         )
         qs = RelationshipService.get_document_relationships(
             document_id=document.id,
@@ -447,7 +465,7 @@ def search_corpus(
         # Without DISTINCT, so that the vector index can order the rows.
         ann_qs = BaseService.filter_retrievable(
             Annotation, user, corpus_id=corpus.id
-        ).select_related("document", "annotation_label")
+        ).select_related("document__creator", "annotation_label")
         if structural is not None:
             ann_qs = ann_qs.filter(structural=structural)
         passages: list = []
@@ -467,27 +485,27 @@ def search_corpus(
 
         # Structural passages carry document_id=NULL and reach their document
         # only through structural_set; build a corpus-scoped
-        # structural_set_id -> (slug, title) lookup so those hits still resolve
+        # structural_set_id -> DocumentName lookup so those hits still resolve
         # a navigable document instead of emitting document_slug=None.
         struct_set_ids = {
             a.structural_set_id
             for a in passages
             if a.document_id is None and a.structural_set_id
         }
-        struct_doc_lookup: dict[int, tuple[str | None, str]] = {}
+        struct_doc_lookup: dict[int, DocumentName] = {}
         if struct_set_ids:
-            for set_id, slug, title in (
+            for set_id, *name in (
                 CorpusDocumentService.get_corpus_documents(
                     user, corpus, include_caml=True
                 )
                 .filter(structural_annotation_set_id__in=struct_set_ids)
-                .values_list("structural_annotation_set_id", "slug", "title")
-                .order_by("structural_annotation_set_id", "slug")
+                .values_list("structural_annotation_set_id", *DOCUMENT_NAME_COLUMNS)
+                .order_by("structural_annotation_set_id", "slug", "creator__slug")
             ):
                 # If a structural set maps to multiple corpus documents, pick
-                # the first alphabetically by slug — deterministic (guaranteed
-                # by the order_by above); the edge case is rare in practice.
-                struct_doc_lookup.setdefault(set_id, (slug, title or ""))
+                # the first alphabetically by slug and creator — deterministic
+                # (guaranteed by the order_by above); rare in practice.
+                struct_doc_lookup.setdefault(set_id, DocumentName(*name))
 
         formatted.extend(
             format_search_passage(
@@ -515,14 +533,14 @@ def search_corpus(
                     query_embedding=query_vector, similarity_top_k=candidate_k
                 )
             )
-            # Bulk-fetch block document slugs/titles in one query to avoid a
+            # Bulk-fetch the names of the block documents in one query to avoid a
             # per-block Document lookup (N+1) inside the formatter.
             block_doc_ids = {b.document_id for b in blocks if b.document_id}
             doc_lookup = {
-                pk: (slug, title or "")
-                for pk, slug, title in Document.objects.filter(
+                pk: DocumentName(*name)
+                for pk, *name in Document.objects.filter(
                     pk__in=block_doc_ids
-                ).values_list("id", "slug", "title")
+                ).values_list("id", *DOCUMENT_NAME_COLUMNS)
             }
             formatted.extend(format_search_block(b, doc_lookup) for b in blocks)
         except (ValueError, TypeError, AttributeError, RuntimeError):
@@ -548,6 +566,7 @@ def list_threads(
     limit: int = 20,
     offset: int = 0,
     creator_slug: str | None = None,
+    document_creator_slug: str | None = None,
     user: UserOrAnonymous | None = None,
 ) -> dict:
     """
@@ -560,6 +579,8 @@ def list_threads(
         offset: Pagination offset
         creator_slug: Creator of the corpus. Needed when the caller can read several
             corpuses with this slug
+        document_creator_slug: Creator of the document. Needed when several documents
+            in the corpus share ``document_slug``
 
     Returns:
         Dict with total_count and list of thread summaries
@@ -578,9 +599,10 @@ def list_threads(
         user, ConversationService.get_threads_for_corpus(user, corpus.pk)
     )
 
-    if document_slug:
+    # A creator without a slug names no document, so it is not found.
+    if document_slug or document_creator_slug:
         document = CorpusDocumentService.get_corpus_document_by_slug(
-            user=user, corpus=corpus, slug=document_slug
+            user, corpus, document_slug or "", creator_slug=document_creator_slug
         )
         qs = qs.filter(chat_with_document=document)
 

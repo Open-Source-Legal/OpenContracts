@@ -15,10 +15,12 @@ Split out of the former ``corpus_objs_service.py`` monolith — see
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
-from django.db.models import QuerySet
+from django.db.models import Count, QuerySet
 
+from opencontractserver.constants.discovery import MAX_AMBIGUOUS_DOCUMENTS_LISTED
 from opencontractserver.shared.services.authorization import corpuses as access
 from opencontractserver.shared.services.authorization import (
     ethical_walls,
@@ -29,6 +31,11 @@ from opencontractserver.shared.services.authorization import (
 from opencontractserver.shared.services.authorization.roles import is_creator
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
+from opencontractserver.shared.slug_utils import (
+    ambiguous_slug_message,
+    format_document_address,
+    parse_document_address,
+)
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
@@ -265,15 +272,21 @@ class CorpusDocumentService(BaseService):
         corpus: Corpus,
         slug: str,
         include_deleted: bool = False,
+        creator_slug: str | None = None,
     ) -> Document:
         """
         Single corpus-scoped document lookup by slug.
+
+        A slug is unique per creator, and several people can add documents to a
+        corpus, so only ``creator_slug`` and ``slug`` together always name one.
 
         Args:
             user: Requesting user
             corpus: Corpus to look up in
             slug: Document slug
             include_deleted: Whether to consider soft-deleted documents
+            creator_slug: Slug of the creator of the document, not of the corpus.
+                Empty means anyone
 
         Returns:
             The matching Document.
@@ -282,6 +295,10 @@ class CorpusDocumentService(BaseService):
             Document.DoesNotExist: If the slug is not in the corpus, the
                 user lacks corpus READ, or no document matches. The same
                 exception fires for all three cases — IDOR-safe.
+            Document.MultipleObjectsReturned: If ``creator_slug`` was left out and
+                several documents match. None is preferred, also not the user's
+                own: they would get another document than the one they saw listed.
+                The message names each, and none that the user cannot read.
         """
         from opencontractserver.documents.models import Document
 
@@ -290,19 +307,75 @@ class CorpusDocumentService(BaseService):
             corpus=corpus,
             include_deleted=include_deleted,
         )
-        try:
-            document = documents.get(slug=slug)
-        except Document.DoesNotExist:
+        meant = {"slug": slug}
+        if creator_slug:
+            meant["creator__slug"] = creator_slug
+        # One more than an error lists, to tell whether there are others.
+        found = list(
+            documents.filter(**meant)
+            .select_related("creator")
+            .order_by("creator__slug")[: MAX_AMBIGUOUS_DOCUMENTS_LISTED + 1]
+        )
+        if not found:
             filed = corpus.document_paths.filter(is_current=True)
             if not include_deleted:
                 filed = filed.filter(is_deleted=False)
-            named = Document.objects.filter(
-                pk__in=filed.values("document_id"), slug=slug
-            )
+            named = Document.objects.filter(pk__in=filed.values("document_id"), **meant)
             cls.none_of(named, user)
-            raise
-        opened(user, Document, document.pk)
-        return document
+            raise Document.DoesNotExist("Document matching query does not exist.")
+        if len(found) > 1:
+            raise Document.MultipleObjectsReturned(
+                ambiguous_slug_message(
+                    f"Several documents in this corpus share the slug '{slug}'",
+                    creator_field="document_creator_slug",
+                    form="document_creator_slug:document_slug",
+                    addresses=[
+                        format_document_address(slug, document.creator.slug)
+                        for document in found
+                    ],
+                    limit=MAX_AMBIGUOUS_DOCUMENTS_LISTED,
+                )
+            )
+        opened(user, Document, found[0].pk)
+        return found[0]
+
+    @classmethod
+    def get_corpus_document_by_address(
+        cls, user: UserOrAnonymous, corpus: Corpus, document_address: str
+    ) -> Document:
+        """``get_corpus_document_by_slug`` for ``{creator_slug}:{document_slug}``."""
+        slug, creator_slug = parse_document_address(document_address)
+        return cls.get_corpus_document_by_slug(
+            user, corpus, slug, creator_slug=creator_slug
+        )
+
+    @classmethod
+    def get_document_addresses(
+        cls, user: UserOrAnonymous, corpus: Corpus, documents: Iterable[Document]
+    ) -> dict[int, str]:
+        """By document ID, the shortest address that names it to ``user`` in ``corpus``.
+
+        That is the slug, with the creator before it where ``user`` can read another
+        document there that shares the slug. ``documents`` are some of those that
+        ``get_corpus_documents`` gives ``user``, with their creators.
+        """
+        documents = list(documents)
+        shared = set(
+            cls.get_corpus_documents(user, corpus)
+            .filter(slug__in={document.slug for document in documents})
+            .order_by()
+            .values("slug")
+            .annotate(sharing=Count("pk"))
+            .filter(sharing__gt=1)
+            .values_list("slug", flat=True)
+        )
+        return {
+            document.pk: format_document_address(
+                str(document.slug),
+                document.creator.slug if document.slug in shared else None,
+            )
+            for document in documents
+        }
 
     @classmethod
     def get_corpus_caml_articles(

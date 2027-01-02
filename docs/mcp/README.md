@@ -89,6 +89,37 @@ not such a corpus exists.
 The lookup is
 [`CorpusService.get_by_slug`](https://github.com/Open-Source-Legal/OpenContracts/blob/main/opencontractserver/corpuses/services/corpus_service.py).
 
+## Naming a Document
+
+Document slugs are unique per creator only too. Everyone who can write to a corpus
+can add documents to it, so two documents in one corpus can have the same slug.
+The slug and the creator of the document together name one. `list_documents` and
+`search_corpus` return both, the creator as `document_creator_slug`.
+
+| Where | One document | Document slug alone |
+|-------|--------------|---------------------|
+| Tools, on every endpoint | `document_slug` and `document_creator_slug` | `document_slug` |
+| Resource URIs | `document://{creator_slug}/{corpus_slug}/{document_creator_slug}:{document_slug}` | `document://{creator_slug}/{corpus_slug}/{document_slug}` |
+
+`creator_slug` is always the creator of the corpus, who need not be the creator of
+the document.
+
+The document slug alone works as long as it matches one document that the caller can
+read in the corpus. If it matches several, the request fails with an error that
+lists `{document_creator_slug}:{document_slug}` for each. Unlike for a corpus, the
+caller's own document does not come first: in a shared corpus they may well mean the
+other one. A document that the caller cannot read is never counted or listed, and
+naming it gets the answer for one that does not exist.
+
+`resources/list` on a corpus-scoped endpoint gives the long form for documents that
+share a slug, and the short one for all others.
+
+The lookup is
+[`CorpusDocumentService.get_corpus_document_by_slug`](https://github.com/Open-Source-Legal/OpenContracts/blob/main/opencontractserver/corpuses/services/corpus_documents.py).
+The web app's `/d/{creator}/{corpus}/{document}` links cannot name the creator of the
+document. They open the oldest one with that slug
+(`opencontractserver/documents/services/addresses.py::DocumentAddressService.resolve`).
+
 ---
 
 ## Available Tools
@@ -98,14 +129,16 @@ The lookup is
 Both endpoints advertise the same tools. Authentication determines which
 resources the caller can access; `create_thread_message` always requires an
 authenticated session. Every tool that takes a `corpus_slug` also takes an
-optional `creator_slug`; see [Naming a Corpus](#naming-a-corpus).
+optional `creator_slug`; see [Naming a Corpus](#naming-a-corpus). Every tool that
+takes a `document_slug`, here and on the scoped endpoint, also takes an optional
+`document_creator_slug`; see [Naming a Document](#naming-a-document).
 
 | Tool | Description |
 |------|-------------|
 | `list_public_corpuses` | List visible corpuses (public for anonymous callers; also accessible private corpuses for authenticated callers) with their `slug` and `creator_slug`, paginated and searchable |
 | `get_corpus_memory` | Get a corpus's shared memory (requires `corpus_slug`; see [Corpus memory](#corpus-memory)) |
 | `get_my_corpus_notes` | Get the signed-in user's own private notes on a corpus (requires `corpus_slug`) |
-| `list_documents` | List documents in a corpus (requires `corpus_slug`) |
+| `list_documents` | List documents in a corpus with their `slug` and `document_creator_slug` (requires `corpus_slug`) |
 | `get_document_text` | Get a bounded slice of extracted text (`char_offset`, `max_chars`) |
 | `list_annotations` | List annotations on a document (filter by `page`, `label_text`, `text_contains`, `structural`) |
 | `list_relationships` | List labeled source-to-target relationships in a corpus, optionally filtered by document, label, or structural status |
@@ -209,7 +242,9 @@ Resources use URI patterns for direct access:
 | `thread://{creator_slug}/{corpus_slug}/threads/{thread_id}` | Thread with messages |
 
 Each pattern also works without `{creator_slug}/`; see
-[Naming a Corpus](#naming-a-corpus).
+[Naming a Corpus](#naming-a-corpus). `{document_slug}` can be
+`{document_creator_slug}:{document_slug}`; see
+[Naming a Document](#naming-a-document).
 
 A corpus-scoped endpoint reads the resources of its own corpus only. A URI
 without the creator means that corpus there.
@@ -370,11 +405,11 @@ Contract preserved from 1.x and pinned by `MCPSdkClientRoundTripTest`
   mismatch returns an `isError` result (`Input validation error: ...`) and
   still consumes the per-tool rate-limit bucket and records telemetry.
 - Exceptions escaping a dispatcher (unknown tool, rate limit, ambiguous corpus
-  slug) become `isError` results, never transport errors. Django
+  or document slug) become `isError` results, never transport errors. Django
   `PermissionDenied` / `ValidationError` / `DoesNotExist` are structured
   `{"error": ...}` payloads.
 - `resources/read` returns `application/json` text contents; a URI the caller
-  cannot resolve (unknown pattern, invisible corpus, ambiguous corpus slug) is a
+  cannot resolve (unknown pattern, invisible corpus, ambiguous slug) is a
   JSON-RPC `INVALID_PARAMS` error carrying the message.
 
 ---
@@ -434,8 +469,9 @@ must validate here:
 - **Identifiers**: corpuses and documents use URL-safe slugs; annotations,
   relationships, threads, and messages also expose numeric identifiers.
   Knowing an identifier does not bypass the relevant visibility checks. A corpus
-  slug is looked up only among the corpuses the caller can read, so an error
-  never reveals that a hidden corpus uses it.
+  slug is looked up only among the corpuses the caller can read, and a document
+  slug only among the documents they can read there, so an error never reveals
+  that a hidden one uses it.
 - **Personal notes**: only `get_my_corpus_notes` returns a user's notes on a
   corpus, only to a session with that user's valid token, and only while that
   user can read the corpus. No argument names another user.

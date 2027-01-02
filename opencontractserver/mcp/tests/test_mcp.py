@@ -3278,8 +3278,9 @@ class MCPScopedServerTest(TransactionTestCase):
 
         templates = get_scoped_resource_template_definitions(self.corpus.slug)
 
-        # Should have document, annotation, and thread templates
-        self.assertEqual(len(templates), 3)
+        # Should have document, annotation, and thread templates, and the first two
+        # also with the creator of the document
+        self.assertEqual(len(templates), 5)
 
         template_names = [t.name for t in templates]
         self.assertIn("Document", template_names)
@@ -7067,6 +7068,10 @@ class MCPSdkClientRoundTripTest(_MCPAsyncRunMixin, TransactionTestCase):
                 "document://{corpus_slug}/{document_slug}",
                 "annotation://{corpus_slug}/{document_slug}/{annotation_id}",
                 "thread://{corpus_slug}/threads/{thread_id}",
+                "document://{creator_slug}/{corpus_slug}/"
+                "{document_creator_slug}:{document_slug}",
+                "annotation://{creator_slug}/{corpus_slug}/"
+                "{document_creator_slug}:{document_slug}/{annotation_id}",
             },
         )
         # The global server exposes templates only — concrete resources need

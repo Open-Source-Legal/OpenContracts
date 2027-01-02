@@ -79,7 +79,11 @@ from opencontractserver.document_imports.services import (
     _get_owned_session,
     get_chunked_session_status,
 )
-from opencontractserver.documents.models import Document, DocumentRelationship
+from opencontractserver.documents.models import (
+    Document,
+    DocumentPath,
+    DocumentRelationship,
+)
 from opencontractserver.enrichment.services.authority_permissions import (
     may_use_llm_tier,
 )
@@ -738,6 +742,36 @@ class HowTests(AuditCase):
         self.assertEqual(
             self.asked(look(include_deleted=True)), self.refused(self.document)
         )
+
+    @enforced
+    def test_a_document_behind_a_wall_that_shares_its_slug(self):
+        """Only asking for the one that is hidden, by its creator, is refused."""
+        grant(self.reader, self.private, [P.READ])
+        other = User.objects.create_user(username="other-writer")
+        twin = Document.objects.create(
+            title="Twin", slug=self.document.slug, creator=other
+        )
+        DocumentPath.objects.create(
+            document=twin,
+            corpus=self.private,
+            creator=other,
+            path="/twin",
+            version_number=1,
+        )
+        barriers.screen("Conflict", parties=[self.reader], objects=[self.document])
+
+        def look(creator_slug):
+            return lambda: CorpusDocumentService.get_corpus_document_by_slug(
+                self.reader,
+                self.private,
+                str(self.document.slug),
+                creator_slug=creator_slug,
+            )
+
+        self.assertEqual(self.asked(look(self.owner.slug)), self.refused(self.document))
+        for creator_slug in (None, other.slug, "nobody"):
+            with self.subTest(creator_slug=creator_slug):
+                self.assertEqual(self.asked(look(creator_slug)), [])
 
     @enforced
     def test_a_hold_on_a_change(self):
