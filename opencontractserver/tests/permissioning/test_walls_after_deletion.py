@@ -18,6 +18,9 @@ from opencontractserver.conversations.models import (
     ModerationAction,
     ModerationActionType,
 )
+from opencontractserver.conversations.services.conversation_service import (
+    ConversationService,
+)
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services import (
     CorpusDocumentService,
@@ -29,7 +32,6 @@ from opencontractserver.documents.services import DocumentVersionService
 from opencontractserver.documents.versioning import import_document
 from opencontractserver.extracts.models import Extract, Fieldset
 from opencontractserver.shared.services.authorization import wall_cover
-from opencontractserver.shared.services.authorization.discussions import can_moderate
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tests.helpers import execute_as
 from opencontractserver.tests.permissioning.test_ethical_walls import (
@@ -152,7 +154,7 @@ class WallsAfterDeletionTests(SurvivorCase):
         self.delete_the_matter()
         thread.refresh_from_db()
         for user in (self.conflicted, admin):
-            self.assertFalse(can_moderate(thread, user))
+            self.assertFalse(ConversationService.can_moderate(thread, user))
             visible = ModerationAction.objects.visible_to_user(user)
             self.assertFalse(visible.exists())
 

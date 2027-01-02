@@ -16,8 +16,8 @@ The commenting and discussion system provides forum-like discussions for corpuse
 | Thread List & Detail Views | Complete | `frontend/src/components/threads/` |
 | Message Composer (TipTap) | Complete | `frontend/src/components/threads/MessageComposer.tsx` |
 | Voting System | Complete | `frontend/src/components/threads/VoteButtons.tsx` |
-| Moderation Controls | Complete | `frontend/src/components/threads/ModerationControls.tsx` |
-| Notification Center | Complete | `frontend/src/components/notifications/` |
+| Moderation Dashboard | Complete | `frontend/src/components/moderation/ModerationDashboard.tsx` |
+| Notification Toasts | Complete | `frontend/src/hooks/useNotificationWebSocket.ts` |
 | Corpus Discussions | Complete | `frontend/src/components/routes/CorpusThreadRoute.tsx` |
 | Document Discussions | Complete | Integrated in DocumentKnowledgeBase |
 | Global Discussions | Complete | `frontend/src/views/GlobalDiscussions.tsx` |
@@ -41,7 +41,7 @@ Application Layer
 Thread Components Layer
   - ThreadList, ThreadDetail, ThreadSearch
   - MessageItem, MessageTree, VoteButtons
-  - ModerationControls, NotificationBell
+  - ModerationDashboard
            |
 State Management Layer
   - Jotai Atoms (threadAtoms.ts)
@@ -72,7 +72,8 @@ Data Layer
 |-----------|----------|
 | Conversation Models | `opencontractserver/conversations/models.py` |
 | Conversation Signals | `opencontractserver/conversations/signals.py` |
-| GraphQL Types | `config/graphql/graphene_types.py` (ConversationType, ChatMessageType) |
+| GraphQL Types | `config/graphql/conversation_types.py::ConversationType`, `config/graphql/conversation_types.py::MessageType` |
+| GraphQL Queries | `config/graphql/conversation_queries.py` |
 | GraphQL Mutations | `config/graphql/conversation_mutations.py` |
 | Mention Permission Tests | `opencontractserver/tests/test_mention_permissions.py` |
 
@@ -88,7 +89,7 @@ Data Layer
 | Message Tree | `frontend/src/components/threads/MessageTree.tsx` |
 | Message Composer | `frontend/src/components/threads/MessageComposer.tsx` |
 | Vote Buttons | `frontend/src/components/threads/VoteButtons.tsx` |
-| Moderation Controls | `frontend/src/components/threads/ModerationControls.tsx` |
+| Moderation Dashboard | `frontend/src/components/moderation/ModerationDashboard.tsx` |
 | Reply Form | `frontend/src/components/threads/ReplyForm.tsx` |
 | Create Thread Form | `frontend/src/components/threads/CreateThreadForm.tsx` |
 | Thread Badge | `frontend/src/components/threads/ThreadBadge.tsx` |
@@ -97,10 +98,10 @@ Data Layer
 
 | Component | Location |
 |-----------|----------|
-| Notification Bell | `frontend/src/components/notifications/NotificationBell.tsx` |
-| Notification Center | `frontend/src/components/notifications/NotificationCenter.tsx` |
-| Notification Dropdown | `frontend/src/components/notifications/NotificationDropdown.tsx` |
-| Notification Item | `frontend/src/components/notifications/NotificationItem.tsx` |
+| Notification WebSocket Hook | `frontend/src/hooks/useNotificationWebSocket.ts` |
+| Badge Notifications Hook | `frontend/src/hooks/useBadgeNotifications.ts` |
+| Job Notifications Hook | `frontend/src/hooks/useJobNotifications.tsx` |
+| Job Notification Toast | `frontend/src/components/notifications/JobNotificationToast.tsx` |
 
 ### Badge Components
 
@@ -117,8 +118,6 @@ Data Layer
 | Component | Location |
 |-----------|----------|
 | Unified Mention Picker | `frontend/src/components/threads/UnifiedMentionPicker.tsx` |
-| Resource Mention Picker | `frontend/src/components/threads/ResourceMentionPicker.tsx` |
-| Mention Picker | `frontend/src/components/threads/MentionPicker.tsx` |
 | Markdown Message Renderer | `frontend/src/components/threads/MarkdownMessageRenderer.tsx` |
 
 ### Routes and Views
@@ -136,8 +135,6 @@ Data Layer
 | Component | Location |
 |-----------|----------|
 | Thread Atoms | `frontend/src/atoms/threadAtoms.ts` |
-| Thread Preferences Hook | `frontend/src/components/threads/hooks/useThreadPreferences.ts` |
-| Badge Notifications Hook | `frontend/src/hooks/useBadgeNotifications.ts` |
 | Mention Search Hooks | `frontend/src/components/threads/hooks/useUnifiedMentionSearch.ts` |
 
 ### Tests
@@ -218,17 +215,15 @@ The @ mention system allows users to reference corpuses, documents, and other us
 
 ### Moderation
 
-- Pin/unpin threads
-- Lock/unlock threads
-- Soft delete/restore threads and messages
-- Moderator badge display
+- Pin/unpin, lock/unlock and soft delete/restore threads, over the GraphQL API only (`config/graphql/moderation_mutations.py`)
+- Edit and soft delete messages in the thread (`frontend/src/components/threads/MessageItem.tsx`)
+- Metrics, the log of moderation actions and their rollback in the "Moderate" tab of a corpus's discussions (`frontend/src/components/moderation/ModerationDashboard.tsx`)
 
 ### Notifications
 
-- Real-time notification polling (30-second interval)
-- Unread count badge
-- Notification types: replies, mentions, badge awards, moderation actions
-- Mark as read/unread functionality
+- Delivered over a WebSocket, see [Real-Time Notification System](../frontend/real-time-notifications.md)
+- Badge awards and finished jobs appear as toasts
+- There is no inbox in the UI. Replies, mentions and moderation actions are recorded, and the [GraphQL API](./notifications.md#graphql-api) lists them and marks them as read
 
 ### Badge Celebrations
 
@@ -304,7 +299,7 @@ yarn test:ct --reporter=list frontend/src/components/threads/__tests__/
 2. **Virtual Scrolling** - For lists with >100 items
 3. **Debounced Search** - 300ms debounce on search inputs
 4. **Lazy Loading** - Images and avatars use `loading="lazy"`
-5. **Polling Intervals** - 30-second polling for notifications and thread updates
+5. **Polling Intervals** - 30-second polling for the thread list
 
 ---
 

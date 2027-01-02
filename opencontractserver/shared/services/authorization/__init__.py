@@ -3,11 +3,11 @@
 from django.db.models import QuerySet
 
 from opencontractserver.shared import refusals
+from opencontractserver.shared.db_utils import MALFORMED_KEY
 from opencontractserver.types.enums import PermissionTypes
 
 from .actions import VERBS
 
-MALFORMED_KEY = (ValueError, TypeError, OverflowError)
 NO_ROW = object()
 
 

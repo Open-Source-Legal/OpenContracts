@@ -19,14 +19,12 @@ from opencontractserver.annotations.services import (
 from opencontractserver.constants.corpus_branding import CORPUS_BRANDING_AGENT_TOOLS
 from opencontractserver.conversations.models import Conversation
 from opencontractserver.corpuses.services.branding import _generate_readme
+from opencontractserver.corpuses.services.corpus_actions import CorpusActionService
 from opencontractserver.corpuses.services.corpus_groups import CorpusGroupService
 from opencontractserver.enrichment import constants as enrichment
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.extracts.services import ExtractService, MetadataService
 from opencontractserver.llms.tools.moderation_tools import add_thread_message
-from opencontractserver.shared.services.authorization.corpus_actions import (
-    can_use_resource,
-)
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tests.helpers import execute_as
 from opencontractserver.tests.permissioning.test_private_names import NamesTestCase
@@ -239,7 +237,9 @@ class InactiveAgentTests(NamesTestCase):
         self.assertNotIn(agent, search(self.manager, corpus_id=self.corpus.pk))
         by_slug = AgentConfigurationService.get_active_agents_by_slugs
         self.assertNotIn(agent, by_slug(self.manager, [agent.slug]))
-        self.assertFalse(can_use_resource(self.manager, agent, self.corpus.pk))
+        self.assertFalse(
+            CorpusActionService.can_use_resource(self.manager, agent, self.corpus.pk)
+        )
         group = CorpusGroupService.create_group(
             self.manager, title="G", default_agent_pk=agent.pk
         )

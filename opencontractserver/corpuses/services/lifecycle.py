@@ -25,9 +25,9 @@ from opencontractserver.constants.corpus_lifecycle import (
 from opencontractserver.corpuses.services.corpus_documents import (
     CorpusDocumentService,
 )
+from opencontractserver.corpuses.services.folder_rules import FolderRules
 from opencontractserver.corpuses.services.visibility import CorpusVisibilityService
 from opencontractserver.shared.services.authorization import corpuses as access
-from opencontractserver.shared.services.authorization import may, not_found
 from opencontractserver.shared.services.authorization.other_rules import also_decides
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
@@ -123,7 +123,7 @@ class DocumentLifecycleService(BaseService):
             Requires corpus DELETE permission, and no wall around the document
         """
         # Permission check
-        if not may(user, corpus, PermissionTypes.DELETE):
+        if cls.require_permission(corpus, user, PermissionTypes.DELETE):
             return (
                 False,
                 "Permission denied: You do not have delete access to this corpus",
@@ -168,9 +168,10 @@ class DocumentLifecycleService(BaseService):
 
         # Permission check
         document = document_path.document
-        allowed = may(user, document_path.corpus, PermissionTypes.UPDATE)
+        corpus = document_path.corpus
+        allowed = not cls.require_permission(corpus, user, PermissionTypes.UPDATE)
         if allowed and not cls.user_has(document, user, PermissionTypes.READ):
-            not_found(user, Document, document.pk)
+            cls.not_found(user, Document, document.pk)
             allowed = False
         if not allowed:
             return (
@@ -305,7 +306,7 @@ class DocumentLifecycleService(BaseService):
         from opencontractserver.documents.versioning import permanently_delete_document
 
         # Permission check - same as soft delete
-        if not may(user, corpus, PermissionTypes.DELETE):
+        if cls.require_permission(corpus, user, PermissionTypes.DELETE):
             return (
                 False,
                 "Permission denied: You do not have delete access to this corpus",
@@ -360,7 +361,7 @@ class DocumentLifecycleService(BaseService):
         )
 
         # Permission check
-        if not may(user, corpus, PermissionTypes.DELETE):
+        if cls.require_permission(corpus, user, PermissionTypes.DELETE):
             return (
                 0,
                 "Permission denied: You do not have delete access to this corpus",
@@ -438,13 +439,13 @@ class DocumentLifecycleService(BaseService):
         from opencontractserver.documents.models import DocumentPath
 
         # Permission check
-        if not may(user, corpus, PermissionTypes.DELETE):
+        if cls.require_permission(corpus, user, PermissionTypes.DELETE):
             return (
                 0,
                 "Permission denied: You do not have delete access to this corpus",
             )
 
-        if access.folder_that_has_to_stay(
+        if FolderRules.folder_that_has_to_stay(
             user, CorpusFolder.objects.filter(corpus=corpus), PermissionTypes.DELETE
         ):
             return 0, "Cannot empty the corpus: a folder in it has to be kept."

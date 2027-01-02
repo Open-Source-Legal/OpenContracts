@@ -23,10 +23,8 @@ from django.db.models import Count, Exists, OuterRef
 
 from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services import BaseService, ServiceResult
-from opencontractserver.shared.services.authorization.corpuses import (
-    active_paths,
-    can_replace_document,
-)
+from opencontractserver.shared.services.authorization.corpuses import active_paths
+from opencontractserver.shared.services.authorization.ethical_walls import walled
 from opencontractserver.shared.services.authorization.other_rules import also_decides
 from opencontractserver.types.enums import PermissionTypes
 
@@ -47,6 +45,39 @@ RESTORED_FIELDS = (
 
 class DocumentVersionService(BaseService):
     """Permission-aware access to the versions of a document."""
+
+    @classmethod
+    def can_replace_document(cls, user, path, *, attempt=True, whoever_wrote_it=False):
+        """Put a new version at ``path``: by upload, or by restoring an earlier one.
+
+        UPDATE on the corpus is asked separately. The document at the path must be the user's
+        to change as well, or theirs from the first version: a version from an earlier release
+        belongs to its uploader.
+        ``whoever_wrote_it`` leaves that out, for a caller with a rule of its own.
+        An ethical wall stops all of them.
+        """
+        document, update = path.document, PermissionTypes.UPDATE
+        if (
+            user.is_authenticated
+            and (whoever_wrote_it or cls.tree_owner_id(document) == user.pk)
+            and not walled(user, document, update)
+        ):
+            return True
+        if attempt:
+            return not cls.require_permission(document, user, update)
+        return cls.user_has(document, user, update)
+
+    @staticmethod
+    def tree_owner_id(document):
+        """The creator of the first version, whom new versions of it belong to."""
+        from opencontractserver.documents.models import Document
+
+        return (
+            Document.objects.filter(version_tree_id=document.version_tree_id)
+            .order_by("pk")
+            .values_list("creator_id", flat=True)
+            .first()
+        )
 
     @classmethod
     def get_version_counts_by_tree(
@@ -153,7 +184,7 @@ class DocumentVersionService(BaseService):
         if corpus is None or not cls.user_has(corpus, user, PermissionTypes.UPDATE):
             return False
         path = cls._current_path(corpus, document)
-        return path is not None and can_replace_document(user, path, attempt=False)
+        return path is not None and cls.can_replace_document(user, path, attempt=False)
 
     @classmethod
     def restore_to_version(cls, user, version_id, corpus_id) -> ServiceResult:
@@ -184,7 +215,7 @@ class DocumentVersionService(BaseService):
             path = cls._current_path(corpus, version, lock=True)
             if path is None:
                 return ServiceResult.failure("Document not found in this corpus")
-            if not can_replace_document(user, path):
+            if not cls.can_replace_document(user, path):
                 return denied
             if not path.document.is_current:
                 return ServiceResult.failure(
@@ -220,4 +251,24 @@ also_decides(
     "put an earlier version back",
     "documents/services/versions.py::can_restore",
     _restores,
+)
+
+
+def _replaces(user, document) -> bool:
+    """In one of its corpuses. That takes UPDATE there as well."""
+    from opencontractserver.documents.models import DocumentPath
+
+    paths = DocumentPath.objects.live(document=document).select_related("corpus")
+    return any(
+        DocumentVersionService.user_has(path.corpus, user, PermissionTypes.UPDATE)
+        and DocumentVersionService.can_replace_document(user, path, attempt=False)
+        for path in paths
+    )
+
+
+also_decides(
+    "documents.Document",
+    "replace it",
+    "documents/services/versions.py::can_replace_document",
+    _replaces,
 )

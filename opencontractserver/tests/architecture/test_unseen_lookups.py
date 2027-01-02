@@ -14,11 +14,13 @@ from opencontractserver.shared.architecture_audit import (
 
 ROOT = GRAPHQL_DIR.parents[1]
 SEEN_OR_NOT_ASKED_FOR = {
-    # They call ``BaseService.none_of`` themselves, because an address is no ID.
+    # They call ``BaseService.not_found`` themselves, because an address is no ID.
     "config/graphql/research_queries.py::_resolve_Query_research_report_by_slug",
     "opencontractserver/corpuses/services/artifact_service.py::get_by_slug",
     # The second try for a document that ``get_or_none`` did not find.
     "opencontractserver/corpuses/services/folder_documents.py::move_document_to_folder_by_id",
+    # A job that an event started. Nobody asked for the thread.
+    "opencontractserver/corpuses/services/action_rules.py::thread_in_scope",
     # Checks a row again that the caller has already, or one that it points at.
     "config/graphql/document_types.py::_assert_user_can_read",
     "config/graphql/document_types.py::_resolve_DocumentType_has_version_history",

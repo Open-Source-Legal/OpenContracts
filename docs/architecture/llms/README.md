@@ -573,18 +573,18 @@ The framework ships a substantial library of built-in tools under
 
 | Tool family | File | Purpose |
 |---|---|---|
-| Annotations | `annotations.py` | Read / create annotations and labels |
-| Documents | `documents.py` | Document metadata, summaries, file access |
-| Notes | `notes.py` | Read / write per-document notes |
-| Document summaries | `document_summaries.py`, `md_summaries.py` | Generate and read markdown summaries |
-| Page images | `page_images.py` | Vision tools — fetch page images for multimodal models |
-| Search | `search.py`, `document_indexing.py`, `text_extracts.py` | Vector search, keyword search, sourced text-span retrieval |
-| Links | `links.py` | Create / read `OC_URL` link annotations |
-| CAML / corpus articles | `caml_article.py` | Read / write the corpus's markdown "README" article |
-| Memory | `memory.py` | Read the curated corpus memory document |
-| Descriptions | `descriptions.py` | Read / update corpus and document descriptions |
-| **PII** | `pii.py` | Scan documents for PII via the Privacy Filter microservice and persist results as annotations |
-| Privacy Filter client | `_privacy_filter_client.py` | HTTP client for the external Privacy Filter service |
+| Annotations | `core_tools/annotations.py` | Read / create annotations and labels |
+| Documents | `core_tools/documents.py` | Document metadata, summaries, file access |
+| Notes | `core_tools/notes.py` | Read / write per-document notes |
+| Document summaries | `core_tools/document_summaries.py`, `core_tools/md_summaries.py` | Generate and read markdown summaries |
+| Page images | `core_tools/page_images.py` | Vision tools — fetch page images for multimodal models |
+| Search | `core_tools/search.py`, `core_tools/document_indexing.py`, `core_tools/text_extracts.py` | Vector search, keyword search, sourced text-span retrieval |
+| Links | `core_tools/links.py` | Create / read `OC_URL` link annotations |
+| CAML / corpus articles | `core_tools/caml_article.py` | Read / write the corpus's markdown "README" article |
+| Memory | `core_tools/memory.py` | Read the curated corpus memory document |
+| Descriptions | `core_tools/descriptions.py` | Read / update corpus and document descriptions |
+| **PII** | `core_tools/pii.py` | Scan documents for PII via the Privacy Filter microservice and persist results as annotations |
+| Privacy Filter client | `core_tools/_privacy_filter_client.py` | HTTP client for the external Privacy Filter service |
 
 In addition, `opencontractserver/llms/tools/web_search_tools.py` exposes a
 real-time web search tool that agents can call mid-conversation. Set
@@ -800,7 +800,7 @@ prompt, and everyone who can read the corpus sees its answer.
   `pre_authorized_tools` lists those tools. When the list is empty, all tools of
   the run are authorized, except for the ones that the agent lists in
   `permission_required_tools`.
-  (`shared/services/authorization/corpus_actions.py::runnable_tools`)
+  (`corpuses/services/action_rules.py::runnable_tools`)
 - A thread action also gets every moderation tool, even if its agent doesn't
   list it. With an empty list these are authorized too, so list the tools you
   want if the run must not moderate. `similarity_search`, `list_documents` and
@@ -810,7 +810,7 @@ prompt, and everyone who can read the corpus sees its answer.
   extract are left out, also from searches, unless the person who set up the
   action can read them. Messages are posted as the action's own agent, so an
   action without an agent cannot post.
-  (`RunScope` in the same module)
+  (`shared/services/authorization/corpus_actions.py::RunScope`)
 - No run gets the tools in `constants/tools.py::CORPUS_CREATING_TOOLS`.
 - Tools that answer from everything the acting user can see, listed in
   `constants/tools.py::ACTOR_SCOPED_TOOLS`, are left out unless the person who
@@ -1564,7 +1564,7 @@ This applies to all three agent creation sites in `pydantic_ai_agents.py`: `Pyda
 
 > **Version note**: Verified against pydantic-ai 0.2.20. Future versions may unify these parameters.
 
-**All production tools MUST be async (`a`-prefixed in `core_tools.py`)**
+**All production tools MUST be async (`a`-prefixed in `tools/core_tools/`)**
 
 **Registered tools MUST declare a return type made of plain data.** The result is sent to the model, and a Django model instance can't be serialized. `opencontractserver/tests/test_agent_tool_results.py` checks every registered tool.
 
@@ -1644,19 +1644,9 @@ The framework enforces permissions at three distinct layers, creating a defense-
 
 #### Layer 1: Consumer Validation (Entry Point)
 
-**Location**: `opencontractserver/consumers/unified_agent_consumer.py`
+**Location**: [`config/websocket/consumers/unified_agent_conversation.py`](../../../config/websocket/consumers/unified_agent_conversation.py)
 
-The WebSocket consumer (or API endpoint) performs initial READ permission validation:
-
-```python
-# Consumer checks READ access before creating agent
-if not corpus.user_can(user, "READ"):
-    raise PermissionDenied("User lacks READ access to corpus")
-
-# Similarly for documents
-if not document.user_can(user, "READ"):
-    raise PermissionDenied("User lacks READ access to document")
-```
+`UnifiedAgentConsumer.connect()` loads the corpus and the document only if the user can read them, and closes the socket otherwise. `_validate_resource_permissions()` asks again for every client frame and every 30 seconds (`config/websocket/auth_handshake.py::_watch_authorization`), so a chat can go on for that long after access is taken away.
 
 **Purpose**: Ensure the user can even access the document/corpus before creating an agent.
 
@@ -1777,7 +1767,7 @@ Understanding the permission model requires familiarity with these key files:
 | [`agents/pydantic_ai_agents.py`](../../../opencontractserver/llms/agents/pydantic_ai_agents.py) | Tool assembly with flag assignment | `PydanticAIDocumentAgent.create()`, `PydanticAICorpusAgent.create()` |
 | [`tools/pydantic_ai_tools.py`](../../../opencontractserver/llms/tools/pydantic_ai_tools.py) | Runtime permission validation | `_check_user_permissions()` (module-level), `_validate_resource_id_params()`, `PydanticAIToolWrapper` |
 | [`authorization/standard.py`](../../../opencontractserver/shared/services/authorization/standard.py) | Core permission rule | `holds()` (the body behind `Manager.user_can` / `obj.user_can`) |
-| `consumers/unified_agent_consumer.py` | WebSocket consumer with entry validation | Initial READ permission checks |
+| [`consumers/unified_agent_conversation.py`](../../../config/websocket/consumers/unified_agent_conversation.py) | WebSocket consumer with entry validation | `UnifiedAgentConsumer.connect()`, `_validate_resource_permissions()` |
 
 ### Best Practices for Tool Development
 
@@ -2584,109 +2574,13 @@ The framework is designed for extensibility. Here's how to contribute:
 
 ### Adding a New Framework
 
-To add support for a new LLM framework (e.g., LangChain, Haystack):
+PydanticAI is the only framework so far, and its modules are the example to follow:
 
-1. **Add Framework Enum** (in [`types.py`](../../../opencontractserver/llms/types.py)):
-   ```python
-   class AgentFramework(Enum):
-       PYDANTIC_AI = "pydantic_ai"
-       LANGCHAIN = "langchain"  # New framework
-   ```
-
-2. **Implement Agent Adapters**:
-   - Create `agents/langchain_agents.py`
-   - Define classes inheriting from `CoreAgentBase` (from [`agents/core_agents.py`](../../../opencontractserver/llms/agents/core_agents.py)).
-   
-   ```python
-   # agents/langchain_agents.py
-   from typing import AsyncGenerator, Type, TypeVar, Optional # For Python < 3.9, else from collections.abc import AsyncGenerator
-   from opencontractserver.llms.agents.core_agents import (
-       CoreAgentBase, SourceNode, AgentConfig, 
-       UnifiedStreamEvent, ThoughtEvent, ContentEvent, FinalEvent
-    )
-   
-   T = TypeVar("T")
-    # from opencontractserver.documents.models import Document
-    # from opencontractserver.corpuses.models import Corpus
-
-    class LangChainDocumentAgent(CoreAgentBase):
-        # def __init__(self, config: AgentConfig, conversation_manager: CoreConversationManager, underlying_agent: Any):
-        #     super().__init__(config, conversation_manager)
-        #     self.underlying_agent = underlying_agent
-        pass # Simplified for brevity
-        
-        @classmethod
-        async def create(
-            cls, 
-            # document: Document, 
-            # corpus: Corpus, 
-            config: AgentConfig, 
-            conversation_manager: CoreConversationManager,
-            tools: list = None
-        ): # -> "LangChainDocumentAgent":
-            # Initialize your LangChain agent here (e.g., langchain_agent = ...)
-            # return cls(config, conversation_manager, langchain_agent)
-            pass
-        
-        async def _chat_raw(self, message: str, **kwargs) -> tuple[str, list[SourceNode], dict]:
-            # Implement raw chat using your framework (no DB operations)
-            # Return tuple of (content, sources, metadata)
-            # CoreAgentBase will handle all message storage automatically
-            pass
-        
-        async def _stream_raw(self, message: str, **kwargs) -> AsyncGenerator[UnifiedStreamEvent, None]:
-            # Implement raw streaming using your framework (no DB operations)
-            # Yield UnifiedStreamEvent objects (ThoughtEvent, ContentEvent, etc.)
-            # CoreAgentBase wrapper will handle message storage and incremental updates automatically
-            # Call self._emit_observer_event(event) to forward events to any configured observer
-            pass
-        
-        async def _structured_response_raw(
-            self, 
-            prompt: str, 
-            target_type: Type[T],
-            *,
-            system_prompt: Optional[str] = None,
-            model: Optional[str] = None,
-            tools: Optional[list] = None,
-            temperature: Optional[float] = None,
-            max_tokens: Optional[int] = None,
-            **kwargs
-        ) -> Optional[T]:
-            # Implement structured data extraction using your framework
-            # Return instance of target_type or None on failure
-            # No DB operations - this is ephemeral extraction
-            pass
-    ```
-
-3. **Integrate into `UnifiedAgentFactory`** (in [`agents/agent_factory.py`](../../../opencontractserver/llms/agents/agent_factory.py)):
-   ```python
-   # elif framework == AgentFramework.LANGCHAIN:
-   #     from opencontractserver.llms.agents.langchain_agents import LangChainDocumentAgent # Or CorpusAgent
-   #     if for_document:
-   #         return await LangChainDocumentAgent.create(
-   #             document=document_obj, # Ensure document_obj and corpus_obj are passed
-   #             corpus=corpus_obj,
-   #             config=config,
-   #             conversation_manager=conversation_manager,
-   #             tools=framework_tools
-   #         )
-   #     else: # for_corpus
-   #         # return await LangChainCorpusAgent.create(...)
-   #         pass
-   pass # Simplified
-   ```
-
-4. **Add Tool Support**:
-   - Create `tools/langchain_tools.py` if needed.
-   - Implement tool conversion from `CoreTool` to your framework's tool format.
-   - Update [`tools/tool_factory.py`](../../../opencontractserver/llms/tools/tool_factory.py) (`UnifiedToolFactory`) to handle the new framework.
-
-5. **Add Vector Store Support**:
-   - Create `vector_stores/langchain_vector_stores.py`.
-   - Implement adapter around `CoreAnnotationVectorStore` (see [`vector_stores/core_vector_stores.py`](../../../opencontractserver/llms/vector_stores/core_vector_stores.py)).
-   - Update [`vector_stores/vector_store_factory.py`](../../../opencontractserver/llms/vector_stores/vector_store_factory.py).
-
+1. **Enum**: Add the framework to `llms/types.py::AgentFramework`.
+2. **Agents**: Add a module next to `agents/pydantic_ai_agents.py`, with an agent for documents and one for corpuses. Both inherit from `agents/core_agents.py::CoreAgentBase` and implement `_chat_raw()`, `_stream_raw()` and `_structured_response_raw()`. These only talk to the framework. `CoreAgentBase` stores the messages and forwards events to the observer.
+3. **Factory**: Handle the framework in both methods of `agents/agent_factory.py::UnifiedAgentFactory`.
+4. **Tools**: Convert `CoreTool` to the framework's format, as `tools/pydantic_ai_tools.py::PydanticAIToolWrapper` does, and handle the framework in `tools/tool_factory.py::UnifiedToolFactory`. The wrapper also runs the checks of [layer 3](#layer-3-runtime-validation-tool-execution), so a new one has to run them too.
+5. **Vector store**: Wrap `vector_stores/core_vector_stores.py::CoreAnnotationVectorStore`, as `vector_stores/pydantic_ai_vector_stores.py` does, and handle the framework in `vector_stores/vector_store_factory.py::UnifiedVectorStoreFactory`.
 6. **Testing**:
    - Create comprehensive tests following the patterns in existing test files (e.g., `test_pydantic_ai_agents.py`).
    - Test the public `chat()`, `stream()`, and `structured_response()` methods (which are provided by `CoreAgentBase`), conversation management, tool usage, and error handling.

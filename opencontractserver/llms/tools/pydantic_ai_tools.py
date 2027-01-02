@@ -29,6 +29,9 @@ from opencontractserver.constants.tools import (
     MODERATION_TOOL_ACTIONS,
     TOOL_ERROR_PREFIX,
 )
+from opencontractserver.conversations.services.conversation_service import (
+    ConversationService,
+)
 from opencontractserver.llms.context_guardrails import (
     CompactionConfig,
     truncate_tool_output,
@@ -47,9 +50,7 @@ from opencontractserver.llms.tools.tool_factory import CoreTool
 from opencontractserver.shared import refusals
 from opencontractserver.shared.audit_actor import coming_by
 from opencontractserver.shared.services import BaseService
-from opencontractserver.shared.services.authorization import not_found, refused
 from opencontractserver.shared.services.authorization.corpus_actions import RunScope
-from opencontractserver.shared.services.authorization.discussions import changed_by
 from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
@@ -235,9 +236,11 @@ def _record_target(user: Any, model: Any, pks: Iterable[int], *, writes: bool) -
     """
     for pk in pks:
         if writes:
-            refused(user, model, PermissionTypes.UPDATE, pk=pk, in_any_case=True)
+            BaseService.refused(
+                user, model, PermissionTypes.UPDATE, pk=pk, in_any_case=True
+            )
         else:
-            not_found(user, model, pk)
+            BaseService.not_found(user, model, pk)
 
 
 async def _check_target_permissions(
@@ -263,7 +266,6 @@ async def _check_target_permissions(
     from opencontractserver.agents.models import AgentConfiguration
     from opencontractserver.annotations.models import Annotation, Note
     from opencontractserver.conversations.models import ChatMessage, Conversation
-    from opencontractserver.conversations.services import ConversationService
     from opencontractserver.corpuses.models import Corpus
     from opencontractserver.documents.models import Document
 
@@ -318,7 +320,7 @@ async def _check_target_permissions(
             or not ConversationService.may_run(user, row, action)
         ):
             if row is not None:
-                refused(user, row, changed_by(action))
+                BaseService.refused(user, row, ConversationService.changed_by(action))
             raise PermissionError("Only a moderator of the thread can do this")
 
     if scope is not None:

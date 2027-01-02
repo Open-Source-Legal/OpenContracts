@@ -57,18 +57,12 @@ from config.graphql.core.relay import (
 from config.graphql.core.scalars import GenericScalar
 from config.graphql.filters import AnnotationFilter, CorpusActionFilter
 from opencontractserver.analyzer.models import Analysis, Analyzer, GremlinEngine
+from opencontractserver.annotations.services.label_service import LabelService
 from opencontractserver.constants.extracts import MAX_FULL_DATACELL_LIST_LIMIT
 from opencontractserver.corpuses.models import CorpusActionExecution
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.notifications.models import Notification
-from opencontractserver.shared.services.authorization.ethical_walls import (
-    fence,
-    unwalled,
-)
-from opencontractserver.shared.services.authorization.labels import (
-    unscreened_labels,
-    without_walled_labels,
-)
+from opencontractserver.shared.services.authorization.ethical_walls import fence
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id
@@ -116,7 +110,7 @@ def _resolve_AnalyzerType_full_label_list(root, info):
 
     Port of AnalyzerType.resolve_full_label_list
     """
-    return unscreened_labels(info.context.user, root)
+    return LabelService.unscreened_labels(info.context.user, root)
 
 
 @strawberry.type(name="AnalyzerType")
@@ -133,7 +127,7 @@ class AnalyzerType(Node):
 
     @strawberry.field(name="manifest")
     def manifest(self, info: strawberry.Info) -> GenericScalar | None:
-        return without_walled_labels(info.context.user, self)
+        return LabelService.without_walled_labels(info.context.user, self)
 
     @strawberry.field(name="description")
     def description(self, info: strawberry.Info) -> str:
@@ -1279,7 +1273,7 @@ def _shown_columns(root, info):
         prefetch_related_objects(fieldsets, "columns")
         rows = [column for each in fieldsets for column in each.columns.all()]
         shown = defaultdict(list)
-        for column in unwalled(info.context.user, rows):
+        for column in BaseService.unwalled(info.context.user, rows):
             shown[column.fieldset_id].append(column)
         return shown
 

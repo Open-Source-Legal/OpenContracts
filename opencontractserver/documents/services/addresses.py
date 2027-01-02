@@ -9,7 +9,6 @@ from django.db.models import Exists, OuterRef, Q, QuerySet
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.services import BaseService
-from opencontractserver.shared.services.authorization import opened
 from opencontractserver.shared.services.authorization.corpuses import (
     covered_paths,
     readable_paths,
@@ -53,14 +52,14 @@ class DocumentAddressService(BaseService):
             meant = Q(creator__slug=owner_slug, slug=document_slug)
             document = cls.filter_visible(Document, user).filter(meant).first()
             if document is None:
-                cls.none_of(Document.objects.filter(meant), user)
+                cls.not_found(user, Document.objects.filter(meant))
             else:
-                opened(user, Document, document.pk)
+                cls.opened(user, Document, document.pk)
             return document
         meant = Q(creator__slug=owner_slug, slug=corpus_slug)
         corpus = cls.filter_visible(Corpus, user).filter(meant).first()
         if corpus is None:
-            cls.none_of(Corpus.objects.filter(meant), user)
+            cls.not_found(user, Corpus.objects.filter(meant))
             return None
         creator_slug = creator_slug or None
         document = cls._opened_in(
@@ -81,10 +80,10 @@ class DocumentAddressService(BaseService):
                     version_number=version_number,
                 )
             named = Document.objects.filter(pk__in=filed.values("document_id"))
-            cls.none_of(named, user)
+            cls.not_found(user, named)
         else:
-            opened(user, Document, document.pk)
-            opened(user, Corpus, corpus.pk)
+            cls.opened(user, Document, document.pk)
+            cls.opened(user, Corpus, corpus.pk)
         return document
 
     @classmethod

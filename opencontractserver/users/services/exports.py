@@ -12,7 +12,6 @@ from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services.corpus_documents import CorpusDocumentService
 from opencontractserver.documents.models import Document
 from opencontractserver.shared.services import BaseService, ServiceResult
-from opencontractserver.shared.services.authorization import went_without
 from opencontractserver.shared.services.authorization.corpuses import readable_paths
 from opencontractserver.types.enums import (
     AnnotationFilterMode,
@@ -101,7 +100,7 @@ class UserExportService(BaseService):
                 analyzed_corpus_id=corpus.pk, pk__in=named
             )
             readable = list(analyses.values_list("pk", flat=True))
-            went_without(user, Analysis, named - set(readable))
+            cls.went_without(user, Analysis, named - set(readable))
 
         # TODO(#816): refactor export path to use collect_corpus_objects
         # Collect the readable doc_ids in the corpus via DocumentPath

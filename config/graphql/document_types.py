@@ -81,8 +81,6 @@ from opencontractserver.documents.services import (
 )
 from opencontractserver.shared.audit_actor import coming_by
 from opencontractserver.shared.request_memo import request_memo
-from opencontractserver.shared.services.authorization import opened
-from opencontractserver.shared.services.authorization.checked import is_checked
 from opencontractserver.shared.services.authorization.corpuses import readable_paths
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
@@ -171,7 +169,7 @@ def _open_file(link, root, info):
     found = link(root, info)
     if found and settings.AUDIT_OPENS:
         with coming_by(*way_to(info)):
-            opened(info.context.user, Document, root.pk)
+            BaseService.opened(info.context.user, Document, root.pk)
     return found
 
 
@@ -2830,7 +2828,7 @@ class DocumentRelationshipType(Node):
 
 def _get_queryset_DocumentRelationshipType(queryset, info):
     """Port of DocumentRelationshipType.get_queryset."""
-    if is_checked(queryset, info.context.user):
+    if BaseService.is_checked(queryset, info.context.user):
         return queryset
 
     # Fall back to service-based permission filtering.

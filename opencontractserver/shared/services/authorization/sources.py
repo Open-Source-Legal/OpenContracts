@@ -2,7 +2,6 @@
 
 from typing import Any
 
-from django.contrib.auth.models import AnonymousUser
 from django.db.models import Exists, OuterRef, Q
 
 from opencontractserver.analyzer.models import Analysis
@@ -69,18 +68,6 @@ def fieldsets(rows, user):
     return source_details(rows.filter(by_own_rights(rows.model, user)), user, "corpus")
 
 
-def editable_fieldsets(user):
-    """Extraction schemas that ``user`` may change. A corpus manages its metadata schema."""
-    return rows_by_own_rights(Fieldset, user, P.UPDATE).filter(corpus__isnull=True)
-
-
-def editable_columns(user):
-    """The columns of those schemas."""
-    return Column.objects.filter(
-        fence(Column, user, P.UPDATE), fieldset__in=editable_fieldsets(user)
-    )
-
-
 def columns(rows, user):
     """A schema supplies its columns, and a corpus its metadata fields."""
     return rows.filter(
@@ -107,17 +94,6 @@ COLUMN_CHANGES = Via("fieldset__corpus") | (Without("fieldset__corpus") & _OF_A_
 def extract_details(user):
     """A readable parent alone cannot disclose private extract results."""
     return source_details(extracts_by_own_rights(user), user, "corpus")
-
-
-def previewed_extracts():
-    """Public extracts of public corpuses. A link preview names them.
-
-    That is all of an extract that somebody sees without signing in.
-    """
-    visitor = AnonymousUser()
-    return rows_by_own_rights(Extract, visitor, P.READ).filter(
-        corpus__in=rows_by_own_rights(Corpus, visitor)
-    )
 
 
 def analysis_details(user):
@@ -167,7 +143,7 @@ def look_up_filed(cells) -> dict[tuple[Any, Any], bool]:
     """Whether the corpus of each metadata value still has its document, by the two IDs.
 
     For flags, so a request may remember it. The mutations ask again
-    (``corpuses.py::document_record_error``).
+    (``document_records.py::change_error``).
     """
     memo = request_memo("metadata on filed documents")
     pairs = {
@@ -219,9 +195,3 @@ CELL_CHANGES = EachOf(
     )
     | (_WITHOUT_EXTRACT & Without(_CORPUS_OF_CELL) & OWN_RIGHTS)
 )
-
-
-def extract_annotation_ids(user, extract_id, document_id):
-    """What the cells of an extract quote from a document, for whoever sees the cells."""
-    cells = Datacell.objects.filter(extract_id=extract_id, document_id=document_id)
-    return datacell_details(cells, user).values_list("sources__id", flat=True)

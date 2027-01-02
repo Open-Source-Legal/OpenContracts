@@ -22,6 +22,7 @@ from config.ratelimit.rates import RateLimits
 from opencontractserver.shared import refusals
 from opencontractserver.shared.audit_actor import coming_by
 from opencontractserver.shared.request_memo import forget_memos
+from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.shared.services.records import RecordService
 from opencontractserver.utils.ids import from_global_id, to_global_id
 
@@ -113,9 +114,13 @@ def _drf_mutation_body(
     lookup_field: str,
     info: Any,
     kwargs: dict[str, Any],
+    update: Callable[..., ServiceResult] | None = None,
 ) -> Any:
+    """``update(user, pk, serializer, data)`` takes the place of ``RecordService.update``
+    for a model with rules of its own about that."""
     ok = False
     obj_id = None
+    obj: Any
 
     try:
         if not info.context.user:
@@ -130,7 +135,17 @@ def _drf_mutation_body(
             else:
                 kwargs[pk_field] = from_global_id(raw_value)[1]
 
-        if lookup_field in kwargs:
+        if lookup_field in kwargs and update is not None:
+            result = update(
+                info.context.user,
+                from_global_id(kwargs[lookup_field])[1],
+                serializer,
+                kwargs,
+            )
+            if not result.ok:
+                return payload_cls(ok=False, message=result.error, obj_id=None)
+            obj = result.value
+        elif lookup_field in kwargs:
             obj = RecordService.update(
                 info.context.user,
                 model,

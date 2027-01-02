@@ -12,8 +12,8 @@ left out, without a hint that they exist.
 
 | Kind | You can mention it when | Decided in |
 | --- | --- | --- |
-| Corpus | you created it, hold a grant to create, update or delete, or it is public | `mentions.py::mentionable_corpuses` |
-| Document | you created it or a corpus that holds it, hold such a grant on either, or it is public and either in no corpus or in one you can READ | `mentions.py::mentionable_documents` |
+| Corpus | you created it, hold a grant to create, update or delete, or it is public | `mentions.py::corpuses` |
+| Document | you created it or a corpus that holds it, hold such a grant on either, or it is public and either in no corpus or in one you can READ | `mentions.py::documents` |
 | Annotation, note | you can READ it | their policies |
 | Agent | you can READ it and it is active | `agent_configuration_service.py::search_mentionable_agents` |
 | Person | you can see their profile | `user_service.py::get_visible_users` |
@@ -33,7 +33,7 @@ left out, without a hint that they exist.
 - People are found by slug and handle. Usernames and email addresses are not searched, so
   the menu cannot confirm that an address has an account.
 
-`mentions.py` is in `opencontractserver/shared/services/authorization/`.
+`mentions.py` is in `opencontractserver/conversations/services/`.
 
 ## What readers see
 

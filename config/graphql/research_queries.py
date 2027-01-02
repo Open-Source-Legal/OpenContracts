@@ -147,7 +147,7 @@ def _resolve_Query_research_report_by_slug(root, info, slug, **kwargs):
     user = info.context.user
     report = BaseService.filter_visible(ResearchReport, user).filter(slug=slug).first()
     if report is None:
-        BaseService.none_of(ResearchReport.objects.filter(slug=slug), user)
+        BaseService.not_found(user, ResearchReport.objects.filter(slug=slug))
     return report
 
 

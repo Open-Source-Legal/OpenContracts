@@ -33,12 +33,12 @@ from opencontractserver.conversations.models import (
     ModerationAction,
     ModerationActionType,
 )
+from opencontractserver.conversations.services.conversation_service import (
+    ConversationService,
+)
 from opencontractserver.documents.models import Document, DocumentRelationship
 from opencontractserver.documents.services import DocumentRelationshipService
 from opencontractserver.extracts.services import ExtractService
-from opencontractserver.shared.services.authorization.discussions import (
-    moderation_history,
-)
 from opencontractserver.shared.services.authorization.policies import POLICIES, visible
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tests.helpers import execute_as
@@ -227,7 +227,9 @@ class ListsWithoutDuplicatesTests(test_policies.PolicyCase):
         here = ModerationAction.objects.filter(conversation=thread)
         for user in (self.owner, User.objects.get(username="second")):
             with self.subTest(user=str(user)):
-                self.assertEqual(list(moderation_history(here, user)), [done])
+                self.assertEqual(
+                    list(ConversationService.moderation_history(here, user)), [done]
+                )
 
     def test_no_query_of_the_api_does_either(self):
         corpus = to_global_id("CorpusType", self.corpus.pk)

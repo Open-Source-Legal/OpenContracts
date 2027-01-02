@@ -42,11 +42,6 @@ from opencontractserver.enrichment.authorities import (
 )
 from opencontractserver.extracts.models import Column, Datacell, Fieldset
 from opencontractserver.extracts.services import MetadataService
-from opencontractserver.shared.services.authorization.discussions import (
-    can_edit_message,
-    can_moderate,
-    can_remove,
-)
 from opencontractserver.tasks.import_tasks import process_documents_zip
 from opencontractserver.tests.helpers import execute_as
 from opencontractserver.tests.permissioning.test_private_names import NamesTestCase
@@ -103,7 +98,9 @@ class DiscussionTests(NamesTestCase):
         """The hold can be around the message, its thread, or the corpus."""
         for around in (self.message, self.thread, self.corpus):
             with self.subTest(around=around):
-                self.assertTrue(can_edit_message(self.colleague, self.message))
+                self.assertTrue(
+                    ConversationService.can_edit_message(self.colleague, self.message)
+                )
                 wall = self.hold(around, "update_chatmessage")
                 for user in self.everyone:
                     result = ConversationService.edit_message(
@@ -122,15 +119,19 @@ class DiscussionTests(NamesTestCase):
     def test_a_message_is_not_removed(self):
         wall = self.hold(self.thread, "remove_chatmessage")
         for user in self.everyone:
-            self.assertFalse(can_remove(user, self.message), user)
+            self.assertFalse(ConversationService.can_remove(user, self.message), user)
             self.assertFalse(
                 ConversationService.delete(user, ChatMessage, self.message.pk).ok
             )
             with self.assertRaises(PermissionError):
                 self.message.soft_delete_message(user)
         # It says nothing about the thread or the text.
-        self.assertTrue(can_edit_message(self.colleague, self.message))
-        self.assertTrue(can_moderate(self.thread, self.moderator, "lock"))
+        self.assertTrue(
+            ConversationService.can_edit_message(self.colleague, self.message)
+        )
+        self.assertTrue(
+            ConversationService.can_moderate(self.thread, self.moderator, "lock")
+        )
         wall.delete()
         self.assertTrue(
             ConversationService.delete(self.moderator, ChatMessage, self.message.pk).ok
@@ -145,11 +146,15 @@ class DiscussionTests(NamesTestCase):
             wall = self.hold(self.corpus, *names)
             for user in self.everyone:
                 with self.subTest(hold=names, user=user):
-                    self.assertTrue(can_moderate(self.thread, user))
+                    self.assertTrue(ConversationService.can_moderate(self.thread, user))
                     for action in stopped:
-                        self.assertFalse(can_moderate(self.thread, user, action))
+                        self.assertFalse(
+                            ConversationService.can_moderate(self.thread, user, action)
+                        )
                     for action in open_ones:
-                        self.assertTrue(can_moderate(self.thread, user, action))
+                        self.assertTrue(
+                            ConversationService.can_moderate(self.thread, user, action)
+                        )
             wall.delete()
 
     def test_an_action_is_not_rolled_back(self):

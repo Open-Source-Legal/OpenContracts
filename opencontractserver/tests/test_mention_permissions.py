@@ -14,13 +14,10 @@ from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from walls import barriers
 
+from opencontractserver.conversations.services.mentions import MentionService
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.documents.models import Document, DocumentPath
-from opencontractserver.shared.services.authorization.mentions import (
-    mentionable_corpuses,
-    mentionable_documents,
-)
 from opencontractserver.tests.helpers import execute_as
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id, to_global_id
@@ -280,8 +277,8 @@ class CorpusMentionPermissionTestCase(TestCase):
         ]
         document = Document.objects.create(title="Private", creator=self.owner)
         for row, offered in (
-            (self.private_corpus, mentionable_corpuses),
-            (document, mentionable_documents),
+            (self.private_corpus, MentionService.corpuses),
+            (document, MentionService.documents),
         ):
             set_permissions_for_obj_to_user(user, row, writes)
             self.assertNotIn(row, offered(user))

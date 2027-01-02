@@ -49,6 +49,9 @@ from opencontractserver.corpuses.models import (
     CorpusActionExecution,
 )
 from opencontractserver.corpuses.services import CorpusService
+from opencontractserver.corpuses.services.import_destinations import (
+    ImportDestinationService,
+)
 from opencontractserver.documents.models import Document
 from opencontractserver.enrichment.authorities import (
     AuthorityCorpusBootstrapper,
@@ -74,9 +77,6 @@ from opencontractserver.mcp.tools import get_corpus_info
 from opencontractserver.notifications.models import (
     Notification,
     NotificationTypeChoices,
-)
-from opencontractserver.shared.services.authorization.imports import (
-    annotated_import_target,
 )
 from opencontractserver.tasks.export_tasks_v2 import build_corpus_v2_zip
 from opencontractserver.tasks.extract_orchestrator_tasks import mark_extract_complete
@@ -866,7 +866,12 @@ class ScreenedLabelTests(NamesTestCase):
         def allowed(user, text):
             labels = {"1": {"text": text, "label_type": TOKEN_LABEL}}
             data = {"text_labels": labels, "doc_labels": {}}
-            return annotated_import_target(user, self.corpus.pk, data) is not None
+            return (
+                ImportDestinationService.annotated_destination(
+                    user, self.corpus.pk, data
+                )
+                is not None
+            )
 
         self.assertFalse(allowed(self.colleague, "Project Falcon"))
         self.assertTrue(allowed(self.colleague, "Project Eagle"))

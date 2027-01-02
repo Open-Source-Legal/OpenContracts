@@ -30,11 +30,9 @@ from opencontractserver.constants.document_processing import (
     MAX_PATH_DISAMBIGUATION_SUFFIX,
     PATH_CONFLICT_MSG,
 )
+from opencontractserver.documents.services.versions import DocumentVersionService
 from opencontractserver.shared.QuerySets import is_live
-from opencontractserver.shared.services.authorization.corpuses import (
-    active_paths,
-    can_replace_document,
-)
+from opencontractserver.shared.services.authorization.corpuses import active_paths
 from opencontractserver.shared.services.base import BaseService
 
 if TYPE_CHECKING:
@@ -155,7 +153,7 @@ class CorpusPathService(BaseService):
         return {
             row.path
             for row in rows.select_related("document")
-            if can_replace_document(user, row, attempt=False)
+            if DocumentVersionService.can_replace_document(user, row, attempt=False)
         }
 
     @classmethod
@@ -234,7 +232,9 @@ class CorpusPathService(BaseService):
                 document__title=title,
             )
             for row in numbered.select_related("document").order_by("pk"):
-                if can_replace_document(user, row, attempt=False):
+                if DocumentVersionService.can_replace_document(
+                    user, row, attempt=False
+                ):
                     return row.path
         return path
 

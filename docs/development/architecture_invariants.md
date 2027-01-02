@@ -205,7 +205,7 @@ tasks, agent tools and `utils/`, the functions that take a user (`user`, `user_i
 Everything else on the server follows the rule for tasks: services, the pipeline, models
 and commands.
 
-Use `BaseService.get_or_none`, `roles.py::owned_rows` for what stays with the
+Use `BaseService.get_or_none`, `BaseService.owned_rows` for what stays with the
 author, or a named policy. `CHECKED_AFTER_LOOKUP` and `CHECKED_FOR_THE_USER`
 (`opencontractserver/tests/architecture/test_authorization_consumers.py`) name the
 functions whose lookups are checked elsewhere, and say where. Those lists only shrink.
@@ -232,7 +232,7 @@ left out on purpose, with the reason. It covers all of `config/` and `opencontra
 
 | Found | Do this instead |
 |---|---|
-| `require_update` or `whoever_wrote_it` with a value that may waive the check in `corpuses.py::can_replace_document` | Leave the argument out |
+| `require_update` or `whoever_wrote_it` with a value that may waive the check in `versions.py::can_replace_document` | Leave the argument out |
 | `is_public` set by hand: an assignment, `create`, `update`, `get_or_create`, `bulk_update`, a constructor | `access_events.py::set_public`. Where that does not fit: `record_publication` after the write and in its transaction. The write then goes into `SETS_THE_FLAG` with who may do it |
 | A `Datacell` query that does not mention `extract` | Filter on the extract, or on `extract__isnull=True` for metadata |
 
@@ -273,9 +273,10 @@ settings of the pipeline are validated and saved in `pipeline_settings_mutations
 row that `PipelineSettingsService.for_change` hands to administrators.
 
 `opencontractserver/tests/architecture/test_mutations_only_translate.py` fails for a
-mutation that asks by itself. The scan is `architecture_audit.py::access_decisions`. It goes
-by what such questions are called, and `ANSWERED_ELSEWHERE` in the test lists what only looks
-like one.
+mutation that asks by itself. The scan is `architecture_audit.py::access_decisions`. It knows
+the methods in the modules of rules (`*_rules.py`) and goes by what other questions are called.
+It has to see each rule that `explain_access` asks a service. `ANSWERED_ELSEWHERE` in the test
+lists what only looks like a question.
 
 ### Also enforced (tests only)
 
@@ -290,7 +291,8 @@ Each of these files in `opencontractserver/tests/architecture/` explains its rul
 - `test_graphql_dependencies.py`: the old GraphQL libraries do not come back.
 - `test_live_paths.py`: which documents are in a corpus now is defined once, in
   `opencontractserver/shared/QuerySets.py::is_live`.
-- `test_permission_docs.py`: links and code pointers in the permission docs lead somewhere.
+- `test_permission_docs.py`: links and code pointers lead somewhere in the docs listed there
+  (permissioning, collaboration system, LLM framework).
 - `test_request_memos.py`: what access checks remember for a request is kept in
   `opencontractserver/shared/request_memo.py`, which finds the request by itself, so no
   service takes one. Every GraphQL mutation forgets it.

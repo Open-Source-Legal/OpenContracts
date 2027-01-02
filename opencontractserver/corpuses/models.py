@@ -600,9 +600,6 @@ class Corpus(InstanceUserCanMixin, TreeNode):
         from opencontractserver.corpuses.services.visibility import (
             CorpusVisibilityService,
         )
-        from opencontractserver.shared.services.authorization.corpuses import (
-            check_publication,
-        )
 
         with transaction.atomic():
             # There is no row yet if the ID was given, or if the first save was undone.
@@ -615,7 +612,7 @@ class Corpus(InstanceUserCanMixin, TreeNode):
             changed = saves("is_public") and self.is_public != was_public
             doc_ids: list[int] = []
             if changed and self.is_public:
-                doc_ids = check_publication(self, lock=True)
+                doc_ids = CorpusVisibilityService.check_publication(self, lock=True)
             super().save(*args, **kwargs)
             if doc_ids:
                 self._propagate_public_status_to_documents(doc_ids)
@@ -688,11 +685,9 @@ class Corpus(InstanceUserCanMixin, TreeNode):
 
     def user_can_moderate(self, user: UserModel | AnonymousUser | None) -> bool:
         """View the moderator directory. Actions require a specific power."""
-        from opencontractserver.shared.services.authorization.corpuses import (
-            can_view_moderators,
-        )
+        from opencontractserver.corpuses.services import CorpusService
 
-        return can_view_moderators(user, self)
+        return CorpusService.can_view_moderators(user, self)
 
     def clean(self) -> None:
         """Validate the model before saving.

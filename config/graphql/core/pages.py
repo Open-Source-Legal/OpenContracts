@@ -26,7 +26,7 @@ from graphql import (
     is_object_type,
 )
 
-from opencontractserver.shared.services.authorization.checked import readable_by
+from opencontractserver.shared.services.base import BaseService
 
 _PAGE_ATTR = "_oc_listed_page"
 
@@ -62,7 +62,9 @@ def as_page(rows: Iterable[Any], query: Any = None) -> list[Any]:
         if isinstance(row, Model):
             by_model.setdefault(type(row), []).append(row)
     for instances in by_model.values():
-        page = _Page(instances, readable_by(rows if query is None else query))
+        page = _Page(
+            instances, BaseService.readable_by(rows if query is None else query)
+        )
         for row in instances:
             setattr(row, _PAGE_ATTR, page)
     return listed

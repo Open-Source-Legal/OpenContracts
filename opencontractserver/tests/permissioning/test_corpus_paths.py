@@ -4,6 +4,7 @@ from django.test import TestCase
 
 from opencontractserver.annotations.models import Annotation
 from opencontractserver.corpuses.models import Corpus
+from opencontractserver.corpuses.services import CorpusService
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.services.authorization import corpuses
 from opencontractserver.types.enums import PermissionTypes as P
@@ -78,5 +79,5 @@ class CorpusPathScopeTests(TestCase):
         self.assertCountEqual(visible(), [member, standalone])
 
     def test_corpus_read_does_not_grant_access_to_the_moderator_directory(self):
-        self.assertTrue(corpuses.can_view_moderators(self.owner, self.corpus))
-        self.assertFalse(corpuses.can_view_moderators(self.reader, self.corpus))
+        self.assertTrue(CorpusService.can_view_moderators(self.owner, self.corpus))
+        self.assertFalse(CorpusService.can_view_moderators(self.reader, self.corpus))

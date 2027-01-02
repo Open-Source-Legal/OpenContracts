@@ -12,10 +12,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from opencontractserver.shared.services.authorization.roles import (
-    owned_rows,
-    site_admin,
-)
+from opencontractserver.shared.services.authorization.roles import site_admin
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 
@@ -55,7 +52,7 @@ class WorkerDocumentUploadService(BaseService):
         from opencontractserver.corpuses.models import Corpus
         from opencontractserver.worker_uploads.models import WorkerDocumentUpload
 
-        corpora = owned_rows(Corpus.objects.all(), user, admins=True)
+        corpora = cls.owned_rows(Corpus.objects.all(), user, admins=True)
         corpus = cls.find(corpora, corpus_id, user)
         if corpus is None:
             return ServiceResult.failure("Not found or permission denied.")

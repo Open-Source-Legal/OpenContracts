@@ -35,13 +35,21 @@ from opencontractserver.annotations.models import (
     LabelSet,
     StructuralAnnotationSet,
 )
+from opencontractserver.constants.embeddings import MICROSERVICE_EMBEDDER_PATH
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.documents.models import (
+    Document,
+    DocumentPath,
+    PipelineSettings,
+)
 from opencontractserver.tests.embedding_fixtures import PATH as WORKER_EMBEDDER
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 from opencontractserver.worker_uploads.auth import WORKER_AUTH_PREFIX
-from opencontractserver.worker_uploads.embeddings import verify_worker_embeddings
+from opencontractserver.worker_uploads.embeddings import (
+    WorkerEmbeddingError,
+    verify_worker_embeddings,
+)
 from opencontractserver.worker_uploads.models import (
     CorpusAccessToken,
     UploadStatus,
@@ -685,11 +693,16 @@ class TestWorkerUploadSerializer(TestCase):
                 "document_embedding": [0.1] * 500,
             }
         )
-        with self.assertRaisesRegex(ValueError, "unsupported dimension"):
+        with self.assertRaisesRegex(
+            WorkerEmbeddingError, "unsupported_embedding_dimension"
+        ):
             verify_worker_embeddings(meta["embeddings"])
         valid, errors = self._validate(meta)
         self.assertFalse(valid)
-        self.assertEqual(errors["metadata"], ["Invalid embeddings payload."])
+        self.assertEqual(
+            errors["metadata"],
+            ["Invalid embeddings payload: unsupported_embedding_dimension."],
+        )
 
     def test_precomputed_vectors_require_matching_provenance(self):
         payload = {"embedder_path": WORKER_EMBEDDER, "document_embedding": [0.1] * 384}
@@ -700,12 +713,94 @@ class TestWorkerUploadSerializer(TestCase):
                     verify_worker_embeddings(embeddings)
                 valid, errors = self._validate(_make_metadata(embeddings=embeddings))
                 self.assertFalse(valid)
-                self.assertEqual(errors["metadata"], ["Invalid embeddings payload."])
+                self.assertEqual(
+                    errors["metadata"],
+                    ["Invalid embeddings payload: model_identity_mismatch."],
+                )
         with override_settings(EMBEDDING_MODEL_REVISIONS={}):
             valid, _ = self._validate(
                 _make_metadata(embeddings={**payload, "model_identity": "deployed-v2"})
             )
             self.assertFalse(valid)
+
+    def test_each_rejection_reports_its_public_code(self):
+        """A mistyped code would silently fall back to the default; pin each one."""
+        vector = [0.1] * 384
+        pinned = {"embedder_path": WORKER_EMBEDDER, "model_identity": "deployed-v2"}
+        cases = {
+            "embeddings_not_object": "not a dict",
+            "embedder_path_required": {"document_embedding": vector},
+            "annotation_embeddings_not_object": {
+                **pinned,
+                "annotation_embeddings": [],
+            },
+            "no_precomputed_vectors": pinned,
+            "provider_model_revision_required": {
+                "embedder_path": "unpinned.Embedder",
+                "document_embedding": vector,
+            },
+            "provider_configuration_unavailable": {
+                "embedder_path": "missing.Embedder",
+                "model_identity": "r1",
+                "document_embedding": vector,
+            },
+            "model_identity_mismatch": {
+                **pinned,
+                "model_identity": "wrong",
+                "document_embedding": vector,
+            },
+            "unsupported_embedding_dimension": {
+                **pinned,
+                "annotation_embeddings": {"a": [0.1] * 500},
+            },
+            "invalid_embedding_vector": {**pinned, "document_embedding": [0.0] * 384},
+        }
+        self.assertEqual(set(cases), WorkerEmbeddingError.public_codes)
+        with override_settings(
+            EMBEDDING_MODEL_REVISIONS={**PINNED, "missing.Embedder": "r1"}
+        ):
+            for code, embeddings in cases.items():
+                with self.subTest(code=code):
+                    valid, errors = self._validate(
+                        _make_metadata(embeddings=embeddings)
+                    )
+                    self.assertFalse(valid)
+                    self.assertEqual(
+                        errors["metadata"], [f"Invalid embeddings payload: {code}."]
+                    )
+
+    def test_blank_or_unpinned_revision_needs_the_operator(self):
+        """No model_identity can match, so the worker is not told to change it."""
+        pipeline = PipelineSettings.get_instance(use_cache=False)
+        # A configured built-in microservice whose model revision is unset.
+        pipeline.component_settings = {
+            **(pipeline.component_settings or {}),
+            MICROSERVICE_EMBEDDER_PATH: {
+                "embeddings_microservice_url": "http://embedder.invalid"
+            },
+        }
+        pipeline.save()
+        vector = [0.1] * 384
+        cases = {
+            "blank pinned revision": (
+                {WORKER_EMBEDDER: "  "},
+                {"embedder_path": WORKER_EMBEDDER, "model_identity": "  "},
+            ),
+            "unpinned built-in microservice": (
+                {},
+                {"embedder_path": MICROSERVICE_EMBEDDER_PATH, "model_identity": ""},
+            ),
+        }
+        for name, (revisions, embeddings) in cases.items():
+            with self.subTest(name), override_settings(
+                EMBEDDING_MODEL_REVISIONS=revisions
+            ):
+                with self.assertRaisesRegex(
+                    WorkerEmbeddingError, "^provider_model_revision_required$"
+                ):
+                    verify_worker_embeddings(
+                        {**embeddings, "document_embedding": vector}
+                    )
 
     def test_invalid_sibling_rejects_entire_precomputed_payload(self):
         for vector in ([0.1] * 768, [0.0] * 384, [float("inf")] * 384, [True] * 384):

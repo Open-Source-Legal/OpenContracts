@@ -50,7 +50,7 @@ _POINTERS = {
 # ``_only_below`` is for the rest.
 TREES_OF_A_SERVICE = {
     "corpuses.CorpusFolder": "corpuses/services/folders.py and lifecycle.py ask about "
-    "each folder below (corpuses.py::folder_that_has_to_stay).",
+    "each folder below (folder_rules.py::folder_that_has_to_stay).",
     "documents.Document": "Later versions. DocumentService.delete_documents asks about "
     "each of them, and only the last one gets into the trash.",
     "documents.DocumentPath": "The history of a path, which goes with its document.",

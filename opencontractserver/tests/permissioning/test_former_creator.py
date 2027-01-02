@@ -13,12 +13,10 @@ from walls.shortcuts import assign_perm
 
 from opencontractserver.corpuses.models import Corpus, CorpusAction
 from opencontractserver.corpuses.services import CorpusService
+from opencontractserver.corpuses.services.corpus_actions import CorpusActionService
 from opencontractserver.documents.document_service import DocumentService
 from opencontractserver.documents.models import Document
 from opencontractserver.documents.versioning import import_document
-from opencontractserver.shared.services.authorization.corpus_actions import (
-    triggered_actions,
-)
 from opencontractserver.tests.helpers import (
     execute_as,
     run_while_uncommitted,
@@ -181,7 +179,8 @@ class EverySaveTests(FormerCreatorCase):
             worker_account=worker, corpus=self.corpus, issued_by=self.former
         )
         self.assertCountEqual(
-            triggered_actions(self.corpus.pk, "add_document"), actions.values()
+            CorpusActionService.triggered_actions(self.corpus.pk, "add_document"),
+            actions.values(),
         )
         self.assertTrue(token.is_valid)
 
@@ -189,7 +188,7 @@ class EverySaveTests(FormerCreatorCase):
         self.corpus.save()
 
         self.assertEqual(
-            list(triggered_actions(self.corpus.pk, "add_document")),
+            list(CorpusActionService.triggered_actions(self.corpus.pk, "add_document")),
             [actions[self.colleague]],
         )
         token = CorpusAccessToken.objects.get(pk=token.pk)

@@ -32,11 +32,8 @@ from opencontractserver.constants.agent_memory import (
     MEMORY_HISTORY_LIMIT,
     MEMORY_MAX_LENGTH,
 )
-from opencontractserver.shared.services.authorization import refused
-from opencontractserver.shared.services.authorization.corpuses import (
-    can_change_memory,
-    can_read_memory,
-)
+from opencontractserver.shared.services.authorization.ethical_walls import walled
+from opencontractserver.shared.services.authorization.other_rules import also_decides
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
@@ -84,16 +81,30 @@ def _version(content: str) -> str:
 class CorpusMemoryService(BaseService):
     """Read, edit and audit the memories of a corpus."""
 
-    @staticmethod
-    def can_read_shared(user_id: Any, corpus: Corpus) -> bool:
-        """For whoever builds an agent for a reader of ``corpus``. ``None`` is a visitor."""
+    @classmethod
+    def can_read_shared(cls, user_id: Any, corpus: Corpus) -> bool:
+        """The shared memory of a corpus is read with it. A wall can be around the document
+        that holds it. Check READ on the corpus separately.
+
+        For whoever builds an agent for a reader of ``corpus``. ``None`` is a visitor.
+        """
         user = resolve_user_for_user_can(user_id) or AnonymousUser()
-        return can_read_memory(user, corpus)
+        return not cls._is_walled(user, corpus, PermissionTypes.READ)
 
     @classmethod
     def can_edit_shared(cls, user: Any, corpus: Corpus) -> bool:
-        """Whether ``user`` may write what every agent on the corpus reads."""
-        return can_change_memory(user, corpus)
+        """Whether ``user`` may write what every agent on the corpus reads.
+
+        It changes with the corpus, unless its document has to stay as it is.
+        """
+        return cls.user_has(corpus, user, PermissionTypes.CRUD) and not cls._is_walled(
+            user, corpus, PermissionTypes.UPDATE
+        )
+
+    @staticmethod
+    def _is_walled(user: Any, corpus: Corpus, action: PermissionTypes) -> bool:
+        document = corpus.memory_document
+        return document is not None and walled(user, document, action)
 
     @classmethod
     def switch(cls, user: Any, corpus_pk: Any, *, on: bool) -> ServiceResult[Corpus]:
@@ -126,7 +137,7 @@ class CorpusMemoryService(BaseService):
         corpus = cls.get_or_none(Corpus, corpus_pk, user)
         if corpus is None or (personal and not user.is_authenticated):
             return None
-        if not personal and not can_read_memory(user, corpus):
+        if not personal and not cls.can_read_shared(user, corpus):
             return None
         owner_id = user.pk if personal else None
         return CorpusMemory(
@@ -157,7 +168,7 @@ class CorpusMemoryService(BaseService):
         if memory is None:
             return ServiceResult.failure(NOT_EDITABLE)
         if not memory.can_edit:
-            refused(user, memory.corpus, PermissionTypes.CRUD)
+            cls.refused(user, memory.corpus, PermissionTypes.CRUD)
             return ServiceResult.failure(NOT_EDITABLE)
         # Before any other refusal, or the person would not learn of the change
         # and could overwrite it with their next try.
@@ -203,3 +214,20 @@ class CorpusMemoryService(BaseService):
         else:
             revisions = revisions.filter(personal_memory__user_id=memory.owner_id)
         return list(revisions.select_related("author")[:MEMORY_HISTORY_LIMIT])
+
+
+also_decides(
+    "corpuses.Corpus",
+    "read its memory",
+    "agents/services/corpus_memory_service.py::can_read_shared",
+    lambda user, corpus: CorpusMemoryService.user_has(
+        corpus, user, PermissionTypes.READ
+    )
+    and CorpusMemoryService.can_read_shared(user, corpus),
+)
+also_decides(
+    "corpuses.Corpus",
+    "change its memory",
+    "agents/services/corpus_memory_service.py::can_edit_shared",
+    CorpusMemoryService.can_edit_shared,
+)

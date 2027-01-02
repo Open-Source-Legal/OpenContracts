@@ -14,7 +14,6 @@ from rest_framework import serializers
 
 from opencontractserver.constants.permissioning import REFERENCE_NOT_FOUND
 from opencontractserver.shared.db_utils import lock_current
-from opencontractserver.shared.services.authorization.standard import is_locked_by_other
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
@@ -53,7 +52,7 @@ class RecordService(BaseService):
         kept = {k: v for k, v in data.items() if k not in ("creator", "creator_id")}
         with transaction.atomic():
             row = lock_current(found)
-            if is_locked_by_other(user, row):
+            if cls.is_locked_by_other(user, row):
                 raise PermissionError(
                     "Specified object is locked by another user. "
                     "Cannot be updated / edited."
@@ -90,7 +89,7 @@ class RecordService(BaseService):
         it refuses.
         """
         row = cls._named(user, model, pk, PermissionTypes.DELETE)
-        if is_locked_by_other(user, row):
+        if cls.is_locked_by_other(user, row):
             raise PermissionError(
                 "Specified object is locked by another user. Cannot be deleted."
             )

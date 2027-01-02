@@ -25,11 +25,12 @@ docs/refactor_plans/2026-05-19-service-layer-centralization-design.md.
 
 from typing import TYPE_CHECKING, Optional, Union
 
-from django.contrib.auth.models import AnonymousUser
+from django.contrib.auth.models import AnonymousUser, Permission
 from django.db.models import Q, QuerySet
 
 from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services import BaseService
+from opencontractserver.shared.services.authorization.roles import site_admin
 
 if TYPE_CHECKING:
     from opencontractserver.corpuses.models import Corpus
@@ -45,6 +46,21 @@ RequestingUser = Optional[Union["User", AnonymousUser]]
 
 class UserService(BaseService):
     """Permission-aware user queries with profile privacy filtering."""
+
+    @staticmethod
+    def may_do_more(account: "User", user: "User") -> bool:
+        """Whether the admin site lets ``account`` do something that ``user`` may not.
+
+        Goes by the rights that ``account`` holds, also while it is deactivated.
+        """
+        if site_admin(user):
+            return False
+        if account.is_superuser:
+            return True
+        held = Permission.objects.filter(Q(user=account) | Q(group__user=account))
+        names = held.values_list("content_type__app_label", "codename")
+        own = user.get_all_permissions()
+        return any(f"{app}.{codename}" not in own for app, codename in names)
 
     @classmethod
     def get_visible_users(
@@ -93,9 +109,6 @@ class UserService(BaseService):
         ``corpus`` of the badge is shared. Administrators award badges to anybody.
         """
         from opencontractserver.shared.services.authorization.roles import site_admin
-        from opencontractserver.shared.services.authorization.standard import (
-            shared_with,
-        )
         from opencontractserver.users.models import User
 
         people = User.objects.filter(is_active=True)
@@ -104,7 +117,7 @@ class UserService(BaseService):
         visible = Q(pk__in=cls.get_visible_users(awarder).values("pk"))
         if corpus is None:
             return people.filter(visible)
-        return people.filter(visible | shared_with(corpus, people))
+        return people.filter(visible | cls.shared_with(corpus, people))
 
     @classmethod
     def check_user_visibility(

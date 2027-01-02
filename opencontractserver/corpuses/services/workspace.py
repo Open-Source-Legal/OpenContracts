@@ -103,16 +103,16 @@ class WorkspaceService(BaseService):
             user may not add to their workspace now.
         """
         from opencontractserver.corpuses.models import CorpusFolder
-        from opencontractserver.documents.versioning import import_document
-        from opencontractserver.shared.services.authorization.imports import (
-            personal_destination,
+        from opencontractserver.corpuses.services.import_destinations import (
+            ImportDestinationService,
         )
+        from opencontractserver.documents.versioning import import_document
 
         stem = _safe_segment(filename_stem or title, fallback="untitled")
         safe_title = _safe_segment(title, fallback=stem)
 
         with transaction.atomic():
-            corpus = personal_destination(user)
+            corpus = ImportDestinationService.personal_destination(user)
 
             folder = None
             path_prefix = ""

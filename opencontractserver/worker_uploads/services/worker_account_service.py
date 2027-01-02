@@ -16,10 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from django.db import transaction
 
-from opencontractserver.shared.services.authorization.roles import (
-    administers,
-    site_admin,
-)
+from opencontractserver.shared.services.authorization.roles import site_admin
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
@@ -97,7 +94,7 @@ class WorkerAccountService(BaseService):
         """
         from opencontractserver.worker_uploads.models import WorkerAccount
 
-        if not administers(user, WorkerAccount, PermissionTypes.CREATE):
+        if not cls.administers(user, WorkerAccount, PermissionTypes.CREATE):
             return ServiceResult.failure(cls.SUPERUSER_ONLY)
 
         try:
@@ -133,7 +130,7 @@ class WorkerAccountService(BaseService):
         from opencontractserver.worker_uploads.models import WorkerAccount
 
         update = PermissionTypes.UPDATE
-        if not administers(user, WorkerAccount, update, pk=worker_account_id):
+        if not cls.administers(user, WorkerAccount, update, pk=worker_account_id):
             return ServiceResult.failure(cls.SUPERUSER_ONLY)
 
         # Locked, so that the entry in the audit trail (``signals.py``) compares with what

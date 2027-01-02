@@ -226,7 +226,7 @@ def update_document_summary(
         If ``author_id`` names no user.
     ValueError
         If there is no author, or the author may not write this summary. The rule is
-        ``authorization/corpuses.py::document_record_error``.
+        ``document_records.py::change_error``.
     """
     from opencontractserver.documents.services import DocumentSummaryService
 

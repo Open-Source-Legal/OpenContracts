@@ -19,6 +19,8 @@ from django.db.models import (
 from opencontractserver.annotations.services.annotation_service import (
     AnnotationService,
 )
+from opencontractserver.annotations.services.label_service import LabelService
+from opencontractserver.extracts.services.extract_service import ExtractService
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization.annotation_rights import (
     parent_rights,
@@ -27,16 +29,11 @@ from opencontractserver.shared.services.authorization.annotations import (
     corpus_rows,
     document_rows,
     rows_in_corpus,
-    valid_endpoints,
 )
 from opencontractserver.shared.services.authorization.corpuses import (
     covered_documents,
 )
-from opencontractserver.shared.services.authorization.labels import can_use_label
 from opencontractserver.shared.services.authorization.parents import row_by_id
-from opencontractserver.shared.services.authorization.sources import (
-    extract_annotation_ids,
-)
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
 
@@ -103,7 +100,9 @@ class RelationshipService(BaseService):
         place = AnnotationService.place_for(
             user, corpus_pk, document_pk, label_pk=label_pk
         )
-        if place is None or not valid_endpoints(user, *place, source_pks + target_pks):
+        if place is None or not AnnotationService.valid_endpoints(
+            user, *place, source_pks + target_pks
+        ):
             return ServiceResult.failure(cls.PLACE_NOT_FOUND)
         try:
             with transaction.atomic():
@@ -147,7 +146,7 @@ class RelationshipService(BaseService):
             {int(pk) for pk in pks}
             for pks in (add_sources, add_targets, remove_sources, remove_targets)
         )
-        if not valid_endpoints(
+        if not AnnotationService.valid_endpoints(
             user,
             relationship.document,
             relationship.corpus,
@@ -196,9 +195,11 @@ class RelationshipService(BaseService):
             or cls.require_permission(relationship, user, PermissionTypes.UPDATE)
             or (
                 edit.label_pk != relationship.relationship_label_id
-                and not can_use_label(user, relationship.corpus, edit.label_pk)
+                and not LabelService.can_use_label(
+                    user, relationship.corpus, edit.label_pk
+                )
             )
-            or not valid_endpoints(
+            or not AnnotationService.valid_endpoints(
                 user,
                 relationship.document,
                 relationship.corpus,
@@ -305,7 +306,9 @@ class RelationshipService(BaseService):
 
         if extract_id is not None:
             quoted = visible_annotations.filter(
-                pk__in=extract_annotation_ids(user, extract_id, document_id)
+                pk__in=ExtractService.extract_annotation_ids(
+                    user, extract_id, document_id
+                )
             )
             at_source = _links("source_annotations", quoted)
             at_target = _links("target_annotations", quoted)

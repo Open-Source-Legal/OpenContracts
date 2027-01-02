@@ -27,7 +27,6 @@ ONE_SIDED = {
     # What a tool may not touch. The tool itself looks up what it may.
     f"{_SERVER}/llms/tools/pydantic_ai_tools.py::_record_target",
     # These are the two.
-    f"{_SERVER}/shared/services/base.py::none_of",
     f"{_SERVER}/shared/services/authorization/__init__.py::not_found",
     f"{_SERVER}/shared/services/authorization/__init__.py::refused",
 }
@@ -49,7 +48,7 @@ def test_each_lookup_records_both_ends():
     "body, expected",
     [
         ("not_found(user, Corpus, pk)", True),
-        ("BaseService.none_of(rows, user)", True),
+        ("BaseService.not_found(user, rows)", True),
         ("not_found(user, Corpus, pk); opened(user, Corpus, pk)", False),
         ("(opened if row else not_found)(user, Corpus, pk)", False),
         ("opened(user, Corpus, pk)", False),

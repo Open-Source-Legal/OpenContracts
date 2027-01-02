@@ -110,7 +110,7 @@ Updates both global (`corpus=None`) and corpus-specific reputation for the messa
 
 ### Moderation Permission Check
 
-`opencontractserver/shared/services/authorization/discussions.py::can_moderate(conversation, user, action)` holds the rule. Owners of a thread's corpus or document moderate it, designated moderators need the power for that `action`, and chats have no moderators besides their creator and superusers. Both can also moderate threads. The thread mutations in `config/graphql/moderation_mutations.py` call `ConversationService.moderate`, which runs the check and the action.
+`opencontractserver/conversations/services/moderation_rules.py::can_moderate` holds the rule. Owners of a thread's corpus or document moderate it, designated moderators need the power for that `action`, and chats have no moderators besides their creator and superusers. Both can also moderate threads. The thread mutations in `config/graphql/moderation_mutations.py` call `ConversationService.moderate`, which runs the check and the action.
 
 ### Integration with Django Guardian
 
@@ -198,13 +198,13 @@ The engagement metrics system provides aggregated statistics about corpus partic
 
 ### GraphQL Integration
 
-**Type**: `CorpusEngagementMetricsType` — see [`config/graphql/graphene_types.py`](../../config/graphql/graphene_types.py) for the full type definition. Exposes all metric fields. Returns `None` if metrics haven't been calculated yet.
+**Type**: `CorpusEngagementMetricsType` — see [`config/graphql/corpus_types.py`](../../config/graphql/corpus_types.py) for the full type definition. Exposes all metric fields. Returns `None` if metrics haven't been calculated yet.
 
 **Corpus Field**: `engagementMetrics` on `CorpusType` — resolves the OneToOne relation.
 
 **User Reputation Fields**: `reputationGlobal` and `reputationForCorpus(corpusId)` on `UserType`. Both return 0 if no reputation record exists.
 
-**Leaderboard Queries**: [`config/graphql/queries.py`](../../config/graphql/queries.py) — `corpusLeaderboard(corpusId, limit)` and `globalLeaderboard(limit)` return top contributors by reputation score.
+**Leaderboard Queries**: [`config/graphql/social_queries.py`](../../config/graphql/social_queries.py) — `corpusLeaderboard(corpusId, limit)` and `globalLeaderboard(limit)` return top contributors by reputation score.
 
 ```graphql
 # Example: Get corpus engagement metrics

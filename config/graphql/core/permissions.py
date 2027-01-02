@@ -16,20 +16,8 @@ from config.graphql.core.pages import (
     is_listed,
     is_listed_as_readable,
 )
-from opencontractserver.shared.grant_cache import (
-    grant_table,
-    model_permission_grants,
-)
+from opencontractserver.shared.grant_cache import grant_table
 from opencontractserver.shared.request_memo import request_memo
-from opencontractserver.shared.services.authorization.actions import (
-    CRUD,
-    VERBS,
-)
-from opencontractserver.shared.services.authorization.policies import (
-    policy_for,
-    published,
-    takes_grants,
-)
 from opencontractserver.shared.services.authorization.roles import (
     is_creator,
     site_admin,
@@ -93,9 +81,6 @@ def resolve_my_permissions(instance: Any, info: Any) -> list[str]:
 
     These are the answers of ``user_can``, whatever they rest on: authorship, a grant,
     the public flag or a parent. They are worked out once for all rows of a page.
-
-    An annotation or relationship is shown as a part of its document. Whoever is shown
-    one reads it, also in an earlier version of the document, where nobody changes it.
     """
     context = info.context
     user = getattr(context, "user", None)
@@ -103,21 +88,8 @@ def resolve_my_permissions(instance: Any, info: Any) -> list[str]:
         return []
     if user.is_authenticated and user.id == get_anonymous_user_id():
         return []
-    model_name = instance._meta.model_name
     held = viewer_rights(instance, info)
-    if policy_for(type(instance)).inherits:
-        held = held | {PermissionTypes.READ}
-    elif not takes_grants(type(instance)):
-        # Sharing and publishing are for rows with grants.
-        held = held & CRUD
-    names = {f"{VERBS[action]}_{model_name}" for action in held}
-    if not takes_grants(type(instance)):
-        return sorted(names)
-    # Whoever publishes any row of a model holds that right on the model itself.
-    publish = f"publish_{model_name}"
-    if f"{instance._meta.app_label}.{publish}" in model_permission_grants(user):
-        names.add(publish)
-    return sorted(names)
+    return BaseService.rights_by_name(user, instance, held)
 
 
 def resolve_object_shared_with(instance: Any, info: Any) -> list[dict[str, Any]]:
@@ -155,7 +127,7 @@ def resolve_is_published(instance: Any, info: Any) -> bool:
     """Port of ``AnnotatePermissionsForReadMixin.resolve_is_published``."""
 
     def load(rows: list[Any]) -> dict[Any, bool]:
-        return dict.fromkeys(published(rows), True)
+        return dict.fromkeys(BaseService.published(rows), True)
 
     return bool(answer_for_page(instance, info, "published", load))
 

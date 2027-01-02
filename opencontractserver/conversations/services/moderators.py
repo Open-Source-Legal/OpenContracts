@@ -1,7 +1,7 @@
 """Who moderates the threads of a corpus: its creator appoints them.
 
 What a moderator may do with a thread is up to
-``authorization/discussions.py::can_moderate``.
+``moderation_rules.py::can_moderate``.
 """
 
 from collections.abc import Collection
@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING, Any
 
 from opencontractserver.shared.services import BaseService, ServiceResult
 from opencontractserver.shared.services.authorization.other_rules import also_decides
-from opencontractserver.shared.services.authorization.roles import own_row
 from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
@@ -26,7 +25,7 @@ class ModeratorService(BaseService):
     def _own_corpus(user: Any, corpus_pk: Any) -> "Corpus | None":
         from opencontractserver.corpuses.models import Corpus
 
-        return own_row(
+        return BaseService.own_row(
             Corpus.objects.all(), corpus_pk, user, PermissionTypes.PERMISSION
         )
 

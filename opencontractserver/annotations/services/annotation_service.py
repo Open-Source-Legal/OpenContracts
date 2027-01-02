@@ -16,6 +16,7 @@ from django.db.models import (
     Value,
 )
 
+from opencontractserver.annotations.services.label_service import LabelService
 from opencontractserver.constants.annotations import (
     ANNOTATION_TEXT_SEARCH_DEFAULT_LIMIT,
     OC_URL_LABEL,
@@ -23,32 +24,28 @@ from opencontractserver.constants.annotations import (
     OC_URL_LABEL_DESCRIPTION,
     OC_URL_LABEL_ICON,
 )
+from opencontractserver.extracts.services.extract_service import ExtractService
+from opencontractserver.shared.db_utils import MALFORMED_KEY
 from opencontractserver.shared.QuerySets import is_live, on_documents
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization.annotation_rights import (
     parent_rights,
 )
 from opencontractserver.shared.services.authorization.annotations import (
+    attached_count,
     corpus_rows,
-    creation_parents,
+    creation_paths,
     document_rows,
     rows_in_corpus,
 )
-from opencontractserver.shared.services.authorization.checked import checked
 from opencontractserver.shared.services.authorization.corpuses import (
+    active_paths,
     covered_documents,
     readable_paths,
 )
-from opencontractserver.shared.services.authorization.labels import (
-    can_ensure_label,
-    can_use_label,
-)
 from opencontractserver.shared.services.authorization.parents import row_by_id
-from opencontractserver.shared.services.authorization.sources import (
-    extract_annotation_ids,
-)
 from opencontractserver.shared.services.conventions import ServiceResult
-from opencontractserver.types.enums import PermissionTypes
+from opencontractserver.types.enums import AnnotationFilterMode, PermissionTypes
 
 if TYPE_CHECKING:
     from opencontractserver.annotations.models import Annotation
@@ -73,6 +70,91 @@ class AnnotationService(BaseService):
     )
 
     @classmethod
+    def creation_parents(
+        cls, user: Any, corpus_pk: Any, document_pk: Any
+    ) -> "tuple[Document, Corpus] | None":
+        """Load both authorized parents in one query, without document fan-outs.
+
+        A refusal is recorded on the document, whichever of the two is the reason.
+        """
+        from opencontractserver.corpuses.models import Corpus
+        from opencontractserver.documents.models import Document
+
+        try:
+            path = (
+                creation_paths(user, corpus_pk)
+                .filter(document_id=document_pk)
+                .select_related("document", "corpus")
+                .first()
+            )
+        except MALFORMED_KEY:
+            return None
+        if path is None:
+            filed = active_paths(corpus_pk).values("document_id")
+            among = Document.objects.filter(pk__in=filed)
+            cls.refused(
+                user, Document, PermissionTypes.CREATE, pk=document_pk, among=among
+            )
+            cls.went_without(user, Document, [document_pk])
+            cls.went_without(user, Corpus, [corpus_pk])
+            return None
+        return path.document, path.corpus
+
+    @classmethod
+    def valid_endpoints(
+        cls, user: Any, document: Any, corpus: Any, ids: Iterable[Any]
+    ) -> bool:
+        """A relationship may link visible annotations in its own document scope."""
+        from opencontractserver.annotations.models import Annotation
+        from opencontractserver.documents.models import Document
+
+        if document is None or corpus is None:
+            return False
+        ids = set(ids)
+        here = rows_in_corpus(
+            Annotation, user, corpus.pk, Document.objects.filter(pk=document.pk)
+        )
+        visible = cls.filter_visible(Annotation, user).filter(
+            pk__in=here.filter(pk__in=ids)
+        )
+        if visible.count() == len(ids):
+            return True
+        cls.went_without(user, Annotation, ids)
+        return False
+
+    @staticmethod
+    def count_attached(user, corpus_pk) -> int:
+        """``attached_count`` of one corpus."""
+        from opencontractserver.corpuses.models import Corpus
+
+        corpus = Corpus.objects.without_tree_fields().filter(pk=corpus_pk)
+        return (
+            corpus.annotate(_n=attached_count(user)).values_list("_n", flat=True).get()
+        )
+
+    @classmethod
+    def export_rows(cls, model, user, corpus_id, analysis_ids, mode):
+        """Select labels and their rows from the same live, source-visible scope."""
+        from opencontractserver.analyzer.models import Analysis
+
+        mode = AnnotationFilterMode(mode)
+        rows = corpus_rows(model, user, corpus_id).filter(corpus_id=corpus_id)
+        manual = Q(analysis__isnull=True)
+        if mode == AnnotationFilterMode.CORPUS_LABELSET_ONLY:
+            return rows.filter(manual)
+
+        # The analysis field selects a mode independently of created_by_analysis,
+        # which controls source privacy even for annotations in manual mode.
+        selected = Q(
+            analysis__in=cls.filter_visible(Analysis, user).filter(
+                analyzed_corpus_id=corpus_id, pk__in=analysis_ids or []
+            )
+        )
+        if mode == AnnotationFilterMode.CORPUS_LABELSET_PLUS_ANALYSES:
+            selected |= manual
+        return rows.filter(selected)
+
+    @classmethod
     def place_for(
         cls,
         user: Any,
@@ -88,14 +170,14 @@ class AnnotationService(BaseService):
         that the corpus has in its set. ``to_ensure`` is the text and the type of one that
         the corpus gets if it is missing. Then ``user`` has to be able to add it.
         """
-        parents = creation_parents(user, corpus_pk, document_pk)
+        parents = cls.creation_parents(user, corpus_pk, document_pk)
         if parents is None:
             return None
         corpus = parents[1]
         if to_ensure is None:
-            has_label = can_use_label(user, corpus, label_pk)
+            has_label = LabelService.can_use_label(user, corpus, label_pk)
         else:
-            has_label = can_ensure_label(user, corpus, *to_ensure)
+            has_label = LabelService.can_ensure_label(user, corpus, *to_ensure)
         return parents if has_label else None
 
     @classmethod
@@ -259,7 +341,7 @@ class AnnotationService(BaseService):
             qs = qs.filter(page__in=pages)
 
         if extract_id is not None:
-            datacell_annotation_ids = extract_annotation_ids(
+            datacell_annotation_ids = ExtractService.extract_annotation_ids(
                 user, extract_id, document_id
             )
             qs = qs.filter(id__in=datacell_annotation_ids)
@@ -277,7 +359,7 @@ class AnnotationService(BaseService):
             check_current_version
             or cls._is_filed_in(document_id, corpus_id, current=True)
         )
-        return checked(qs, user, current=current)
+        return cls.checked(qs, user, current=current)
 
     @classmethod
     def get_extract_annotation_summary(
@@ -302,7 +384,9 @@ class AnnotationService(BaseService):
             }
 
         # Whoever cannot see the cells of this document does not see what they quote.
-        source_annotation_ids = extract_annotation_ids(user, extract_id, document_id)
+        source_annotation_ids = ExtractService.extract_annotation_ids(
+            user, extract_id, document_id
+        )
 
         # A cell's source links do not grant access to other documents or corpora.
         from opencontractserver.documents.models import Document
@@ -434,7 +518,7 @@ class AnnotationService(BaseService):
         if analysis_isnull is not None:
             qs = qs.filter(analysis__isnull=analysis_isnull)
 
-        return checked(qs, user)
+        return cls.checked(qs, user)
 
     @classmethod
     def structural_document_prefetch(

@@ -239,7 +239,7 @@ GOES_ALONG = {
         "corpuses.CorpusActionExecution.corpus_action": "The log is a part of it.",
     },
     "corpuses.CorpusFolder": {
-        "corpuses.CorpusFolder.parent": "corpuses.py::folder_that_has_to_stay",
+        "corpuses.CorpusFolder.parent": "folder_rules.py::folder_that_has_to_stay",
     },
     "documents.DocumentPath": {
         "documents.DocumentPath.parent": "The history of one path.",

@@ -27,18 +27,15 @@ from opencontractserver.annotations.models import (
     AnnotationVersionDecision,
     Relationship,
 )
+from opencontractserver.annotations.services.label_service import LabelService
 from opencontractserver.constants.annotations import UNSPACED_SCRIPT_RANGES
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.request_memo import request_memo
-from opencontractserver.shared.services.authorization import one_of, refused
 from opencontractserver.shared.services.authorization.corpuses import active_paths
 from opencontractserver.shared.services.authorization.ethical_walls import (
     fence,
     walled_rows,
-)
-from opencontractserver.shared.services.authorization.labels import (
-    supplied_by_label_set,
 )
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
@@ -435,7 +432,7 @@ class AnnotationVersionReviewService(BaseService):
 
     @classmethod
     def _lock_review(cls, user, annotation_id, target_document_id):
-        annotation = one_of(
+        annotation = cls.one_of(
             cls._human_visible(user),
             annotation_id,
             user,
@@ -559,7 +556,7 @@ class AnnotationVersionReviewService(BaseService):
             )
         label = annotation.annotation_label
         if label_id is not None and label_id != annotation.annotation_label_id:
-            offered = supplied_by_label_set(user, corpus.label_set_id)
+            offered = LabelService.supplied_by_label_set(user, corpus.label_set_id)
             label = AnnotationLabel.objects.filter(offered, pk=label_id).first()
             if label is None or label.label_type != annotation.annotation_type:
                 raise ValidationError("Choose a compatible label from this corpus.")
@@ -613,7 +610,7 @@ class AnnotationVersionReviewService(BaseService):
         theirs = cls.allowed(edges, user, delete)
         for rows in (kept, readable.exclude(pk__in=theirs.values("pk"))):
             if (edge := rows.first()) is not None:
-                refused(user, edge, delete)
+                cls.refused(user, edge, delete)
                 return True
         return False
 

@@ -57,12 +57,11 @@ from opencontractserver.conversations.models import (
     MessageTypeChoices,
     ModerationAction,
 )
+from opencontractserver.conversations.services.conversation_service import (
+    ConversationService,
+)
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
-from opencontractserver.shared.services.authorization import not_found
-from opencontractserver.shared.services.authorization.discussions import (
-    moderation_history,
-)
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.utils.ids import from_global_id
 from opencontractserver.utils.search import bounded_search_limit
@@ -430,7 +429,7 @@ def _resolve_Query_chat_messages(root, info, conversation_id, order_by=None, **k
     )
     page = as_page(messages.select_related("creator"))
     if not page:  # Empty, or hidden.
-        not_found(info.context.user, Conversation, conversation_pk)
+        BaseService.not_found(info.context.user, Conversation, conversation_pk)
     return page
 
 
@@ -550,7 +549,7 @@ def _resolve_Query_moderation_actions(
         "moderator",
     )
 
-    qs = moderation_history(qs, user)
+    qs = ConversationService.moderation_history(qs, user)
 
     # Apply optional filters
     if corpus_id:
@@ -699,7 +698,9 @@ def _resolve_Query_moderation_metrics(
     start_time = end_time - timedelta(hours=time_range_hours)
 
     # Get actions in time range, out of the rows ``moderationActions`` lists
-    actions = moderation_history(ModerationAction.objects.all(), user).filter(
+    actions = ConversationService.moderation_history(
+        ModerationAction.objects.all(), user
+    ).filter(
         conversation__chat_with_corpus=corpus,
         created__gte=start_time,
         created__lte=end_time,

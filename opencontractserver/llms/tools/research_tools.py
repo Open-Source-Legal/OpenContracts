@@ -23,7 +23,6 @@ from opencontractserver.research.services.research_reports import (
     ConcurrentResearchInProgress,
     ResearchReportService,
 )
-from opencontractserver.shared.services.authorization.roles import owned_rows
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import JobStatus
 
@@ -161,7 +160,10 @@ def _load_conversation_context(conversation_id: int, user):
     written = ChatMessage.objects.filter(
         conversation=conversation, msg_type=MessageTypeChoices.HUMAN
     )
-    return conversation, owned_rows(written, user).order_by("-created").first()
+    return (
+        conversation,
+        BaseService.owned_rows(written, user).order_by("-created").first(),
+    )
 
 
 async def acheck_deep_research_status(
