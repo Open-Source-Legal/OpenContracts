@@ -186,7 +186,7 @@ class SharedSlugTests(TestCase):
         self.assertEqual(count(addresses), count(addresses[:2]))
 
     def test_a_link_names_the_document_that_it_opens(self):
-        """Two documents in one corpus share a slug. The older one has the address."""
+        """Two documents in one corpus share a slug, so their links name the creator."""
         corpus = self.corpuses[self.alice]
         older, newer = (
             self.add(corpus, user, f"{user.slug}'s plan", slug="plan")
@@ -208,16 +208,17 @@ class SharedSlugTests(TestCase):
                 self.assertEqual(opened.title, title)
 
         check(
-            ("alice's plan", in_corpus),
-            ("alice's plan", in_corpus),
+            ("alice's plan", f"{in_corpus}?by=alice"),
+            ("alice's plan", f"{in_corpus}?by=alice"),
             ("bob's plan", f"{in_corpus}?by=bob"),
         )
         corpus.remove_document(document=older, user=self.alice)
         Document.objects.filter(pk=older.pk).update(is_public=True)
+        # The reader can still open the earlier place of the one in the trash.
         check(
-            ("bob's plan", in_corpus),
+            ("bob's plan", f"{in_corpus}?by=bob"),
             ("alice's plan", "/d/alice/plan"),
-            ("bob's plan", in_corpus),
+            ("bob's plan", f"{in_corpus}?by=bob"),
         )
 
     def share_a_slug(self):
@@ -283,6 +284,7 @@ class SharedSlugTests(TestCase):
             version_number=2,
             parent=first.path_records.get(),
         )
+        Document.objects.filter(pk=first.pk).update(is_public=False)
         set_permissions_for_obj_to_user(self.reader, first, [P.READ])
         for creator in ("alice", "bob"):
             for slug, version, title in (
@@ -298,6 +300,18 @@ class SharedSlugTests(TestCase):
                         ),
                         title,
                     )
+        # So do the mentions of a message. Who cannot read the first version is not
+        # told that somebody else made it.
+        for creator, shown in (("bob", True), ("alice", True), ("nobody", False)):
+            self.linked_by(self.alice, f"/d/alice/deals/draft-2?by={creator}")
+            with self.subTest(mentioned_by=creator):
+                self.assertEqual(
+                    [title for title, _ in self.shown_to(self.reader)],
+                    ["second"] if shown else [],
+                )
+        self.linked_by(self.alice, "/d/alice/deals/draft-2?by=bob")
+        stranger = User.objects.create_user(username="stranger", slug="stranger")
+        self.assertEqual(self.shown_to(stranger), [])
         # Another document of that creator with the slug comes before.
         other = self.add(corpus, self.bob, "other", slug="draft-2")
         self.assertEqual(
@@ -321,13 +335,37 @@ class SharedSlugTests(TestCase):
             {"reader": ["/d/alice/deals/plan"], "bob": ["/d/alice/deals/plan?by=bob"]},
         )
 
+    def test_a_mention_keeps_to_its_document_when_it_asks_for_a_version(self):
+        """Without a creator, a version is looked up by another rule than a document.
+
+        The oldest document comes first, but a version of one that the reader has a
+        grant on comes before it. So what a slug alone means depends on ``?v=``.
+        """
+        older, newer = self.share_a_slug()
+        set_permissions_for_obj_to_user(self.reader, newer, [P.READ])
+        self.assertEqual(self.opened_by_query(self.reader), older.title)
+        self.assertEqual(self.opened_by_query(self.reader, version=1), newer.title)
+
+        written = "/d/alice/deals/plan?by=alice&v=1"
+        self.assertEqual(self.linked_by(self.alice, written), older)
+        [(title, url)] = self.shown_to(self.reader)
+        self.assertEqual(title, older.title)
+        # The app adds the version to this address.
+        [address] = parse_mentions_from_content(f"[x]({url})")["documents"]
+        self.assertEqual(
+            DocumentAddressService.resolve(
+                self.reader, **address._asdict(), version_number=1
+            ),
+            older,
+        )
+
     def test_a_message_links_to_the_document_of_the_creator_it_names(self):
         older, newer = self.share_a_slug()
         in_corpus = "/d/alice/deals/plan"
         for address, document, url in (
             (f"{in_corpus}?by=bob", newer, f"{in_corpus}?by=bob"),
-            (f"{in_corpus}?by=alice", older, in_corpus),
-            (in_corpus, older, in_corpus),
+            (f"{in_corpus}?by=alice", older, f"{in_corpus}?by=alice"),
+            (in_corpus, older, f"{in_corpus}?by=alice"),
         ):
             with self.subTest(address):
                 self.assertEqual(self.linked_by(self.alice, address), document)

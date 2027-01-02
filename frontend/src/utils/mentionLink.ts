@@ -98,12 +98,14 @@ export function mentionDestination(
     resource?.type === "annotation" ? resource.document : resource;
   if (!document?.url || !href.startsWith("/d/")) return href;
   // The query names a version, an annotation or a thread. It can also name the
-  // creator of the document, but the server has done that where it is needed.
+  // creator of the document, and so can the address from the server.
   const [, search = "", hash = ""] =
     href.match(/^[^?#]*\??([^#]*)(#.*)?$/) ?? [];
+  const creator = `${DOCUMENT_CREATOR_PARAM}=`;
+  const isNamed = document.url.includes(`?${creator}`);
   const kept = search
     .split("&")
-    .filter((param) => param && !param.startsWith(`${DOCUMENT_CREATOR_PARAM}=`))
+    .filter((param) => param && !(isNamed && param.startsWith(creator)))
     .join("&");
   return withQuery(document.url, kept) + hash;
 }

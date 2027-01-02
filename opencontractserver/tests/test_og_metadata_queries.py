@@ -26,7 +26,7 @@ from opencontractserver.conversations.models import (
     ConversationTypeChoices,
 )
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.documents.models import Document
+from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.extracts.models import Extract, Fieldset
 from opencontractserver.tests.helpers import execute_as
 from opencontractserver.utils.ids import to_global_id
@@ -447,12 +447,39 @@ class OGDocumentInCorpusMetadataTestCase(TestCase):
             user=writer,
         )
         Document.objects.filter(pk=other.pk).update(slug=self.public_doc.slug)
-        for creator_slug, title in (
+        # A new version by somebody else, as older rows can have it.
+        replaced = Document.objects.create(
+            title="Replaced Doc",
+            slug="replaced-doc",
+            creator=User.objects.create_user(username="og-first", slug="og-first"),
+            is_public=True,
+            is_current=False,
+            version_tree_id=other.version_tree_id,
+        )
+        DocumentPath.objects.create(
+            document=replaced,
+            corpus=self.public_corpus,
+            creator=writer,
+            path="/replaced",
+            version_number=1,
+            is_current=False,
+        )
+        cases = (
             ("og-writer", "Other Doc"),
+            ("og-first", "Other Doc"),
             (self.user.slug, "Public Doc in Corpus"),
             (None, "Public Doc in Corpus"),
             ("nobody", None),
-        ):
+        )
+        for creator_slug, title in cases:
+            self.assert_preview(creator_slug, title)
+        # A link that opens a private document has no preview, not that of another.
+        Document.objects.filter(pk=self.public_doc.pk).update(is_public=False)
+        self.assert_preview(None, None)
+        self.assert_preview("og-writer", "Other Doc")
+
+    def assert_preview(self, creator_slug, title):
+        with self.subTest(creator_slug=creator_slug):
             result = self.client.execute(
                 """
                 query ($user: String!, $corpus: String!, $slug: String!, $by: String) {
@@ -469,10 +496,9 @@ class OGDocumentInCorpusMetadataTestCase(TestCase):
                     "by": creator_slug,
                 },
             )
-            with self.subTest(creator_slug=creator_slug):
-                self.assertIsNone(result.get("errors"))
-                preview = result["data"]["ogDocumentInCorpusMetadata"]
-                self.assertEqual(preview and preview["title"], title)
+            self.assertIsNone(result.get("errors"))
+            preview = result["data"]["ogDocumentInCorpusMetadata"]
+            self.assertEqual(preview and preview["title"], title)
 
 
 class OGThreadMetadataTestCase(TestCase):

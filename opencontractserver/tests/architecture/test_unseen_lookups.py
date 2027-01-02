@@ -17,9 +17,6 @@ SEEN_OR_NOT_ASKED_FOR = {
     # They call ``BaseService.none_of`` themselves, because an address is no ID.
     "config/graphql/research_queries.py::_resolve_Query_research_report_by_slug",
     "opencontractserver/corpuses/services/artifact_service.py::get_by_slug",
-    # Always as a visitor, who leaves no entry.
-    "config/graphql/og_metadata_queries.py"
-    "::_resolve_Query_og_document_in_corpus_metadata",
     # The second try for a document that ``get_or_none`` did not find.
     "opencontractserver/corpuses/services/folder_documents.py::move_document_to_folder_by_id",
     # Checks a row again that the caller has already, or one that it points at.

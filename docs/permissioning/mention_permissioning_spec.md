@@ -68,7 +68,7 @@ what the reader cannot READ:
 - A slug is unique per creator only, so the creator in the link decides which corpus or
   document is meant. In a link through a corpus that is the creator of the corpus, and
   `?by=` names the creator of the document. The entry for a reader has `?by=` only where
-  that reader would get another document without it, so it is no hint at a hidden one.
+  that reader can open another document with the slug, so it is no hint at a hidden one.
 
 Following a link to something you cannot open gives the usual "not found".
 

@@ -45,8 +45,8 @@ from config.graphql.user_types import redacted_handle
 from opencontractserver.conversations.models import Conversation
 from opencontractserver.conversations.services import ConversationService
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.documents.models import Document
+from opencontractserver.documents.services import DocumentAddressService
 from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.shared.services.authorization.sources import previewed_extracts
 from opencontractserver.shared.services.base import BaseService
@@ -163,20 +163,13 @@ def _resolve_Query_og_document_in_corpus_metadata(
     try:
         user = User.objects.get(slug=user_slug)
         corpus = _published(Corpus).get(creator=user, slug=corpus_slug)
-        # A document in a public corpus is readable there while it is itself
-        # private. The ``is_public=True`` filter keeps it out of previews.
-        creator = (
-            {"creator__slug": document_creator_slug} if document_creator_slug else {}
+        # What the link opens. A document in a public corpus is readable there while
+        # it is itself private. Then it has no preview.
+        address = (corpus.pk, document_slug, document_creator_slug or None)
+        document = DocumentAddressService.opened_by(AnonymousUser(), [address]).get(
+            address
         )
-        document = (
-            CorpusDocumentService.get_corpus_documents(
-                user=AnonymousUser(), corpus=corpus
-            )
-            .filter(slug=document_slug, is_public=True, **creator)
-            .order_by("pk")
-            .first()
-        )
-        if not document:
+        if document is None or not document.is_public:
             raise Document.DoesNotExist()
 
         # Build icon URL if available

@@ -200,9 +200,10 @@ describe("the way a mention leads", () => {
     for (const [written, url, rest, leadsTo] of [
       [named, named, "", named],
       [named, named, "&v=2#page-3", `${named}&v=2#page-3`],
-      // The server leaves them out where the slug alone is enough.
-      [named, inCorpus, "", inCorpus],
-      [named, inCorpus, "&v=2", `${inCorpus}?v=2`],
+      // The server leaves them out where this reader needs no creator. One that the
+      // link names stays all the same.
+      [named, inCorpus, "", named],
+      [named, inCorpus, "&v=2", `${named}&v=2`],
       ["/d/associate/lease", named, "?v=2", `${named}&v=2`],
     ]) {
       const href = written + rest;
