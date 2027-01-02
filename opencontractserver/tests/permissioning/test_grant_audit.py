@@ -38,7 +38,7 @@ from opencontractserver.document_imports.services import _resolve_corpus_for_edi
 from opencontractserver.documents.models import Document
 from opencontractserver.documents.services import DocumentVersionService
 from opencontractserver.documents.versioning import import_document
-from opencontractserver.shared.audit_actor import acting_as, acting_for
+from opencontractserver.shared.audit_actor import acting_as, acting_for, coming_by
 from opencontractserver.shared.services.authorization.corpuses import active_paths
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tests.test_worker_authority_sections import (
@@ -416,8 +416,9 @@ class WhoQueuedTheTaskTests(GrantAuditCase):
         self.addCleanup(self.broker.release)
         self.queue = self.broker.SimpleQueue(celery_app.conf.task_default_queue)
         self.queue.clear()
-        # A task run by hand leaves its person behind, as in a worker.
+        # A task run by hand leaves its person and its name behind, as in a worker.
         self.enterContext(acting_for(None))
+        self.enterContext(coming_by("test", "worker"))
 
     def work(self):
         """What a worker process does with the next message."""
