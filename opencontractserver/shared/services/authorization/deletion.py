@@ -8,8 +8,10 @@ from functools import lru_cache
 from typing import Any
 
 from django.apps import apps
+from django.db import connection
 from django.db.models import CASCADE, Q
 from django.db.models.deletion import get_candidate_relations_to_delete
+from django.db.models.expressions import RawSQL
 
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
@@ -71,17 +73,36 @@ def _tree_field(label: str) -> str | None:
 
 
 def _only_below(model, lookup, pks):
-    """``{pk: one of pks}`` for the rows that go only because they are below one that goes
-    itself. ``lookup`` leads from those to ``pks``. Nothing else asks about them."""
-    field = _tree_field(model._meta.label)
-    others = model._base_manager.exclude(**{f"{lookup}__in": pks})
-    first = others.filter(**{f"{field}__{lookup}__in": pks})
-    found = new = dict(first.values_list("pk", f"{field}__{lookup}"))
-    while new:
-        below = others.filter(**{f"{field}__in": list(new)}).exclude(pk__in=found)
-        new = {pk: new[above] for pk, above in below.values_list("pk", f"{field}_id")}
-        found = {**found, **new}
-    return found
+    """``Q`` for the rows of ``model`` that go only because they are below one that goes
+    itself. ``lookup`` leads from those to ``pks``. Nothing else asks about them.
+
+    The database walks down the tree, because there can be a whole document below a row.
+    """
+    going = Q(**{f"{lookup}__in": pks})
+    top, params = model._base_manager.filter(going).values("pk").query.sql_with_params()
+    quoted = connection.ops.quote_name
+    table, key = quoted(model._meta.db_table), quoted(model._meta.pk.column)
+    above = quoted(model._meta.get_field(_tree_field(model._meta.label)).column)
+    # ``UNION`` leaves out what it has found already, so this ends for a circle as well.
+    below = f"""
+        WITH RECURSIVE below(id) AS (
+            SELECT {key} FROM {table} WHERE {above} IN ({top})
+            UNION SELECT item.{key} FROM {table} item
+            JOIN below ON item.{above} = below.id
+        ) SELECT id FROM below"""
+    return Q(pk__in=RawSQL(below, params)) & ~going
+
+
+def _taken_along_by(row, lookup, pks):
+    """The one of ``pks`` that a row of ``_only_below`` goes with."""
+    model, field = type(row), _tree_field(row._meta.label)
+    going, seen = model._base_manager.filter(**{f"{lookup}__in": pks}), {row.pk}
+    while (above := getattr(row, f"{field}_id")) not in seen:
+        seen.add(above)
+        if found := going.filter(pk=above).values_list(lookup, flat=True).first():
+            return found
+        row = model._base_manager.get(pk=above)
+    return pks[0]
 
 
 @lru_cache(maxsize=None)
@@ -140,10 +161,9 @@ def reaching_a_hold(user, rows):
         if _tree_field(model._meta.label) and ethical_walls.applies(
             user, model, P.DELETE
         ):
-            below = _only_below(model, lookup, pks)
-            if below:
-                walled = closed(model).filter(pk__in=list(below))
-                yield from (below[pk] for pk in walled.values_list("pk", flat=True)[:1])
+            walled = ethical_walls.walled_rows(model, user, P.DELETE)
+            if row := walled.filter(_only_below(model, lookup, pks)).first():
+                yield _taken_along_by(row, lookup, pks)
 
     model = type(next(iter(by_pk.values())))
     for pk in kept_below(model, "pk"):

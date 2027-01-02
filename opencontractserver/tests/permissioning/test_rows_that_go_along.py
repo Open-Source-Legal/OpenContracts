@@ -8,7 +8,9 @@ from typing import Any, ClassVar
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.db import connection
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from walls import barriers
 
 from opencontractserver.annotations.models import (
@@ -33,6 +35,7 @@ from opencontractserver.extracts.models import Column, Extract, Fieldset
 from opencontractserver.llms.tools.core_tools.corpus_references import (
     bootstrap_authority_corpus,
 )
+from opencontractserver.shared.services.authorization.deletion import reaching_a_hold
 from opencontractserver.tests.helpers import execute_as
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.utils.ids import to_global_id
@@ -335,6 +338,56 @@ class AnnotationsBelowAnotherTests(MatterCase):
                 wall.delete()
         self.assertTrue(remove())
         self.assertFalse(Annotation.objects.filter(document=self.document).exists())
+
+    @enforced
+    def test_what_it_costs_does_not_depend_on_how_many_there_are(self):
+        place = {
+            "document": self.document,
+            "corpus": self.corpus,
+            "creator": self.owner,
+        }
+        elsewhere = AnnotationLabel.objects.create(text="Elsewhere", creator=self.owner)
+        barriers.screen("Elsewhere", objects=[elsewhere], parties=[self.owner])
+        top = last = Annotation.objects.create(raw_text="List", **place)
+
+        def cost() -> int:
+            with CaptureQueriesContext(connection) as queries:
+                self.assertIsNone(reaching_a_hold(self.owner, [top]))
+            return len(queries)
+
+        before = cost()
+        for _ in range(5):
+            last = Annotation.objects.create(raw_text="Item", parent=last, **place)
+            Annotation.objects.bulk_create(
+                Annotation(raw_text="Part", parent=last, **place) for _ in range(20)
+            )
+        self.assertEqual(cost(), before)
+        with self.subTest("in a circle"):
+            Annotation.objects.filter(pk=top.pk).update(parent=last)
+            self.assertEqual(cost(), before)
+
+    @enforced
+    def test_the_refusal_names_the_one_that_was_to_be_deleted(self):
+        place = {
+            "document": self.document,
+            "corpus": self.corpus,
+            "creator": self.owner,
+        }
+        other, top = (
+            Annotation.objects.create(raw_text=text, **place) for text in ("A", "B")
+        )
+        item = Annotation.objects.create(raw_text="Item", parent=top, **place)
+        part = Annotation.objects.create(raw_text="Part", parent=item, **place)
+        barriers.screen("W", objects=[part], parties=[self.owner])
+        self.assertEqual(reaching_a_hold(self.owner, [other, top]), top)
+        for row in (other, top):
+            label = AnnotationLabel.objects.create(
+                text=row.raw_text, creator=self.owner
+            )
+            Annotation.objects.filter(pk=row.pk).update(annotation_label=label)
+        labels = list(AnnotationLabel.objects.filter(text__in=["A", "B"]))
+        kept = reaching_a_hold(self.owner, labels)
+        self.assertEqual(kept and kept.text, "B")
 
 
 @enforced
