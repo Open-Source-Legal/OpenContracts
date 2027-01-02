@@ -5,7 +5,7 @@ from typing import Any, Optional
 from uuid import uuid4
 
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Q, QuerySet
+from django.db.models import Exists, F, OuterRef, Q, QuerySet
 from django.utils import timezone
 
 from opencontractserver.corpuses.models import Corpus, CorpusAction
@@ -312,9 +312,12 @@ class ExtractService(BaseService):
     @classmethod
     def call_off(cls, extract: "Extract") -> None:
         """For a queued run that its person may no longer start. It counts as failed, and
-        somebody else can start it again."""
-        extract.error = cls.NOT_RUN
-        extract.save(update_fields=["error", "modified"])
+        somebody else can start it again. If a run ended after the last start, this is an
+        old start, and the results stay as they are."""
+        running = Q(finished__isnull=True) | Q(finished__lt=F("started"))
+        Extract.objects.filter(running, pk=extract.pk).update(
+            error=cls.NOT_RUN, modified=timezone.now()
+        )
 
     @classmethod
     def delete_column(cls, user, column_pk) -> ServiceResult[None]:

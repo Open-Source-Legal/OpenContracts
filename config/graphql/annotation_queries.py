@@ -1016,7 +1016,7 @@ def _resolve_Query_bulk_doc_annotations_in_corpus(root, info, corpus_id, **kwarg
     if document_id is not None:
         note = opened if final_queryset else not_found
         note(info.context.user, Document, doc_pk)
-    in_corpus = str(corpus_django_pk) in {str(row.corpus_id) for row in final_queryset}
+    in_corpus = int(corpus_django_pk) in {row.corpus_id for row in final_queryset}
     note = opened if in_corpus else not_found
     note(info.context.user, Corpus, corpus_django_pk)
     return final_queryset

@@ -268,6 +268,20 @@ class RowsWithALabelTests(MatterCase):
         self.assertTrue(self.delete_label())
         self.assertFalse(Annotation.objects.filter(document=self.document).exists())
 
+    def test_it_stays_while_something_below_one_of_them_is_walled_off(self):
+        item = Annotation.objects.create(
+            raw_text="Item",
+            parent=self.rows[0],
+            document=self.document,
+            corpus=self.corpus,
+            creator=self.owner,
+        )
+        wall = barriers.screen("Screen", objects=[item], parties=[self.owner])
+        self.assertFalse(self.delete_label())
+        self.assert_all_there()
+        wall.delete()
+        self.assertTrue(self.delete_label())
+
     def test_a_new_name_is_no_question_of_deleting(self):
         names = ["annotations.remove_annotation"]
         barriers.hold("Hold", objects=[self.rows[0]], permissions=names)
@@ -284,7 +298,7 @@ class AnnotationsBelowAnotherTests(MatterCase):
     """An annotation takes those below it along, such as the items of a list."""
 
     @enforced
-    def test_it_stays_while_one_of_them_is_on_hold(self):
+    def test_it_stays_while_one_of_them_is_behind_a_wall(self):
         place = {
             "document": self.document,
             "corpus": self.corpus,
@@ -294,7 +308,6 @@ class AnnotationsBelowAnotherTests(MatterCase):
         item = Annotation.objects.create(raw_text="Item", parent=top, **place)
         part = Annotation.objects.create(raw_text="Part", parent=item, **place)
         names = ["annotations.remove_annotation"]
-        hold = barriers.hold("Hold", objects=[part], permissions=names)
 
         def remove() -> bool:
             data = execute_as(
@@ -305,9 +318,21 @@ class AnnotationsBelowAnotherTests(MatterCase):
             )
             return data["removeAnnotation"]["ok"]
 
-        self.assertFalse(remove())
-        self.assertEqual(Annotation.objects.filter(document=self.document).count(), 3)
-        hold.delete()
+        for name, raise_wall in {
+            "hold": lambda: barriers.hold("W", objects=[part], permissions=names),
+            "screen": lambda: barriers.screen(
+                "W", objects=[part], parties=[self.owner]
+            ),
+            "restricted": lambda: barriers.restrict(
+                "W", objects=[part], parties=[self.alice]
+            ),
+        }.items():
+            with self.subTest(name):
+                wall = raise_wall()
+                self.assertFalse(remove())
+                kept = Annotation.objects.filter(document=self.document)
+                self.assertEqual(kept.count(), 3)
+                wall.delete()
         self.assertTrue(remove())
         self.assertFalse(Annotation.objects.filter(document=self.document).exists())
 

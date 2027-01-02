@@ -18,7 +18,8 @@ def news_key(
     event: str, user_id: Any, model: type[Model], pk: Any, via: str, token: Any
 ) -> str:
     """One for each kind of way in: an agent may ask for what its person has asked for as
-    well. ``token`` tells apart the workers that share an account."""
+    well. ``token`` tells apart a person and their API keys, and the workers that share
+    an account."""
     kind = via.partition(" ")[0]
     key = f"{event}:{user_id}:{model._meta.label_lower}:{pk}:{kind}"
     return key if token is None else f"{key}:{token.pk}"

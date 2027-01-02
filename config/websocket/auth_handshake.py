@@ -139,17 +139,18 @@ class AuthHandshakeMixin:
         A valid handshake is not a lifetime grant. Revalidation uses fresh
         users/resources, never the consumer's retained permission caches.
         """
-        if message["type"] not in ("websocket.connect", "websocket.disconnect"):
-            if not self._handshake_connected:
-                return
-            # Only this server-originated channel event may reuse a check.
-            # Client frames (malformed ones included) and other broadcasts
-            # always revalidate fully.
-            if not is_auth_frame(message) and not await self._may_go_on(message):
-                return
-        way_in = coming_by("socket", type(self).__name__)
-        with acting_as(self.current_user), way_in:
-            async with stored_afterwards():
+        # Around both, so that the answer does not wait for what the check has to store.
+        async with stored_afterwards():
+            if message["type"] not in ("websocket.connect", "websocket.disconnect"):
+                if not self._handshake_connected:
+                    return
+                # Only this server-originated channel event may reuse a check.
+                # Client frames (malformed ones included) and other broadcasts
+                # always revalidate fully.
+                if not is_auth_frame(message) and not await self._may_go_on(message):
+                    return
+            way_in = coming_by("socket", type(self).__name__)
+            with acting_as(self.current_user), way_in:
                 await super().dispatch(message)  # type: ignore[misc]
 
     async def _may_go_on(self, message: dict[str, Any]) -> bool:
@@ -158,10 +159,9 @@ class AuthHandshakeMixin:
         sent = message["type"] == "websocket.receive"
         way_in = coming_by("socket", type(self).__name__)
         with acting_as(self.current_user if sent else None), way_in:
-            async with stored_afterwards():
-                return await self.ensure_authorized(
-                    allow_recent=message["type"] == "agent_stream_token"
-                )
+            return await self.ensure_authorized(
+                allow_recent=message["type"] == "agent_stream_token"
+            )
 
     async def ensure_authorized(self, *, allow_recent: bool = False) -> bool:
         """Fail closed on expiry, deactivation, or resource revocation."""

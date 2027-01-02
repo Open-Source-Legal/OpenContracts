@@ -25,7 +25,7 @@ def _cascade(model, path=(), above=()):
     """``(child, lookup)`` for all models whose rows go with those of ``model``.
 
     ``lookup`` leads from the child to the row that is deleted. A model is not followed
-    into itself: what is below a row is about the same matter (``_with_those_above``). The
+    into itself (``_only_below`` is about what is below a row). The
     rows that say which documents a run was given are among them.
     """
     relation: Any
@@ -45,7 +45,7 @@ _POINTERS = {
 
 
 # Models whose rows go with others of the same model, and who looks after that.
-# ``_with_those_above`` does so for the rest.
+# ``_only_below`` is for the rest.
 TREES_OF_A_SERVICE = {
     "corpuses.CorpusFolder": "corpuses/services/folders.py and lifecycle.py ask about "
     "each folder below (corpuses.py::folder_that_has_to_stay).",
@@ -70,15 +70,17 @@ def _tree_field(label: str) -> str | None:
     return name
 
 
-def _with_those_above(rows):
-    """The IDs of ``rows``, and of every row that takes one of them along because it is
-    further up in the same tree."""
-    model, field = rows.model, _tree_field(rows.model._meta.label)
-    found = new = set(rows.values_list("pk", flat=True))
-    while field and new:
-        above = model._base_manager.filter(pk__in=new, **{f"{field}__isnull": False})
-        new = set(above.values_list(f"{field}_id", flat=True)) - found
-        found = found | new
+def _only_below(model, lookup, pks):
+    """``{pk: one of pks}`` for the rows that go only because they are below one that goes
+    itself. ``lookup`` leads from those to ``pks``. Nothing else asks about them."""
+    field = _tree_field(model._meta.label)
+    others = model._base_manager.exclude(**{f"{lookup}__in": pks})
+    first = others.filter(**{f"{field}__{lookup}__in": pks})
+    found = new = dict(first.values_list("pk", f"{field}__{lookup}"))
+    while new:
+        below = others.filter(**{f"{field}__in": list(new)}).exclude(pk__in=found)
+        new = {pk: new[above] for pk, above in below.values_list("pk", f"{field}_id")}
+        found = {**found, **new}
     return found
 
 
@@ -109,40 +111,46 @@ def reaching_a_hold(user, rows):
     record of something that has to stay, or ``None``.
 
     That is anything about a document or a corpus that a wall keeps ``user`` from
-    deleting, and any row whose own deletion a wall names, also one below another. A legal
-    hold keeps everyone from it. No query while walls do not apply, and no more of them for
-    more rows.
+    deleting, and any row whose own deletion a wall names. What goes only because it is
+    below another row stays behind every wall. A legal hold keeps everyone from it. No query
+    while walls do not apply, and no more of them for more rows.
     """
-
-    def kept(child, matters):
-        for field, matter in matters:
-            if ethical_walls.applies(user, matter, P.DELETE):
-                closed = ethical_walls.walled_rows(matter, user, P.DELETE)
-                yield field, closed.values("pk")
-        if ethical_walls.is_named(user, child, P.DELETE):
-            yield "pk", named(child)
-
-    def named(model):
-        closed = ethical_walls.walled_rows(model, user, P.DELETE)
-        if _tree_field(model._meta.label):
-            return _with_those_above(closed)
-        return closed.values("pk")
 
     by_pk = {row.pk: row for row in rows}
     if not by_pk:
         return None
+    pks = list(by_pk)
+
+    def closed(model):
+        return ethical_walls.walled_rows(model, user, P.DELETE).values("pk")
+
+    def kept(child, lookup, matters):
+        """The IDs among ``pks`` that take such a row along."""
+        records = child._base_manager.filter(**{f"{lookup}__in": pks})
+        for field, matter in matters:
+            if ethical_walls.applies(user, matter, P.DELETE):
+                about = records.filter(**{f"{field}__in": closed(matter)})
+                yield from about.values_list(lookup, flat=True)[:1]
+        if ethical_walls.is_named(user, child, P.DELETE):
+            named = records.filter(pk__in=closed(child))
+            yield from named.values_list(lookup, flat=True)[:1]
+        yield from kept_below(child, lookup)
+
+    def kept_below(model, lookup):
+        if _tree_field(model._meta.label) and ethical_walls.applies(
+            user, model, P.DELETE
+        ):
+            below = _only_below(model, lookup, pks)
+            if below:
+                walled = closed(model).filter(pk__in=list(below))
+                yield from (below[pk] for pk in walled.values_list("pk", flat=True)[:1])
+
     model = type(next(iter(by_pk.values())))
-    if _tree_field(model._meta.label) and ethical_walls.is_named(user, model, P.DELETE):
-        for pk in named(model) & by_pk.keys():
-            return by_pk[pk]
+    for pk in kept_below(model, "pk"):
+        return by_pk[pk]
     for child, lookup, matters in cascade_of(model._meta.label):
-        for field, closed in kept(child, matters):
-            records = child._base_manager.filter(
-                **{f"{lookup}__in": list(by_pk), f"{field}__in": closed}
-            )
-            pk = records.values_list(lookup, flat=True).first()
-            if pk is not None:
-                return by_pk[pk]
+        for pk in kept(child, lookup, matters):
+            return by_pk[pk]
     return None
 
 
