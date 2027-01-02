@@ -34,20 +34,21 @@ _ENRICHMENT = f"{_SERVER}/enrichment"
 
 # Nothing goes along with a row of these models, which ``test_these_rows_go_alone`` checks.
 ALONE = {
-    f"{_GRAPHQL}/badge_mutations.py::_mutate_RevokeBadgeMutation": "badges.UserBadge",
-    f"{_GRAPHQL}/document_relationship_mutations.py"
-    "::_mutate_DeleteDocumentRelationship": "documents.DocumentRelationship",
-    f"{_GRAPHQL}/document_relationship_mutations.py"
-    "::_mutate_DeleteDocumentRelationships": "documents.DocumentRelationship",
-    f"{_GRAPHQL}/extract_mutations.py::_mutate_DeleteMetadataValue": "extracts.Datacell",
-    f"{_GRAPHQL}/ingestion_source_mutations.py"
-    "::_mutate_DeleteIngestionSourceMutation": "documents.IngestionSource",
-    f"{_GRAPHQL}/moderation_mutations.py"
-    "::_mutate_RemoveModeratorMutation": "conversations.CorpusModerator",
-    f"{_GRAPHQL}/voting_mutations.py"
-    "::_mutate_RemoveVoteMutation": "conversations.MessageVote",
-    f"{_GRAPHQL}/voting_mutations.py"
-    "::_mutate_RemoveConversationVoteMutation": "conversations.ConversationVote",
+    f"{_SERVER}/badges/services/badge_service.py::revoke": "badges.UserBadge",
+    f"{_SERVER}/documents/services/relationships.py"
+    "::delete": "documents.DocumentRelationship",
+    f"{_SERVER}/documents/services/relationships.py"
+    "::delete_all": "documents.DocumentRelationship",
+    f"{_SERVER}/extracts/services/metadata.py"
+    "::delete_document_value": "extracts.Datacell",
+    f"{_SERVER}/documents/services/ingestion_sources.py"
+    "::delete": "documents.IngestionSource",
+    f"{_SERVER}/conversations/services/moderators.py"
+    "::dismiss": "conversations.CorpusModerator",
+    f"{_SERVER}/conversations/services/votes.py"
+    "::take_back_from_message": "conversations.MessageVote",
+    f"{_SERVER}/conversations/services/votes.py"
+    "::take_back_from_thread": "conversations.ConversationVote",
     f"{_SERVER}/corpuses/services/votes.py::remove_vote": "corpuses.CorpusVote",
     f"{_SERVER}/agents/services/agent_configuration_service.py"
     "::delete_agent": "agents.AgentConfiguration",

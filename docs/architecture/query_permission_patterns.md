@@ -204,33 +204,43 @@ which gives the arguments. Refused reads are in the audit trail only.
 
 | App | Service module | Key methods |
 |-----|----------------|-------------|
-| `corpuses` | `services/corpus_service.py` (`CorpusService`) | `get_by_slug` (the one lookup by corpus slug, with an optional creator slug; a corpus slug alone can match several corpora), `delete_corpus`, `set_visibility`, `update_description`, `grant_creator_permissions` |
-| `corpuses` | `services/corpus_documents.py` (`CorpusDocumentService`) | `get_corpus_documents` (corpus-as-gate), `get_corpus_documents_visible_to_user` (MIN-perm), `get_corpus_document_by_slug`, doc add/remove |
+| `corpuses` | `services/corpus_service.py` (`CorpusService`) | `get_by_slug` (the one lookup by corpus slug, with an optional creator slug; a corpus slug alone can match several corpora), `delete_corpus`, `set_visibility`, `update_description`, `fork`, `re_embed`, `grant_creator_permissions`. Some also take the ID of the corpus (`…_by_id`) |
+| `corpuses` | `services/corpus_documents.py` (`CorpusDocumentService`) | `get_corpus_documents` (corpus-as-gate), `get_corpus_documents_visible_to_user` (MIN-perm), `get_corpus_document_by_slug`, `add_documents_to_corpus`, `remove_documents_from_corpus` (also `…_by_id`) |
+| `corpuses` | `services/corpus_actions.py` (`CorpusActionService`) | `create_action`, `update_action`, `add_template`, `run_action` (on one document), `batch_run_action` |
+| `corpuses` | `services/labels.py` (`CorpusLabelService`) | `list_offered`, `find_or_add` (for people), `ensure` (for imports and agents) |
+| `corpuses` | `services/votes.py` (`CorpusVoteService`) | `vote`, `take_back` |
 | `corpuses` | `services/corpus_groups.py` (`CorpusGroupService`) | `list_visible_groups`, `get_group_by_id`/`get_group_by_ref` (IDOR-safe, pk or slug), `get_group_corpora_visible_to_user` (call-time member-corpus gate for `search_across_corpora`), group CRUD |
-| `corpuses` | `services/folders.py` (`FolderCRUDService`) | `get_visible_folders`, `get_folder_by_id`, folder CRUD |
-| `corpuses` | `services/folder_documents.py` (`FolderDocumentService`) | `move_document_to_folder`, `get_document_folder` |
-| `corpuses` | `services/lifecycle.py` (`DocumentLifecycleService`) | `get_deleted_documents`, `soft_delete_document`, `restore_document`, `permanently_delete_document`, `empty_trash` |
+| `corpuses` | `services/folders.py` (`FolderCRUDService`) | `get_visible_folders`, `get_folder_by_id`, `create_folder`, `update_folder`, `move_folder`, `delete_folder` (also `…_by_id`) |
+| `corpuses` | `services/folder_documents.py` (`FolderDocumentService`) | `move_document_to_folder`, `move_documents_to_folder` (also `…_by_id`), `get_document_folder` |
+| `corpuses` | `services/lifecycle.py` (`DocumentLifecycleService`) | `get_deleted_documents`, `soft_delete_document`, `restore_document`, `permanently_delete_document`, `empty_trash`, `empty_corpus`. All but the first two also as `…_by_id` |
 | `corpuses` | `services/paths.py` (`CorpusPathService`) | `DocumentPath` disambiguation internals |
-| `documents` | `document_service.py` (`DocumentService`) | `create_document`, `change_creator`, `check_user_upload_quota`, `validate_file_type` |
+| `documents` | `document_service.py` (`DocumentService`) | `create_document`, `change_creator`, `check_user_upload_quota`, `validate_file_type`, `retry_processing` |
+| `documents` | `services/ingestion_sources.py` (`IngestionSourceService`) | `create`, `update`, `delete`, `for_upload` (only for whoever made the source) |
 | `documents` | `services/actions.py` (`DocumentActionsService`) | `get_document_actions` |
 | `documents` | `services/addresses.py` (`DocumentAddressService`) | `resolve` (the one lookup by the slugs in a document's URL; never look a document up by its slug alone) |
-| `documents` | `services/relationships.py` (`DocumentRelationshipService`) | `get_visible_relationships`, `get_relationships_for_document`, `get_relationship_counts_by_document`, `user_has_permission` |
+| `documents` | `services/relationships.py` (`DocumentRelationshipService`) | `get_visible_relationships`, `get_relationships_for_document`, `get_relationship_counts_by_document`, `user_has_permission`, `create`, `update`, `delete`, `delete_all` |
 | `documents` | `services/summaries.py` (`DocumentSummaryService`) | `revise` (the one way to write a summary for a user) |
 | `documents` | `services/versions.py` (`DocumentVersionService`) | `get_version_counts_by_tree`, `get_contributors`, `can_restore`, `restore_to_version` |
-| `annotations` | `services/annotation_service.py` (`AnnotationService`) | `get_document_annotations`, `get_corpus_annotations`, `get_extract_annotation_summary` |
-| `annotations` | `services/relationship_service.py` (`RelationshipService`) | `get_document_relationships`, `get_relationship_summary` |
-| `annotations` | `services/label_service.py` (`LabelService`) | `require_change`, `delete_labels` |
-| `annotations` | `services/note_service.py` (`NoteService`) | `create_note` |
+| `annotations` | `services/annotation_service.py` (`AnnotationService`) | `get_document_annotations`, `get_corpus_annotations`, `get_extract_annotation_summary`, `place_for` (where somebody may add one), `create`, `create_link`, `delete` |
+| `annotations` | `services/geographic_service.py` (`GeographicAnnotationService`) | `create`, and the pins of the maps |
+| `annotations` | `services/relationship_service.py` (`RelationshipService`) | `get_document_relationships`, `get_relationship_summary`, `create`, `change_ends`, `edit_all`, `delete`, `delete_all` |
+| `annotations` | `services/label_service.py` (`LabelService`) | `require_change`, `delete_labels`, `add_to_set`, `remove_from_set` |
+| `annotations` | `services/note_service.py` (`NoteService`) | `create_note`, `update_note` |
 | `analyzer` | `services/analysis_service.py` (`AnalysisService`) | `check_analysis_permission`, `get_visible_analyses`, `get_analysis_annotations` |
 | `analyzer` | `services/analysis_lifecycle_service.py` (`AnalysisLifecycleService`) | `make_public`, `start_document_analysis`, `delete_analysis` |
-| `extracts` | `services/extract_service.py` (`ExtractService`) | `check_extract_permission`, `get_visible_extracts`, `get_extract_datacells` |
-| `extracts` | `services/metadata.py` (`MetadataService`) | `get_corpus_metadata_columns`, `get_document_metadata`, `get_documents_metadata_batch`, `check_metadata_mutation_permission` |
-| `conversations` | `services/conversation_service.py` (`ConversationService`) | `get_threads_for_corpus`, `get_corpus_thread`, `get_messages`, `get_corpus_conversation_counts`, `can_read`, `filter_readers`, `get_message_for_edit`, `moderate` |
+| `extracts` | `services/extract_service.py` (`ExtractService`) | `check_extract_permission`, `get_visible_extracts`, `get_extract_datacells`, `create`, `update`, `iterate`, `add_documents`, `remove_documents`, and the same for schemas and their columns |
+| `extracts` | `services/metadata.py` (`MetadataService`) | `get_corpus_metadata_columns`, `get_document_metadata`, `get_documents_metadata_batch`, `check_metadata_mutation_permission`, `create_column`, `update_column`, `delete_column`, `set_document_value`, `delete_document_value` |
+| `conversations` | `services/conversation_service.py` (`ConversationService`) | `get_threads_for_corpus`, `get_corpus_thread`, `get_messages`, `get_corpus_conversation_counts`, `can_read`, `filter_readers`, `get_message_for_edit`, `moderate`, `start_thread`, `post_message`, `save_to_workspace` |
+| `conversations` | `services/moderators.py` (`ModeratorService`) | `appoint`, `dismiss`, `change_permissions` (only for the creator of the corpus) |
+| `conversations` | `services/votes.py` (`DiscussionVoteService`) | `vote_on_message`, `vote_on_thread`, `take_back_from_message`, `take_back_from_thread` |
 | `users` | `services/user_service.py` (`UserService`) | `get_visible_users`, `check_user_visibility` |
-| `badges` | `services/badge_service.py` (`BadgeService`) | `get_visible_user_badges`, `check_user_badge_visibility` |
+| `users` | `services/exports.py` (`UserExportService`) | `start` |
+| `enrichment` | `services/enrichment_runs.py` (`EnrichmentRunService`) | `start` (references in a corpus, and the crawl), `discover` (for authority administrators) |
+| `research` | `services/research_reports.py` (`ResearchReportService`) | `start_by_id`, `cancel` |
+| `badges` | `services/badge_service.py` (`BadgeService`) | `get_visible_user_badges`, `check_user_badge_visibility`, `create`, `update`, `delete`, `award`, `revoke` |
 | `agents` | `services/agent_configuration_service.py` (`AgentConfigurationService`) | `list_visible_agents`, `search_mentionable_agents`, `get_active_agents_by_slugs`, `get_agent_by_id`, agent CRUD |
 | `agents` | `services/agent_action_result_service.py` (`AgentActionResultService`) | `list_visible_results` |
-| `agents` | `services/corpus_memory_service.py` (`CorpusMemoryService`) | `get_memory`, `edit_memory`, `list_history`, `can_edit_shared` |
+| `agents` | `services/corpus_memory_service.py` (`CorpusMemoryService`) | `get_memory`, `edit_memory`, `list_history`, `can_edit_shared`, `switch` |
 | `notifications` | `services/notification_service.py` (`NotificationService`) | `list_for_user`, `get_for_user`, `unread_count`, `mark_read` / `mark_unread` / `mark_all_read`, `delete_for_user` |
 | `feedback` | `services/user_feedback_service.py` (`UserFeedbackService`) | `approve_annotation`, `reject_annotation` |
 | `worker_uploads` | `services/corpus_access_token_service.py` (`CorpusAccessTokenService`) | `list_for_corpus`, `create_token`, `revoke_token` |

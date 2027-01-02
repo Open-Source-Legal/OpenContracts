@@ -1,0 +1,1 @@
+- **Saving the description of a corpus without a change** answers `ok` with the version it has (`opencontractserver/corpuses/services/corpus_service.py::CorpusService.update_description_by_id`, lines 165-190). It answered with an error, because it counted rows of a table that is gone.

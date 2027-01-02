@@ -17,6 +17,9 @@ from opencontractserver.shared.services.authorization import (
     refused,
     went_without,
 )
+from opencontractserver.shared.services.authorization.corpuses import (
+    covered_documents,
+)
 from opencontractserver.shared.services.authorization.deletion import (
     column_reaches_beyond,
 )
@@ -28,7 +31,9 @@ from opencontractserver.shared.services.authorization.sources import (
 )
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
+from opencontractserver.utils.celery_tasks import get_extract_task_by_name
 from opencontractserver.utils.extract import create_and_setup_extract
+from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 
 class ExtractService(BaseService):
@@ -40,6 +45,11 @@ class ExtractService(BaseService):
     - BUT visibility requires corpus permissions too
     - Datacells within are filtered by document permissions
     """
+
+    # The same whether there is none or ``user`` may not change it.
+    FIELDSET_NOT_FOUND = (
+        "Fieldset not found or you do not have permission to update it."
+    )
 
     @staticmethod
     def editable_fieldset(user, fieldset_id) -> "Fieldset | None":
@@ -63,6 +73,91 @@ class ExtractService(BaseService):
             among=ExtractService._schema_columns(),
             required=True,
         )
+
+    @staticmethod
+    def create_fieldset(user, *, name: str, description: str) -> "Fieldset":
+        """An extraction schema of ``user``, without a column so far."""
+        fieldset = Fieldset.objects.create(
+            name=name, description=description, creator=user
+        )
+        set_permissions_for_obj_to_user(
+            user, fieldset, [PermissionTypes.CRUD], is_new=True
+        )
+        return fieldset
+
+    @classmethod
+    def update_fieldset(
+        cls,
+        user,
+        fieldset_id,
+        *,
+        name: str | None = None,
+        description: str | None = None,
+    ) -> ServiceResult["Fieldset"]:
+        """Rename or describe an extraction schema. ``None`` leaves a text as it is."""
+        fieldset = cls.editable_fieldset(user, fieldset_id)
+        if fieldset is None:
+            return ServiceResult.failure(cls.FIELDSET_NOT_FOUND)
+        if name is not None:
+            fieldset.name = name
+        if description is not None:
+            fieldset.description = description
+        fieldset.save()
+        return ServiceResult.success(fieldset)
+
+    @staticmethod
+    def _add_column(user, fieldset: "Fieldset", **fields: Any) -> "Column":
+        column = Column.objects.create(fieldset=fieldset, creator=user, **fields)
+        set_permissions_for_obj_to_user(
+            user, column, [PermissionTypes.CRUD], is_new=True
+        )
+        return column
+
+    @classmethod
+    def create_column(
+        cls, user, fieldset_pk, *, task_name: str | None = None, **fields: Any
+    ) -> ServiceResult["Column"]:
+        """A new column of a schema that ``user`` may change.
+
+        Raises ``ValueError`` for a ``task_name`` that ``_extract_task`` does not take.
+        """
+        fieldset = cls.editable_fieldset(user, fieldset_pk)
+        if fieldset is None:
+            return ServiceResult.failure(cls.SCHEMA_REFUSED)
+        if task_name is not None:
+            fields["task_name"] = cls._extract_task(user, task_name)
+        return ServiceResult.success(cls._add_column(user, fieldset, **fields))
+
+    @classmethod
+    def update_column(
+        cls, user, column_id, *, task_name: str | None = None, **changes: Any
+    ) -> "Column":
+        """Change these fields of an ``editable_column``. One that is ``None`` stays as it
+        is. Raises like that and like ``create_column``."""
+        column = cls.editable_column(user, column_id)
+        if task_name is not None:
+            column.task_name = cls._extract_task(user, task_name)
+        for field, value in changes.items():
+            if value is not None:
+                setattr(column, field, value)
+        column.save()
+        return column
+
+    @classmethod
+    def _extract_task(cls, user, task_name: str) -> str:
+        """A registered extract task, or the name a column the user can read has.
+
+        Clients send a column's own name back when they edit or copy it. A name
+        whose task is gone is safe to keep: only registered tasks are ever run.
+        """
+        if (
+            get_extract_task_by_name(task_name) is None
+            and not Column.objects.filter(
+                fieldset__in=cls.filter_visible(Fieldset, user), task_name=task_name
+            ).exists()
+        ):
+            raise ValueError(f"{task_name} is not one of the registered extract tasks.")
+        return task_name
 
     @staticmethod
     def _schema_columns() -> QuerySet:
@@ -92,6 +187,27 @@ class ExtractService(BaseService):
             among=cells,
             required=True,
         )
+
+    @classmethod
+    def approve_datacell(cls, user, datacell_id) -> "Datacell":
+        """Mark a cell as right. Raises like ``editable_datacell``, and so do the next two."""
+        return cls._review(user, datacell_id, approved_by=user, rejected_by=None)
+
+    @classmethod
+    def reject_datacell(cls, user, datacell_id) -> "Datacell":
+        return cls._review(user, datacell_id, approved_by=None, rejected_by=user)
+
+    @classmethod
+    def correct_datacell(cls, user, datacell_id, data: Any) -> "Datacell":
+        return cls._review(user, datacell_id, corrected_data=data)
+
+    @classmethod
+    def _review(cls, user, datacell_id, **changes: Any) -> "Datacell":
+        cell = cls.editable_datacell(user, datacell_id)
+        for field, value in changes.items():
+            setattr(cell, field, value)
+        cell.save(update_fields=[*changes, "modified"])
+        return cell
 
     @classmethod
     def lock_editable(cls, user, extract_id, *, among=None) -> "Extract | None":
@@ -143,6 +259,119 @@ class ExtractService(BaseService):
         if extract.finished is not None:
             raise ValueError("A finished extract cannot be edited.")
         return extract
+
+    @classmethod
+    def add_documents(cls, user, extract_pk, document_pks: Iterable[Any]) -> list[Any]:
+        """Add those that a run accepts (``filter_documents_in_scope``), and return them.
+
+        Raises like ``editable_for_documents``.
+        """
+        from opencontractserver.documents.models import Document
+
+        document_pks = list(document_pks)
+        named = Document.objects.filter(pk__in=document_pks)
+        with transaction.atomic():
+            extract = cls.editable_for_documents(user, extract_pk)
+            documents = list(cls.filter_documents_in_scope(user, extract.corpus, named))
+            extract.documents.add(*documents)
+        left_out = {int(pk) for pk in document_pks} - {doc.pk for doc in documents}
+        cls._note_left_out(user, extract, left_out, PermissionTypes.CREATE)
+        return documents
+
+    @classmethod
+    def remove_documents(
+        cls, user, extract_pk, document_pks: Iterable[int]
+    ) -> list[Any]:
+        """The same for taking documents out again."""
+        document_pks = set(document_pks)
+        with transaction.atomic():
+            extract = cls.editable_for_documents(user, extract_pk)
+            named = extract.documents.filter(pk__in=document_pks)
+            documents = list(cls.filter_documents_in_scope(user, extract.corpus, named))
+            extract.documents.remove(*documents)
+        left_out = document_pks - {doc.pk for doc in documents}
+        cls._note_left_out(user, extract, left_out, PermissionTypes.UPDATE)
+        return documents
+
+    @staticmethod
+    def _note_left_out(user, extract: "Extract", document_pks, action) -> None:
+        """An extract takes READ on the document itself, also from readers of its corpus."""
+        from opencontractserver.documents.models import Document
+
+        went_without(user, Document, document_pks)
+        covered = covered_documents(user, extract.corpus_id)
+        if action == PermissionTypes.UPDATE:  # What is not in it cannot be taken out.
+            covered = covered.filter(pk__in=extract.documents.values("pk"))
+        went_without(user, Document, document_pks, action, among=covered)
+
+    @classmethod
+    def add_upload(cls, user, extract_pk, document) -> None:
+        """Add a document that ``user`` has just uploaded, or raise."""
+        from opencontractserver.documents.models import Document
+
+        with transaction.atomic():
+            extract = cls.editable_for_documents(user, extract_pk)
+            uploaded = Document.objects.filter(pk=document.pk)
+            if not cls.filter_documents_in_scope(
+                user, extract.corpus, uploaded
+            ).exists():
+                raise ValueError("The document is not in the extract's corpus")
+            extract.documents.add(document)
+
+    @classmethod
+    def update(
+        cls,
+        user,
+        extract_pk,
+        *,
+        name: str | None = None,
+        error: str | None = None,
+        corpus_pk: Any = None,
+        fieldset_pk: Any = None,
+    ) -> ServiceResult["Extract"]:
+        """Change these fields of an extract. One that is ``None`` stays as it is.
+
+        It can move to a corpus that has all of its documents. Its schema has to go with
+        the corpus that it is in afterwards.
+        """
+        with transaction.atomic():
+            # The corpus and the fieldset have to go together when they are saved.
+            extract = cls.lock_editable(user, extract_pk)
+            if extract is None:
+                return ServiceResult.failure(
+                    "Extract not found or you don't have permission to update it."
+                )
+            if name is not None:
+                extract.name = name
+            if error is not None:
+                extract.error = error
+            if corpus_pk is not None:
+                corpus = cls.get_or_none(Corpus, corpus_pk, user)
+                if corpus is None:
+                    return ServiceResult.failure(
+                        "Corpus not found or you don't have permission to use it."
+                    )
+                documents = extract.documents.all()
+                there = cls.filter_documents_in_scope(user, corpus, documents)
+                if there.count() != documents.count():
+                    return ServiceResult.failure(
+                        "Some of this extract's documents are not in that corpus."
+                    )
+                extract.corpus = corpus
+            if fieldset_pk is not None or corpus_pk is not None:
+                fieldset = cls.schema_for(
+                    user,
+                    extract.fieldset_id if fieldset_pk is None else fieldset_pk,
+                    extract.corpus,
+                )
+                if fieldset is None:
+                    return ServiceResult.failure(
+                        "Fieldset not found or you don't have permission to use it."
+                    )
+                extract.fieldset = fieldset
+            extract.save()
+            extract.refresh_from_db()
+        return ServiceResult.success(extract)
 
     CORPUS_REFUSED = "Corpus not found, or you may not start an extract in it."
     SCHEMA_REFUSED = "Fieldset not found or access denied."
@@ -251,6 +480,140 @@ class ExtractService(BaseService):
             if start:
                 cls.run(user, extract)
         return extract
+
+    # In what an iteration differs from the extract that it starts from.
+    ITERATION_AXES = ("MODEL", "DOCUMENT_VERSIONS", "FIELDSET")
+
+    @classmethod
+    def iterate(
+        cls,
+        user,
+        source_pk,
+        axis: str,
+        *,
+        name: str | None = None,
+        model_config: dict[str, Any] | None = None,
+        column_overrides: dict[int, dict[str, Any] | None] | None = None,
+        start: bool = False,
+    ) -> ServiceResult["Extract"]:
+        """A new extract after the model of an earlier one, which becomes its parent.
+
+        It takes READ on the earlier one and on its schema, and the right to start an
+        extract in its corpus. ``column_overrides`` has the fields to change in the copy of
+        the schema, by the ID of the original column.
+        """
+        if axis not in cls.ITERATION_AXES:
+            return ServiceResult.failure(
+                f"axis must be one of {', '.join(cls.ITERATION_AXES)}"
+            )
+        sources = extract_details(user).select_related("fieldset", "corpus")
+        source = cls.find(sources, source_pk, user)
+        if source and not cls.is_readable(Fieldset, source.fieldset_id, user):
+            source = None
+        if source and source.corpus_id:
+            if cls.corpus_to_run_in(user, source.corpus_id) is None:
+                source = None
+        if source is None:
+            went_without(user, Extract, [source_pk])
+            return ServiceResult.failure(
+                "Source extract not found or you don't have permission to read it."
+            )
+
+        # Shared fieldsets are the right call for MODEL/DOC drift testing
+        # because we want the column definitions to stay byte-identical.
+        fieldset = source.fieldset
+        if axis == "FIELDSET":
+            fieldset = cls._copy_schema(user, fieldset, column_overrides or {})
+
+        # N counts existing siblings + the source itself, so users can't easily
+        # collide names by repeated forking.
+        if not name:
+            siblings = extract_details(user).filter(parent_extract=source).count()
+            name = f"{source.name} (iteration {siblings + 1})"
+
+        extract = cls.create(
+            user,
+            name=name,
+            corpus=source.corpus,
+            fieldset=fieldset,
+            document_ids=[doc.pk for doc in cls._iteration_documents(source, axis)],
+            start=start,
+            parent_extract=source,
+            # A copy, so that later changes of the parent don't leak in.
+            model_config=dict(
+                (source.model_config or {}) if model_config is None else model_config
+            ),
+        )
+        return ServiceResult.success(extract)
+
+    @classmethod
+    @transaction.atomic
+    def _copy_schema(
+        cls, user, source: "Fieldset", overrides: dict[int, dict[str, Any] | None]
+    ) -> "Fieldset":
+        """The copy is the user's own, so it leaves out what a wall keeps them from
+        reading."""
+        copy = cls.create_fieldset(
+            user, name=f"{source.name} (iteration)", description=source.description
+        )
+        given = {pk: changes for pk, changes in overrides.items() if changes}
+        shown = cls.filter_visible(Column, user)
+        for column in shown.filter(fieldset=source).order_by("pk"):
+            own = given.get(column.pk, {})
+            task_name = column.task_name
+            if "task_name" in own:
+                task_name = cls._extract_task(user, own["task_name"])
+            cls._add_column(
+                user,
+                copy,
+                name=own.get("name", column.name),
+                query=own.get("query", column.query),
+                match_text=own.get("match_text", column.match_text),
+                must_contain_text=own.get(
+                    "must_contain_text", column.must_contain_text
+                ),
+                output_type=own.get("output_type", column.output_type),
+                limit_to_label=own.get("limit_to_label", column.limit_to_label),
+                instructions=own.get("instructions", column.instructions),
+                extract_is_list=own.get("extract_is_list", column.extract_is_list),
+                task_name=task_name,
+                data_type=column.data_type,
+                validation_config=column.validation_config,
+                is_manual_entry=column.is_manual_entry,
+                default_value=column.default_value,
+                help_text=column.help_text,
+                display_order=column.display_order,
+            )
+        return copy
+
+    @staticmethod
+    def _iteration_documents(source: "Extract", axis: str) -> list[Any]:
+        """Pick the document set for a new iteration.
+
+        - DOCUMENT_VERSIONS: re-resolve every doc in the parent to the *current*
+          Document in its ``version_tree_id`` so the iteration runs against the
+          latest content.
+        - All other axes: keep the parent's exact pinned Document PKs so the
+          diff is apples-to-apples.
+        """
+        from opencontractserver.documents.models import Document
+
+        parent_docs = list(source.documents.all())
+        if axis != "DOCUMENT_VERSIONS":
+            return parent_docs
+
+        tree_ids = [d.version_tree_id for d in parent_docs if d.version_tree_id]
+        if not tree_ids:
+            return parent_docs
+        current_by_tree = {
+            d.version_tree_id: d
+            for d in Document.objects.filter(
+                version_tree_id__in=tree_ids, is_current=True
+            )
+        }
+        # Fall back to the original Document if no current row exists for a tree
+        # (e.g. soft-deleted) so the iteration set always matches the parent shape.
+        return [current_by_tree.get(d.version_tree_id, d) for d in parent_docs]
 
     @classmethod
     def start_for_document(

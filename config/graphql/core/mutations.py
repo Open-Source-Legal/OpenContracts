@@ -11,28 +11,19 @@ from __future__ import annotations
 import logging
 import traceback
 from collections.abc import Callable, Sequence
-from typing import Any, cast
+from typing import Any
 
-from django.db import transaction
-from django.db.models import Model
 from rest_framework import serializers
 from strawberry.extensions import FieldExtension
 
 from config.graphql.core.auth import require_authenticated
 from config.ratelimit.decorators import graphql_ratelimit
 from config.ratelimit.rates import RateLimits
-from opencontractserver.constants.permissioning import REFERENCE_NOT_FOUND
 from opencontractserver.shared import refusals
 from opencontractserver.shared.audit_actor import coming_by
-from opencontractserver.shared.db_utils import lock_current
 from opencontractserver.shared.request_memo import forget_memos
-from opencontractserver.shared.services.authorization.standard import (
-    is_locked_by_other,
-)
-from opencontractserver.shared.services.base import BaseService
-from opencontractserver.types.enums import PermissionTypes
+from opencontractserver.shared.services.records import RecordService
 from opencontractserver.utils.ids import from_global_id, to_global_id
-from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 logger = logging.getLogger(__name__)
 
@@ -130,80 +121,28 @@ def _drf_mutation_body(
         if not info.context.user:
             raise ValueError("No user in this request...")
 
-        # Ownership grants management permissions. Editing a shared object
-        # must never turn an UPDATE grantee into its owner.
-        is_update = lookup_field in kwargs
-        if is_update:
-            kwargs.pop("creator", None)
-            kwargs.pop("creator_id", None)
-        else:
-            kwargs["creator"] = info.context.user.id
-
         for pk_field in pk_fields:
-            if pk_field in kwargs:
-                raw_value = kwargs[pk_field]
-                if raw_value is None:
-                    continue
-                if isinstance(raw_value, list):
-                    kwargs[pk_field] = [
-                        from_global_id(global_id)[1] for global_id in raw_value
-                    ]
-                else:
-                    kwargs[pk_field] = from_global_id(raw_value)[1]
+            if kwargs.get(pk_field) is None:
+                continue
+            raw_value = kwargs[pk_field]
+            if isinstance(raw_value, list):
+                kwargs[pk_field] = [from_global_id(each)[1] for each in raw_value]
+            else:
+                kwargs[pk_field] = from_global_id(raw_value)[1]
 
-                # A writable parent is not authority to attach someone else's
-                # private label set (and expose its intrinsic fields). Labels
-                # depend on the corpus: ``AnnotationSerializer`` checks them.
-                # Categories are install-wide vocabulary, not private data.
-                if pk_field == "label_set":
-                    related_model = (
-                        cast(type[Model], model)._meta.get_field(pk_field).related_model
-                    )
-                    if (
-                        BaseService.get_or_none(
-                            related_model,
-                            kwargs[pk_field],
-                            info.context.user,
-                        )
-                        is None
-                    ):
-                        raise serializers.ValidationError(
-                            {pk_field: REFERENCE_NOT_FOUND}
-                        )
-
-        if is_update:
-            lookup_pk = from_global_id(kwargs[lookup_field])[1]
-            obj = BaseService.get_or_none(
-                model, lookup_pk, info.context.user, wanted_for=PermissionTypes.UPDATE
-            )
-            if obj is None:
-                raise model.DoesNotExist(  # type: ignore[attr-defined]
-                    f"{model.__name__} matching query does not exist."
-                )
-
-            with transaction.atomic():
-                _update_current(
-                    lock_current(obj), serializer, kwargs, request=info.context
-                )
-            ok = True
-            message = "Success"
-            obj_id = to_global_id(type_name, obj.id)
-
-        else:
-            obj_serializer = serializer(data=kwargs)
-            obj_serializer.is_valid(raise_exception=True)
-            obj = obj_serializer.save()
-
-            set_permissions_for_obj_to_user(
+        if lookup_field in kwargs:
+            obj = RecordService.update(
                 info.context.user,
-                obj,
-                [PermissionTypes.CRUD],
-                is_new=True,
+                model,
+                from_global_id(kwargs[lookup_field])[1],
+                serializer,
+                kwargs,
             )
-
-            ok = True
-            message = "Success"
-            obj_id = to_global_id(type_name, obj.id)
+        else:
+            obj = RecordService.create(info.context.user, serializer, kwargs)
+        ok = True
+        message = "Success"
+        obj_id = to_global_id(type_name, obj.id)
 
     except serializers.ValidationError as ve:
         logger.warning(f"Validation error in mutation: {ve.detail}")
@@ -214,35 +153,6 @@ def _drf_mutation_body(
         message = "Mutation failed due to an internal error."
 
     return payload_cls(ok=ok, message=message, obj_id=obj_id)
-
-
-def _update_current(obj: Any, serializer: type, data: dict, *, request: Any) -> None:
-    """Change a row that ``lock_current`` has locked, if the user may."""
-    if is_locked_by_other(request.user, obj):
-        raise PermissionError(
-            "Specified object is locked by another user. Cannot be updated / edited."
-        )
-
-    if hasattr(obj, "backend_lock") and obj.backend_lock:
-        raise serializers.ValidationError(
-            "This object has been locked by the backend for processing. "
-            "You cannot edit it at the moment."
-        )
-
-    permission_error = BaseService.require_permission(
-        obj,
-        request.user,
-        PermissionTypes.UPDATE,
-        error_message="You do not have permission to modify this object",
-    )
-    if permission_error:
-        raise PermissionError(permission_error)
-
-    obj_serializer = serializer(
-        obj, data=data, partial=True, context={"request": request}
-    )
-    obj_serializer.is_valid(raise_exception=True)
-    obj_serializer.save()
 
 
 def drf_deletion(
@@ -291,36 +201,7 @@ def _drf_deletion_body(
         raise ValueError(
             f"'{lookup_field}' is required to identify the object to delete."
         )
-    pk = from_global_id(lookup_value)[1]
-    obj = BaseService.get_or_none(
-        model, pk, info.context.user, wanted_for=PermissionTypes.DELETE
+    RecordService.delete(
+        info.context.user, model, from_global_id(lookup_value)[1], delete=delete
     )
-    if obj is None:
-        raise model.DoesNotExist(  # type: ignore[attr-defined]
-            f"{model.__name__} matching query does not exist."
-        )
-
-    if is_locked_by_other(info.context.user, obj):
-        raise PermissionError(
-            "Specified object is locked by another user. Cannot be deleted."
-        )
-
-    permission_error = BaseService.require_permission(
-        obj,
-        info.context.user,
-        PermissionTypes.DELETE,
-        error_message=(
-            "You do not have sufficient permissions to delete requested object"
-        ),
-    )
-    if permission_error:
-        raise PermissionError(permission_error)
-
-    if delete is None:
-        kept = BaseService.require_deletable(obj, info.context.user)
-        if kept:
-            raise PermissionError(kept)
-        obj.delete()
-    else:
-        delete(info.context.user, obj)
     return payload_cls(ok=True, message="Success!")

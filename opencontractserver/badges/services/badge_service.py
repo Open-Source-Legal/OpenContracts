@@ -16,18 +16,186 @@ centralization roadmap — see
 docs/refactor_plans/2026-05-19-service-layer-centralization-design.md.
 """
 
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
 from django.db.models import QuerySet
 
+from opencontractserver.badges.criteria_registry import BadgeCriteriaRegistry
+from opencontractserver.corpuses.models import Corpus
 from opencontractserver.shared.services import BaseService
+from opencontractserver.shared.services.authorization import refused
+from opencontractserver.shared.services.authorization.ethical_walls import walled
+from opencontractserver.shared.services.authorization.roles import administers
+from opencontractserver.shared.services.conventions import ServiceResult
+from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
-    from opencontractserver.badges.models import UserBadge
+    from opencontractserver.badges.models import Badge, UserBadge
+
+
+class Award(NamedTuple):
+    """A badge that somebody has, and whether they have just got it."""
+
+    user_badge: "UserBadge"
+    is_new: bool
 
 
 class BadgeService(BaseService):
-    """Permission-aware badge queries with profile privacy filtering."""
+    """Permission-aware badge queries with profile privacy filtering.
+
+    Whoever runs a badge changes, awards and revokes it: the corpus that it is of, or a
+    site administrator if it is of none.
+    """
+
+    DEFAULT_COLOR = "#05313d"
+    NOT_FOUND = "Badge not found"
+    CORPUS_NOT_FOUND = "Corpus not found"
+    AWARD_NOT_FOUND = "User badge not found"
+
+    @classmethod
+    def create(
+        cls,
+        user: Any,
+        *,
+        name: str,
+        description: str,
+        icon: str,
+        badge_type: str,
+        color: str | None = None,
+        corpus_pk: Any = None,
+        is_auto_awarded: bool = False,
+        criteria_config: Any = None,
+    ) -> "ServiceResult[Badge]":
+        """A new badge, for everybody to see. It takes UPDATE on its corpus."""
+        from opencontractserver.badges.models import Badge
+
+        corpus = None
+        if corpus_pk is not None:
+            corpus = cls.get_or_none(Corpus, corpus_pk, user, PermissionTypes.UPDATE)
+            if corpus is None:
+                return ServiceResult.failure(cls.CORPUS_NOT_FOUND)
+        elif not administers(user, Badge, PermissionTypes.CREATE):
+            raise PermissionError("You must be a superuser to create global badges.")
+        if error := cls._criteria_error(is_auto_awarded, criteria_config):
+            return ServiceResult.failure(error)
+        badge = Badge.objects.create(
+            name=name,
+            description=description,
+            icon=icon,
+            badge_type=badge_type,
+            color=color or cls.DEFAULT_COLOR,
+            corpus=corpus,
+            is_auto_awarded=is_auto_awarded,
+            criteria_config=criteria_config,
+            creator=user,
+            is_public=True,  # Badges are generally public
+        )
+        return ServiceResult.success(badge)
+
+    @classmethod
+    def update(cls, user: Any, badge_pk: Any, **changes: Any) -> "ServiceResult[Badge]":
+        """Change these fields. One that is ``None`` stays as it is."""
+        from opencontractserver.badges.models import Badge
+
+        badge = cls.get_or_none(Badge, badge_pk, user, PermissionTypes.UPDATE)
+        if badge is None:
+            return ServiceResult.failure(cls.NOT_FOUND)
+        for field, value in changes.items():
+            if value is not None:
+                setattr(badge, field, value)
+        if error := cls._criteria_error(badge.is_auto_awarded, badge.criteria_config):
+            return ServiceResult.failure(error)
+        badge.save()
+        return ServiceResult.success(badge)
+
+    @staticmethod
+    def _criteria_error(is_auto_awarded: bool | None, criteria: Any) -> str:
+        """What is wrong with the criteria of a badge, or ``""``."""
+        if not is_auto_awarded:
+            return (
+                "Only auto-awarded badges can have criteria configuration"
+                if criteria
+                else ""
+            )
+        if not criteria:
+            return "Auto-awarded badges must have criteria configuration"
+        is_valid, error = BadgeCriteriaRegistry.validate_config(criteria)
+        return "" if is_valid else f"Invalid criteria configuration: {error}"
+
+    @classmethod
+    def delete(cls, user: Any, badge_pk: Any) -> ServiceResult[None]:
+        """The awards go with it."""
+        from opencontractserver.badges.models import Badge
+
+        badge = cls.get_or_none(Badge, badge_pk, user, PermissionTypes.DELETE)
+        if badge is None:
+            return ServiceResult.failure(cls.NOT_FOUND)
+        if kept := cls.require_deletable(badge, user):
+            return ServiceResult.failure(kept)
+        badge.delete()
+        return ServiceResult.success(None)
+
+    @classmethod
+    def _runs(cls, user: Any, badge: "Badge") -> bool:
+        """Whether ``user`` may award and revoke ``badge``."""
+        if badge.badge_type == "CORPUS" and badge.corpus:
+            crud = PermissionTypes.CRUD
+            return not cls.require_permission(badge.corpus, user, crud)
+        return administers(user, badge, PermissionTypes.UPDATE)
+
+    @classmethod
+    def award(
+        cls, user: Any, badge_pk: Any, recipient_pk: Any, *, corpus_pk: Any = None
+    ) -> ServiceResult[Award]:
+        """Give a badge to somebody, in a corpus or not.
+
+        Whoever may not award it gets the answer for a missing one, and hears nothing
+        about the recipient.
+        """
+        from opencontractserver.badges.models import Badge, UserBadge
+        from opencontractserver.users.services import UserService
+
+        badge = cls.get_or_none(Badge, badge_pk, user)
+        if badge is None:
+            return ServiceResult.failure(cls.NOT_FOUND)
+        corpus = None
+        if corpus_pk is not None:
+            corpus = cls.get_or_none(Corpus, corpus_pk, user)
+            if corpus is None:
+                return ServiceResult.failure(cls.CORPUS_NOT_FOUND)
+        if not cls._runs(user, badge):
+            return ServiceResult.failure(cls.NOT_FOUND)
+        recipients = UserService.get_award_recipients(user, badge.corpus)
+        recipient = cls.find(recipients, recipient_pk, user)
+        if recipient is None:
+            return ServiceResult.failure("User not found")
+        place = {"user": recipient, "badge": badge, "corpus": corpus}
+        if existing := UserBadge.objects.filter(**place).first():
+            return ServiceResult.success(Award(existing, False))
+        awarded = UserBadge.objects.create(**place, awarded_by=user)
+        return ServiceResult.success(Award(awarded, True))
+
+    @classmethod
+    def revoke(cls, user: Any, user_badge_pk: Any) -> ServiceResult[None]:
+        """Take a badge back from somebody. The answer is the same for a missing award."""
+        from opencontractserver.badges.models import UserBadge
+
+        user_badge = (
+            UserBadge.objects.select_related("badge").filter(pk=user_badge_pk).first()
+        )
+        if user_badge is None or not cls._runs(user, user_badge.badge):
+            return ServiceResult.failure(cls.AWARD_NOT_FOUND)
+        # Not ``get_or_none``: administrators also take back the badges that came
+        # with the installation, which are not public.
+        for row, action in (
+            (user_badge.badge, PermissionTypes.UPDATE),
+            (user_badge, PermissionTypes.DELETE),
+        ):
+            if walled(user, row, action):
+                refused(user, row, action)
+                return ServiceResult.failure(cls.AWARD_NOT_FOUND)
+        user_badge.delete()
+        return ServiceResult.success(None)
 
     @classmethod
     def get_visible_user_badges(

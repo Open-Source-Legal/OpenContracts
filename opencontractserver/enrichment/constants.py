@@ -346,8 +346,8 @@ CRAWL_MAX_TOKEN_BUDGET = 2_000_000
 # least one authority per jurisdiction processable.
 CRAWL_MIN_PER_JURISDICTION_CAP = 1
 # Hard ceiling on a caller-supplied ``max_depth`` at the GraphQL dispatch
-# surface (the RunCorpusEnrichment mutation's ``_validate_crawl_bounds``,
-# config/graphql/enrichment_mutations.py): a request above this is REJECTED
+# surface (``EnrichmentRunService._bounds_error``,
+# enrichment/services/enrichment_runs.py): a request above this is REJECTED
 # outright before a worker job is even queued. This is a different enforcement
 # point than CRAWL_MAX_MAX_DEPTH above, which SILENTLY CLAMPS the
 # service/tool/analyzer-schema layer (reached by paths that bypass the

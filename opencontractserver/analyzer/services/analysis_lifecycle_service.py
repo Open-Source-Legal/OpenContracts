@@ -117,6 +117,8 @@ class AnalysisLifecycleService(BaseService):
         # Evaluating the queryset (``.first()``) is what acquires the lock.
         Corpus.objects.select_for_update().filter(pk=corpus_pk).first()
 
+    PUBLISHED_BY_ADMINISTRATORS = "Only superusers can make analyses public."
+
     # The unified IDOR-safe message used by ``delete_analysis``. Surfacing the
     # same string whether the analysis doesn't exist, the caller can't see
     # it, or they can see it but lack DELETE blocks enumeration of analysis
@@ -129,6 +131,16 @@ class AnalysisLifecycleService(BaseService):
         "Analysis not found or you don't have permission to delete it."
     )
 
+    @staticmethod
+    def may_publish(user: Any, analysis_pk: Any) -> bool:
+        """Whether ``user`` is somebody who makes analyses public, a superuser.
+
+        ``publishable`` asks about the analysis itself.
+        """
+        from opencontractserver.analyzer.models import Analysis
+
+        return administers(user, Analysis, PermissionTypes.PERMISSION, pk=analysis_pk)
+
     @classmethod
     def publishable(cls, user: Any, analysis_pk: Any) -> ServiceResult[Analysis]:
         """The analysis, if ``user`` may make it public. **Superusers only.**
@@ -139,8 +151,8 @@ class AnalysisLifecycleService(BaseService):
         from opencontractserver.analyzer.models import Analysis
 
         publish = PermissionTypes.PERMISSION
-        if not administers(user, Analysis, publish, pk=analysis_pk):
-            return ServiceResult.failure("Only superusers can make analyses public.")
+        if not cls.may_publish(user, analysis_pk):
+            return ServiceResult.failure(cls.PUBLISHED_BY_ADMINISTRATORS)
         analysis = cls.get_or_none(Analysis, analysis_pk, user)
         if analysis is None or walled(user, analysis, publish):
             if analysis is not None:

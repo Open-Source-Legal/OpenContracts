@@ -62,6 +62,7 @@ from opencontractserver.pipeline.utils import resolve_convertible_upload
 from opencontractserver.shared.services.authorization import refused, went_without
 from opencontractserver.shared.services.authorization.corpuses import folders_in
 from opencontractserver.shared.services.authorization.imports import (
+    annotated_import_target,
     personal_destination,
 )
 from opencontractserver.shared.services.authorization.roles import site_admin
@@ -69,9 +70,11 @@ from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.tasks import (
     import_corpus,
+    import_document_to_corpus,
     import_zip_with_folder_structure,
     process_documents_zip,
 )
+from opencontractserver.types.dicts import OpenContractsAnnotatedDocumentImportType
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.users.services.automation_credentials import require_import
 from opencontractserver.utils.files import is_plaintext_content
@@ -604,6 +607,24 @@ def import_document_for_user(
         f"[IMPORT] Document {document.id} ({status}) imported into corpus {corpus.id}"
     )
     return ImportResult(document=document, error=None, status=status)
+
+
+def import_annotated_document_for_user(
+    *, user, corpus_id: str, data: OpenContractsAnnotatedDocumentImportType
+) -> ServiceResult[Corpus]:
+    """Queue the import of a document that comes with annotations and labels.
+
+    ``corpus_id`` is a Relay global id. ``annotated_import_target`` says what it takes, and
+    the task asks again.
+    """
+    kind, corpus_pk = from_global_id(corpus_id)
+    corpus = annotated_import_target(user, corpus_pk, data)
+    if kind != "CorpusType" or corpus is None:
+        return ServiceResult.failure("Corpus not found or import not permitted.")
+    import_document_to_corpus.s(
+        target_corpus_id=corpus.pk, user_id=user.id, document_import_data=data
+    ).apply_async()
+    return ServiceResult.success(corpus)
 
 
 def import_documents_zip_for_user(

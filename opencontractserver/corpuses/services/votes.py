@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from django.conf import settings
 from django.db import transaction
@@ -78,8 +78,51 @@ def _hash_ip(ip: str | None) -> str | None:
     return hashlib.sha256(salt + ip.encode("utf-8")).hexdigest()
 
 
+class TakenBack(NamedTuple):
+    """The corpus with its new score, and whether there was a vote to take back."""
+
+    corpus: Corpus | None
+    had_voted: bool
+
+
 class CorpusVoteService(BaseService):
     """Corpus upvote / downvote / remove-vote operations."""
+
+    @classmethod
+    def vote(
+        cls,
+        user: Any,
+        corpus_pk: Any,
+        vote_type: str,
+        *,
+        session_key: str | None = None,
+        ip_address: str | None = None,
+    ) -> ServiceResult[Corpus | None]:
+        """``cast_vote``. The value is the corpus with its new score."""
+        from opencontractserver.corpuses.models import Corpus
+
+        cast = cls.cast_vote(
+            user, corpus_pk, vote_type, session_key=session_key, ip_address=ip_address
+        )
+        if cast.value is None:
+            return ServiceResult.failure(cast.error)
+        # A signal has counted the vote, so the corpus is read again.
+        return ServiceResult.success(
+            cls.get_or_none(Corpus, cast.value.corpus_id, user)
+        )
+
+    @classmethod
+    def take_back(
+        cls, user: Any, corpus_pk: Any, *, session_key: str | None = None
+    ) -> ServiceResult[TakenBack]:
+        """``remove_vote``, and the corpus with its new score."""
+        from opencontractserver.corpuses.models import Corpus
+
+        removed = cls.remove_vote(user, corpus_pk, session_key=session_key)
+        if not removed.ok:
+            return ServiceResult.failure(removed.error)
+        corpus = cls.get_or_none(Corpus, corpus_pk, user)
+        return ServiceResult.success(TakenBack(corpus, bool(removed.value)))
 
     @classmethod
     @transaction.atomic

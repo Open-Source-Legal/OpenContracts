@@ -530,7 +530,7 @@ class DefaultLabelSetTests(_SidecarImportTestMixin, TestCase):
             return False
 
         with patch(
-            "config.graphql.core.mutations.is_locked_by_other",
+            "opencontractserver.shared.services.records.is_locked_by_other",
             side_effect=upload_meanwhile,
         ):
             answer = execute_as(

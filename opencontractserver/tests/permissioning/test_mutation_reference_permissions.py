@@ -105,7 +105,7 @@ class MutationReferencePermissions(TestCase):
             )["importAnnotatedDocToCorpus"]
 
         with patch(
-            "config.graphql.document_mutations.import_document_to_corpus.s"
+            "opencontractserver.document_imports.services.import_document_to_corpus.s"
         ) as queue:
             for permissions in ([], [P.READ, P.UPDATE], [P.READ, P.CREATE]):
                 grant(self.editor, self.corpus, permissions)

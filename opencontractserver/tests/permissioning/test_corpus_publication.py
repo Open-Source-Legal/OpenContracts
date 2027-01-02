@@ -410,7 +410,7 @@ class LabelSetOfAPublicCorpusTests(PublicationCase):
             return False
 
         with patch(
-            "config.graphql.core.mutations.is_locked_by_other",
+            "opencontractserver.shared.services.records.is_locked_by_other",
             side_effect=publish_meanwhile,
         ):
             self.assertIn("meanwhile", self.use(self.labels)["message"])

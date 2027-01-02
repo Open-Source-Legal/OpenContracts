@@ -38,15 +38,10 @@ from config.graphql.core.relay import (
     register_type,
 )
 from config.graphql.ratelimits import graphql_ratelimit
-from opencontractserver.conversations.models import (
-    CorpusModerator,
-    ModeratorPermissionChoices,
+from opencontractserver.conversations.services import (
+    ConversationService,
+    ModeratorService,
 )
-from opencontractserver.conversations.services import ConversationService
-from opencontractserver.corpuses.models import Corpus
-from opencontractserver.shared.services.authorization.roles import own_row
-from opencontractserver.types.enums import PermissionTypes
-from opencontractserver.users.services import UserService
 from opencontractserver.utils.ids import from_global_id
 
 logger = logging.getLogger(__name__)
@@ -406,47 +401,18 @@ def _mutate_AddModeratorMutation(
         message_text = ""
 
         try:
-            user = info.context.user
-
-            # Same error whether the corpus is missing, walled off or not theirs.
-            corpus_pk = from_global_id(corpus_id)[1]
-            corpus = own_row(
-                Corpus.objects.all(), corpus_pk, user, PermissionTypes.PERMISSION
+            result = ModeratorService.appoint(
+                info.context.user,
+                from_global_id(corpus_id)[1],
+                from_global_id(user_id)[1],
+                permissions,
             )
-            if corpus is None:
-                return AddModeratorMutation(ok=False, message="Corpus not found")
-
-            # Same error for a private profile and a deactivated account.
-            target_user = UserService.find(
-                UserService.get_visible_users(user), from_global_id(user_id)[1], user
-            )
-            if target_user is None:
-                return AddModeratorMutation(ok=False, message="User not found")
-
-            # Validate permissions
-            valid_permissions = ModeratorPermissionChoices.values
-            for perm in permissions:
-                if perm not in valid_permissions:
-                    return AddModeratorMutation(
-                        ok=False,
-                        message=f"Invalid permission: {perm}. Valid options: {', '.join(valid_permissions)}",
-                    )
-
-            # Create or update moderator
-            moderator, created = CorpusModerator.objects.update_or_create(
-                corpus=corpus,
-                user=target_user,
-                defaults={
-                    "permissions": list(
-                        permissions
-                    ),  # Store as list for has_permission() checks
-                    "assigned_by": user,  # Correct field name per CorpusModerator model
-                    "creator": user,
-                },
-            )
-
+            if not result.ok:
+                return AddModeratorMutation(ok=False, message=result.error)
             ok = True
-            message_text = f"Moderator {'added' if created else 'updated'} successfully"
+            message_text = (
+                f"Moderator {'added' if result.value else 'updated'} successfully"
+            )
 
         except Exception as e:
             logger.error(f"Error adding moderator: {e}", exc_info=True)
@@ -496,27 +462,20 @@ def _mutate_RemoveModeratorMutation(payload_cls, root, info, corpus_id, user_id)
         message_text = ""
 
         try:
-            user = info.context.user
-
-            # Same error whether the corpus is missing, walled off or not theirs.
-            corpus_pk = from_global_id(corpus_id)[1]
-            corpus = own_row(
-                Corpus.objects.all(), corpus_pk, user, PermissionTypes.PERMISSION
+            result = ModeratorService.dismiss(
+                info.context.user,
+                from_global_id(corpus_id)[1],
+                from_global_id(user_id)[1],
             )
-            if corpus is None:
-                return RemoveModeratorMutation(ok=False, message="Corpus not found")
-
-            # Remove moderator
-            try:
-                moderator = CorpusModerator.objects.get(
-                    corpus=corpus, user_id=from_global_id(user_id)[1]
-                )
-                moderator.delete()
-                ok = True
-                message_text = "Moderator removed successfully"
-            except CorpusModerator.DoesNotExist:
-                message_text = "User is not a moderator of this corpus"
-                ok = True  # Not an error, just already not a moderator
+            if not result.ok:
+                return RemoveModeratorMutation(ok=False, message=result.error)
+            # Not an error if they were none already.
+            ok = True
+            message_text = (
+                "Moderator removed successfully"
+                if result.value
+                else ModeratorService.NO_MODERATOR
+            )
 
         except Exception as e:
             logger.error(f"Error removing moderator: {e}", exc_info=True)
@@ -561,43 +520,14 @@ def _mutate_UpdateModeratorPermissionsMutation(
         message_text = ""
 
         try:
-            user = info.context.user
-
-            # Same error whether the corpus is missing, walled off or not theirs.
-            corpus_pk = from_global_id(corpus_id)[1]
-            corpus = own_row(
-                Corpus.objects.all(), corpus_pk, user, PermissionTypes.PERMISSION
+            result = ModeratorService.change_permissions(
+                info.context.user,
+                from_global_id(corpus_id)[1],
+                from_global_id(user_id)[1],
+                permissions,
             )
-            if corpus is None:
-                return UpdateModeratorPermissionsMutation(
-                    ok=False, message="Corpus not found"
-                )
-
-            # Validate permissions
-            valid_permissions = ModeratorPermissionChoices.values
-            for perm in permissions:
-                if perm not in valid_permissions:
-                    return UpdateModeratorPermissionsMutation(
-                        ok=False,
-                        message=f"Invalid permission: {perm}. Valid options: {', '.join(valid_permissions)}",
-                    )
-
-            # Update moderator permissions
-            try:
-                moderator = CorpusModerator.objects.get(
-                    corpus=corpus, user_id=from_global_id(user_id)[1]
-                )
-                moderator.permissions = list(
-                    permissions
-                )  # Store as list for has_permission() checks
-                moderator.save(update_fields=["permissions"])
-                ok = True
-                message_text = "Moderator permissions updated successfully"
-            except CorpusModerator.DoesNotExist:
-                return UpdateModeratorPermissionsMutation(
-                    ok=False,
-                    message="User is not a moderator of this corpus",
-                )
+            ok = result.ok
+            message_text = result.error or "Moderator permissions updated successfully"
 
         except Exception as e:
             logger.error(f"Error updating moderator permissions: {e}", exc_info=True)

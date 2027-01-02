@@ -31,7 +31,6 @@ import logging
 from typing import Annotated
 
 import strawberry
-from django.contrib.auth import get_user_model
 
 from config.graphql._util import strip_unset
 from config.graphql.core.auth import require_authenticated
@@ -39,46 +38,13 @@ from config.graphql.core.relay import (
     register_type,
 )
 from config.graphql.ratelimits import RateLimits, graphql_ratelimit
-from opencontractserver.corpuses.models import (
-    Corpus,
-    CorpusFolder,
-)
 from opencontractserver.corpuses.services import (
-    CorpusDocumentService,
     FolderCRUDService,
     FolderDocumentService,
 )
-from opencontractserver.documents.models import Document
-from opencontractserver.shared.services.authorization import one_of, went_without
-from opencontractserver.shared.services.authorization.corpuses import folders_in
-from opencontractserver.shared.services.base import BaseService
-from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id
 
-User = get_user_model()
 logger = logging.getLogger(__name__)
-
-
-def _folder_to_change(user, folder_id, action):
-    """A folder of a corpus that the user can read. Raises ``DoesNotExist``."""
-    folders = BaseService.filter_visible(CorpusFolder, user).without_tree_fields()
-    return one_of(
-        folders.select_related("corpus"),
-        int(from_global_id(folder_id)[1]),
-        user,
-        action,
-        required=True,
-    )
-
-
-def _folder_in(corpus, folder_id, user):
-    """A folder of this corpus to put something in. Raises ``DoesNotExist``."""
-    folder_pk = from_global_id(folder_id)[1]
-    try:
-        return folders_in(user, corpus.pk).get(pk=folder_pk)
-    except CorpusFolder.DoesNotExist:
-        went_without(user, CorpusFolder, [folder_pk])
-        raise
 
 
 @strawberry.type(
@@ -208,50 +174,23 @@ def _mutate_CreateCorpusFolderMutation(
         icon="folder",
         tags=None,
     ):
-        user = info.context.user
-
         try:
-            corpus_pk = from_global_id(corpus_id)[1]
-            corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
-            if corpus is None:
-                raise Corpus.DoesNotExist
-
-            # Get parent folder if provided (scoped to corpus)
-            parent = None
-            if parent_id:
-                parent = _folder_in(corpus, parent_id, user)
-
-            # Delegate to service - handles permission checks, validation, creation
-            folder, error = FolderCRUDService.create_folder(
-                user=user,
-                corpus=corpus,
+            result = FolderCRUDService.create_folder_by_id(
+                info.context.user,
+                from_global_id(corpus_id)[1],
                 name=name,
-                parent=parent,
+                parent_pk=from_global_id(parent_id)[1] if parent_id else None,
                 description=description,
                 color=color,
                 icon=icon,
                 tags=tags,
             )
-
-            if error:
-                return payload_cls(
-                    ok=False,
-                    message=error,
-                    folder=None,
-                )
-
             return payload_cls(
-                ok=True,
-                message="Folder created successfully",
-                folder=folder,
+                ok=result.ok,
+                message=result.error or "Folder created successfully",
+                folder=result.value,
             )
 
-        except (Corpus.DoesNotExist, CorpusFolder.DoesNotExist):
-            return payload_cls(
-                ok=False,
-                message="Resource not found",
-                folder=None,
-            )
         except Exception as e:
             logger.exception("Error creating folder")
             return payload_cls(
@@ -353,44 +292,22 @@ def _mutate_UpdateCorpusFolderMutation(
         icon=None,
         tags=None,
     ):
-        user = info.context.user
-
         try:
-            folder = _folder_to_change(user, folder_id, PermissionTypes.UPDATE)
-
-            # Delegate to service - handles permission checks, validation, update
-            success, error = FolderCRUDService.update_folder(
-                user=user,
-                folder=folder,
+            result = FolderCRUDService.update_folder_by_id(
+                info.context.user,
+                int(from_global_id(folder_id)[1]),
                 name=name,
                 description=description,
                 color=color,
                 icon=icon,
                 tags=tags,
             )
-
-            if not success:
-                return payload_cls(
-                    ok=False,
-                    message=error,
-                    folder=None,
-                )
-
-            # Refresh folder from DB to get updated values
-            folder.refresh_from_db()
-
             return payload_cls(
-                ok=True,
-                message="Folder updated successfully",
-                folder=folder,
+                ok=result.ok,
+                message=result.error or "Folder updated successfully",
+                folder=result.value,
             )
 
-        except CorpusFolder.DoesNotExist:
-            return payload_cls(
-                ok=False,
-                message="Folder not found",
-                folder=None,
-            )
         except Exception as e:
             logger.exception("Error updating folder")
             return payload_cls(
@@ -465,45 +382,18 @@ def _mutate_MoveCorpusFolderMutation(
     # @graphql_ratelimit on an inner ``mutate`` — see _mutate_CreateCorpusFolderMutation.
     @graphql_ratelimit(rate=RateLimits.WRITE_LIGHT)
     def mutate(root, info, folder_id, new_parent_id=None):
-        user = info.context.user
-
         try:
-            folder = _folder_to_change(user, folder_id, PermissionTypes.UPDATE)
-
-            # Get new parent if provided (scoped to same corpus)
-            new_parent = None
-            if new_parent_id:
-                new_parent = _folder_in(folder.corpus, new_parent_id, user)
-
-            # Delegate to service - handles permission checks, validation, move
-            success, error = FolderCRUDService.move_folder(
-                user=user,
-                folder=folder,
-                new_parent=new_parent,
+            result = FolderCRUDService.move_folder_by_id(
+                info.context.user,
+                int(from_global_id(folder_id)[1]),
+                from_global_id(new_parent_id)[1] if new_parent_id else None,
             )
-
-            if not success:
-                return payload_cls(
-                    ok=False,
-                    message=error,
-                    folder=None,
-                )
-
-            # Refresh folder from DB to get updated parent
-            folder.refresh_from_db()
-
             return payload_cls(
-                ok=True,
-                message="Folder moved successfully",
-                folder=folder,
+                ok=result.ok,
+                message=result.error or "Folder moved successfully",
+                folder=result.value,
             )
 
-        except CorpusFolder.DoesNotExist:
-            return payload_cls(
-                ok=False,
-                message="Folder not found",
-                folder=None,
-            )
         except Exception as e:
             logger.exception("Error moving folder")
             return payload_cls(
@@ -548,34 +438,16 @@ def _mutate_DeleteCorpusFolderMutation(
     # @graphql_ratelimit on an inner ``mutate`` — see _mutate_CreateCorpusFolderMutation.
     @graphql_ratelimit(rate=RateLimits.WRITE_LIGHT)
     def mutate(root, info, folder_id, delete_contents=False):
-        user = info.context.user
-
         try:
-            folder = _folder_to_change(user, folder_id, PermissionTypes.DELETE)
-
-            # Delegate to service - handles permission checks, cleanup, deletion
-            success, error = FolderCRUDService.delete_folder(
-                user=user,
-                folder=folder,
-                move_children_to_parent=not delete_contents,
+            result = FolderCRUDService.delete_folder_by_id(
+                info.context.user,
+                int(from_global_id(folder_id)[1]),
+                with_contents=delete_contents,
             )
-
-            if not success:
-                return payload_cls(
-                    ok=False,
-                    message=error,
-                )
-
             return payload_cls(
-                ok=True,
-                message="Folder deleted successfully",
+                ok=result.ok, message=result.error or "Folder deleted successfully"
             )
 
-        except CorpusFolder.DoesNotExist:
-            return payload_cls(
-                ok=False,
-                message="Folder not found",
-            )
         except Exception as e:
             logger.exception("Error deleting folder")
             return payload_cls(
@@ -619,69 +491,19 @@ def _mutate_MoveDocumentToFolderMutation(
     # @graphql_ratelimit on an inner ``mutate`` — see _mutate_CreateCorpusFolderMutation.
     @graphql_ratelimit(rate=RateLimits.WRITE_LIGHT)
     def mutate(root, info, document_id, corpus_id, folder_id=None):
-        user = info.context.user
-
         try:
-            document_pk = from_global_id(document_id)[1]
-            corpus_pk = from_global_id(corpus_id)[1]
-
-            corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
-            if corpus is None:
-                raise Corpus.DoesNotExist
-            # The corpus opens the documents filed in it. The service refuses one
-            # that the user can read but that is not in the corpus.
-            document = BaseService.get_or_none(
-                Document, document_pk, user
-            ) or CorpusDocumentService.get_corpus_documents(
-                user, corpus, include_caml=True
-            ).get(
-                pk=document_pk
+            result = FolderDocumentService.move_document_to_folder_by_id(
+                info.context.user,
+                from_global_id(corpus_id)[1],
+                from_global_id(document_id)[1],
+                from_global_id(folder_id)[1] if folder_id else None,
             )
-
-            # Get folder if provided
-            folder = None
-            if folder_id:
-                folder = _folder_in(corpus, folder_id, user)
-
-            # Delegate to service - handles permission checks, validation, dual-system update
-            success, error = FolderDocumentService.move_document_to_folder(
-                user=user,
-                document=document,
-                corpus=corpus,
-                folder=folder,
-            )
-
-            if not success:
-                return payload_cls(
-                    ok=False,
-                    message=error,
-                    document=None,
-                )
-
             return payload_cls(
-                ok=True,
-                message="Document moved successfully",
-                document=document,
+                ok=result.ok,
+                message=result.error or "Document moved successfully",
+                document=result.value,
             )
 
-        except Document.DoesNotExist:
-            return payload_cls(
-                ok=False,
-                message="Document not found",
-                document=None,
-            )
-        except Corpus.DoesNotExist:
-            return payload_cls(
-                ok=False,
-                message="Corpus not found",
-                document=None,
-            )
-        except CorpusFolder.DoesNotExist:
-            return payload_cls(
-                ok=False,
-                message="Folder not found",
-                document=None,
-            )
         except Exception as e:
             logger.exception("Error moving document")
             return payload_cls(
@@ -735,55 +557,20 @@ def _mutate_MoveDocumentsToFolderMutation(
     # @graphql_ratelimit on an inner ``mutate`` — see _mutate_CreateCorpusFolderMutation.
     @graphql_ratelimit(rate=RateLimits.WRITE_HEAVY)
     def mutate(root, info, document_ids, corpus_id, folder_id=None):
-        user = info.context.user
-
         try:
-            corpus_pk = from_global_id(corpus_id)[1]
-            corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
-            if corpus is None:
-                raise Corpus.DoesNotExist
-
-            # Get folder if provided
-            folder = None
-            if folder_id:
-                folder = _folder_in(corpus, folder_id, user)
-
-            # Convert document IDs from global IDs to integer PKs
-            doc_pks = [int(from_global_id(doc_id)[1]) for doc_id in document_ids]
-
-            # Delegate to service - handles permission checks, validation, bulk update
-            moved_count, error = FolderDocumentService.move_documents_to_folder(
-                user=user,
-                document_ids=doc_pks,
-                corpus=corpus,
-                folder=folder,
+            result = FolderDocumentService.move_documents_to_folder_by_id(
+                info.context.user,
+                from_global_id(corpus_id)[1],
+                (from_global_id(document_id)[1] for document_id in document_ids),
+                from_global_id(folder_id)[1] if folder_id else None,
             )
-
-            if error:
-                return payload_cls(
-                    ok=False,
-                    message=error,
-                    moved_count=0,
-                )
-
             return payload_cls(
-                ok=True,
-                message=f"Successfully moved {moved_count} document(s)",
-                moved_count=moved_count,
+                ok=result.ok,
+                message=result.error
+                or f"Successfully moved {result.value} document(s)",
+                moved_count=result.value or 0,
             )
 
-        except Corpus.DoesNotExist:
-            return payload_cls(
-                ok=False,
-                message="Corpus not found",
-                moved_count=0,
-            )
-        except CorpusFolder.DoesNotExist:
-            return payload_cls(
-                ok=False,
-                message="Folder not found",
-                moved_count=0,
-            )
         except Exception as e:
             logger.exception("Error moving documents")
             return payload_cls(

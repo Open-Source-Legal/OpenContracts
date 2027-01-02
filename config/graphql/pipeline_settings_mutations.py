@@ -45,8 +45,8 @@ from config.graphql.pipeline_types import (
     pipeline_settings_payload,
 )
 from config.graphql.ratelimits import RateLimits, graphql_ratelimit
+from opencontractserver.documents.services import PipelineSettingsService
 from opencontractserver.pipeline.base.settings_schema import get_secret_settings
-from opencontractserver.shared.services.authorization.roles import administers
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.logging import restore_redacted
 
@@ -499,21 +499,18 @@ def _mutate_UpdatePipelineSettingsMutation(
     require_authenticated(info)
     _write_light_rate_gate(root, info)
 
-    from opencontractserver.documents.models import PipelineSettings
     from opencontractserver.pipeline.registry import ComponentType, get_registry
 
     user = info.context.user
 
-    # SECURITY: Only superusers can update pipeline settings
-    if not administers(user, PipelineSettings, PermissionTypes.UPDATE):
-        return payload_cls(
-            ok=False,
-            message="Only superusers can update pipeline settings.",
-            pipeline_settings=None,
-        )
-
     try:
-        settings_instance = PipelineSettings.get_instance()
+        allowed = PipelineSettingsService.for_change(
+            user, to="update pipeline settings"
+        )
+        if allowed.value is None:
+            return payload_cls(ok=False, message=allowed.error, pipeline_settings=None)
+
+        settings_instance = allowed.value
         registry = get_registry()
 
         # Validate and merge preferred_parsers. Only the incoming (changed)
@@ -1128,20 +1125,15 @@ def _mutate_ResetPipelineSettingsMutation(payload_cls, root, info):
     _write_light_rate_gate(root, info)
 
     from opencontractserver.documents._pipeline_settings_seed import singleton_defaults
-    from opencontractserver.documents.models import PipelineSettings
 
     user = info.context.user
 
-    # SECURITY: Only superusers can reset pipeline settings
-    if not administers(user, PipelineSettings, PermissionTypes.UPDATE):
-        return payload_cls(
-            ok=False,
-            message="Only superusers can reset pipeline settings.",
-            pipeline_settings=None,
-        )
-
     try:
-        settings_instance = PipelineSettings.get_instance()
+        allowed = PipelineSettingsService.for_change(user, to="reset pipeline settings")
+        if allowed.value is None:
+            return payload_cls(ok=False, message=allowed.error, pipeline_settings=None)
+
+        settings_instance = allowed.value
 
         for field, value in singleton_defaults().items():
             setattr(settings_instance, field, value)
@@ -1195,30 +1187,28 @@ def _mutate_UpdateComponentSecretsMutation(
     require_authenticated(info)
     _write_light_rate_gate(root, info)
 
-    from opencontractserver.documents.models import PipelineSettings
-
     user = info.context.user
 
-    # SECURITY: Only superusers can update secrets
-    if not administers(user, PipelineSettings, PermissionTypes.UPDATE):
-        return payload_cls(
-            ok=False,
-            message="Only superusers can update component secrets.",
-            components_with_secrets=None,
-        )
-
-    # Validate component path
-    error = validate_component_path(component_path)
-    if error:
-        return payload_cls(ok=False, message=error, components_with_secrets=None)
-
-    # Validate secrets structure
-    error = validate_secrets_input(secrets)
-    if error:
-        return payload_cls(ok=False, message=error, components_with_secrets=None)
-
     try:
-        settings_instance = PipelineSettings.get_instance()
+        allowed = PipelineSettingsService.for_change(
+            user, to="update component secrets"
+        )
+        if allowed.value is None:
+            return payload_cls(
+                ok=False, message=allowed.error, components_with_secrets=None
+            )
+
+        # Validate component path
+        error = validate_component_path(component_path)
+        if error:
+            return payload_cls(ok=False, message=error, components_with_secrets=None)
+
+        # Validate secrets structure
+        error = validate_secrets_input(secrets)
+        if error:
+            return payload_cls(ok=False, message=error, components_with_secrets=None)
+
+        settings_instance = allowed.value
 
         if merge:
             # Merge with existing secrets
@@ -1311,20 +1301,18 @@ def _mutate_DeleteComponentSecretsMutation(payload_cls, root, info, component_pa
     require_authenticated(info)
     _write_light_rate_gate(root, info)
 
-    from opencontractserver.documents.models import PipelineSettings
-
     user = info.context.user
 
-    # SECURITY: Only superusers can delete secrets
-    if not administers(user, PipelineSettings, PermissionTypes.DELETE):
-        return payload_cls(
-            ok=False,
-            message="Only superusers can delete component secrets.",
-            components_with_secrets=None,
-        )
-
     try:
-        settings_instance = PipelineSettings.get_instance()
+        allowed = PipelineSettingsService.for_change(
+            user, to="delete component secrets", action=PermissionTypes.DELETE
+        )
+        if allowed.value is None:
+            return payload_cls(
+                ok=False, message=allowed.error, components_with_secrets=None
+            )
+
+        settings_instance = allowed.value
         settings_instance.delete_component_secrets(component_path)
         settings_instance.modified_by = user
         settings_instance.save()
@@ -1384,76 +1372,72 @@ def _mutate_UpdateToolSecretsMutation(
     _write_light_rate_gate(root, info)
 
     from opencontractserver.constants.tools import TOOL_SETTINGS_PREFIX
-    from opencontractserver.documents.models import PipelineSettings
 
     user = info.context.user
 
-    if not administers(user, PipelineSettings, PermissionTypes.UPDATE):
-        return payload_cls(
-            ok=False,
-            message="Only superusers can update tool secrets.",
-            tools_with_secrets=None,
-        )
+    try:
+        allowed = PipelineSettingsService.for_change(user, to="update tool secrets")
+        if allowed.value is None:
+            return payload_cls(ok=False, message=allowed.error, tools_with_secrets=None)
 
-    # Validate tool key format
-    if not tool_key or not tool_key.startswith(TOOL_SETTINGS_PREFIX):
-        return payload_cls(
-            ok=False,
-            message=f"Tool key must start with '{TOOL_SETTINGS_PREFIX}'.",
-            tools_with_secrets=None,
-        )
-
-    # Validate key length and characters
-    if len(tool_key) > MAX_COMPONENT_PATH_LENGTH:
-        return payload_cls(
-            ok=False,
-            message=f"Tool key exceeds maximum length of {MAX_COMPONENT_PATH_LENGTH}.",
-            tools_with_secrets=None,
-        )
-
-    if not secrets and not settings:
-        return payload_cls(
-            ok=False,
-            message="At least one of 'secrets' or 'settings' must be provided.",
-            tools_with_secrets=None,
-        )
-
-    # Validate secrets structure
-    if secrets is not None:
-        error = validate_secrets_input(secrets)
-        if error:
-            return payload_cls(ok=False, message=error, tools_with_secrets=None)
-
-    # Validate settings structure
-    if settings is not None and not isinstance(settings, dict):
-        return payload_cls(
-            ok=False,
-            message="settings must be a dictionary.",
-            tools_with_secrets=None,
-        )
-
-    # Validate provider value for web_search tool
-    if settings and "provider" in settings:
-        from opencontractserver.constants.web_search import (
-            SUPPORTED_PROVIDERS,
-            WEB_SEARCH_SETTINGS_KEY,
-        )
-
-        if (
-            tool_key == WEB_SEARCH_SETTINGS_KEY
-            and settings["provider"] not in SUPPORTED_PROVIDERS
-        ):
+        # Validate tool key format
+        if not tool_key or not tool_key.startswith(TOOL_SETTINGS_PREFIX):
             return payload_cls(
                 ok=False,
-                message=(
-                    f"Unsupported provider '{settings['provider']}'. "
-                    f"Supported: {', '.join(sorted(SUPPORTED_PROVIDERS))}."
-                ),
+                message=f"Tool key must start with '{TOOL_SETTINGS_PREFIX}'.",
                 tools_with_secrets=None,
             )
 
-    try:
-        ps = PipelineSettings.get_instance()
+        # Validate key length and characters
+        if len(tool_key) > MAX_COMPONENT_PATH_LENGTH:
+            return payload_cls(
+                ok=False,
+                message=f"Tool key exceeds maximum length of {MAX_COMPONENT_PATH_LENGTH}.",
+                tools_with_secrets=None,
+            )
+
+        if not secrets and not settings:
+            return payload_cls(
+                ok=False,
+                message="At least one of 'secrets' or 'settings' must be provided.",
+                tools_with_secrets=None,
+            )
+
+        # Validate secrets structure
+        if secrets is not None:
+            error = validate_secrets_input(secrets)
+            if error:
+                return payload_cls(ok=False, message=error, tools_with_secrets=None)
+
+        # Validate settings structure
+        if settings is not None and not isinstance(settings, dict):
+            return payload_cls(
+                ok=False,
+                message="settings must be a dictionary.",
+                tools_with_secrets=None,
+            )
+
+        # Validate provider value for web_search tool
+        if settings and "provider" in settings:
+            from opencontractserver.constants.web_search import (
+                SUPPORTED_PROVIDERS,
+                WEB_SEARCH_SETTINGS_KEY,
+            )
+
+            if (
+                tool_key == WEB_SEARCH_SETTINGS_KEY
+                and settings["provider"] not in SUPPORTED_PROVIDERS
+            ):
+                return payload_cls(
+                    ok=False,
+                    message=(
+                        f"Unsupported provider '{settings['provider']}'. "
+                        f"Supported: {', '.join(sorted(SUPPORTED_PROVIDERS))}."
+                    ),
+                    tools_with_secrets=None,
+                )
+
+        ps = allowed.value
 
         if not merge:
             # Replace mode: wipe all existing secrets AND settings for this
@@ -1551,26 +1535,24 @@ def _mutate_DeleteToolSecretsMutation(payload_cls, root, info, tool_key):
     _write_light_rate_gate(root, info)
 
     from opencontractserver.constants.tools import TOOL_SETTINGS_PREFIX
-    from opencontractserver.documents.models import PipelineSettings
 
     user = info.context.user
 
-    if not administers(user, PipelineSettings, PermissionTypes.DELETE):
-        return payload_cls(
-            ok=False,
-            message="Only superusers can delete tool secrets.",
-            tools_with_secrets=None,
-        )
-
-    if not tool_key or not tool_key.startswith(TOOL_SETTINGS_PREFIX):
-        return payload_cls(
-            ok=False,
-            message=f"Tool key must start with '{TOOL_SETTINGS_PREFIX}'.",
-            tools_with_secrets=None,
-        )
-
     try:
-        ps = PipelineSettings.get_instance()
+        allowed = PipelineSettingsService.for_change(
+            user, to="delete tool secrets", action=PermissionTypes.DELETE
+        )
+        if allowed.value is None:
+            return payload_cls(ok=False, message=allowed.error, tools_with_secrets=None)
+
+        if not tool_key or not tool_key.startswith(TOOL_SETTINGS_PREFIX):
+            return payload_cls(
+                ok=False,
+                message=f"Tool key must start with '{TOOL_SETTINGS_PREFIX}'.",
+                tools_with_secrets=None,
+            )
+
+        ps = allowed.value
         ps.delete_tool_settings(tool_key)
         ps.modified_by = user
         ps.save()

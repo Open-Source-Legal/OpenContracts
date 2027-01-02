@@ -38,37 +38,16 @@ from config.graphql.core.relay import (
     register_type,
 )
 from config.graphql.ratelimits import RateLimits, graphql_ratelimit
-from opencontractserver.corpuses.models import CorpusCategory
 from opencontractserver.corpuses.services import CorpusCategoryService
-from opencontractserver.shared.services.authorization.roles import administers
-from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id
 
 logger = logging.getLogger(__name__)
 
-# Shared not-authorized message so callers can't distinguish "doesn't exist"
-# from "not permitted" beyond the superuser gate.
-NOT_SUPERUSER_MESSAGE = "Only superusers can manage corpus categories."
 
-# Shared not-found message — also returned for a well-formed global ID that
-# names a different type, so the global-id namespace can't be probed.
-NOT_FOUND_MESSAGE = "Category not found."
-
-
-def _resolve_category_pk(global_id: str):
-    """Return the PK encoded in a ``CorpusCategoryType`` global ID, or ``None``.
-
-    Returns ``None`` for a malformed ID or a well-formed ID that names a
-    different type, so a global ID for another type can't silently resolve
-    against the category table.
-    """
-    try:
-        type_name, category_pk = from_global_id(global_id)
-    except Exception:
-        return None
-    if type_name != "CorpusCategoryType":
-        return None
-    return category_pk
+def _category_pk(global_id: str) -> str | None:
+    """The primary key in the ID of a category, and ``None`` for the ID of anything else."""
+    type_name, category_pk = from_global_id(global_id)
+    return category_pk if type_name == "CorpusCategoryType" else None
 
 
 @strawberry.type(
@@ -139,22 +118,17 @@ def _mutate_CreateCorpusCategory(
     def mutate(
         root, info, name, description=None, icon=None, color=None, sort_order=None
     ):
-        user = info.context.user
-
-        if not administers(user, CorpusCategory, PermissionTypes.CREATE):
-            return payload_cls(ok=False, message=NOT_SUPERUSER_MESSAGE, obj=None)
-
         result = CorpusCategoryService.create_category(
-            user,
+            info.context.user,
             name=name,
             description=description,
             icon=icon,
             color=color,
             sort_order=sort_order,
         )
-        if not result.ok:
-            return payload_cls(ok=False, message=result.error, obj=None)
-        return payload_cls(ok=True, message="Success", obj=result.value)
+        return payload_cls(
+            ok=result.ok, message=result.error or "Success", obj=result.value
+        )
 
     return mutate(
         root,
@@ -241,33 +215,18 @@ def _mutate_UpdateCorpusCategory(
         color=None,
         sort_order=None,
     ):
-        user = info.context.user
-
-        category_pk = _resolve_category_pk(id)
-        if not administers(
-            user, CorpusCategory, PermissionTypes.UPDATE, pk=category_pk
-        ):
-            return payload_cls(ok=False, message=NOT_SUPERUSER_MESSAGE, obj=None)
-
-        if category_pk is None:
-            return payload_cls(ok=False, message=NOT_FOUND_MESSAGE, obj=None)
-
-        category = CorpusCategoryService.get_category_or_none(category_pk)
-        if category is None:
-            return payload_cls(ok=False, message=NOT_FOUND_MESSAGE, obj=None)
-
-        result = CorpusCategoryService.update_category(
-            user,
-            category,
+        result = CorpusCategoryService.update_category_by_id(
+            info.context.user,
+            _category_pk(id),
             name=name,
             description=description,
             icon=icon,
             color=color,
             sort_order=sort_order,
         )
-        if not result.ok:
-            return payload_cls(ok=False, message=result.error, obj=None)
-        return payload_cls(ok=True, message="Success", obj=result.value)
+        return payload_cls(
+            ok=result.ok, message=result.error or "Success", obj=result.value
+        )
 
     return mutate(
         root,
@@ -321,25 +280,10 @@ def _mutate_DeleteCorpusCategory(payload_cls, root, info, id):
     # @graphql_ratelimit on an inner ``mutate`` — see _mutate_CreateCorpusCategory.
     @graphql_ratelimit(rate=RateLimits.WRITE_LIGHT)
     def mutate(root, info, id):
-        user = info.context.user
-
-        category_pk = _resolve_category_pk(id)
-        if not administers(
-            user, CorpusCategory, PermissionTypes.DELETE, pk=category_pk
-        ):
-            return payload_cls(ok=False, message=NOT_SUPERUSER_MESSAGE)
-
-        if category_pk is None:
-            return payload_cls(ok=False, message=NOT_FOUND_MESSAGE)
-
-        category = CorpusCategoryService.get_category_or_none(category_pk)
-        if category is None:
-            return payload_cls(ok=False, message=NOT_FOUND_MESSAGE)
-
-        result = CorpusCategoryService.delete_category(user, category)
-        if not result.ok:
-            return payload_cls(ok=False, message=result.error)
-        return payload_cls(ok=True, message="Success")
+        result = CorpusCategoryService.delete_category(
+            info.context.user, _category_pk(id)
+        )
+        return payload_cls(ok=result.ok, message=result.error or "Success")
 
     return mutate(root, info, id=id)
 

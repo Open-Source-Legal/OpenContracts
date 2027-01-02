@@ -14,10 +14,10 @@ Deliberately does not duplicate scenarios already covered by
 Two recurring failure-injection patterns are reused across many mutations
 rather than re-derived per test:
 
-* ``BaseService.get_or_none`` is imported once at module scope in
-  ``document_mutations.py`` and called near the top of nearly every
-  try/except block, so patching it with a ``side_effect`` is a single choke
-  point for exercising each mutation's generic ``except Exception`` branch.
+* The services look rows up with ``BaseService.get_or_none``, and nearly every
+  mutation calls its service in a try/except block, so patching it with a
+  ``side_effect`` is a single choke point for exercising each mutation's generic
+  ``except Exception`` branch.
 * ``DocumentLifecycleService`` methods are patched directly (rather than
   reproducing the exact DB state that would make the *service* return a
   partial-failure tuple) to isolate the *resolver's* branch selection from
@@ -53,7 +53,7 @@ from opencontractserver.utils.permissioning import set_permissions_for_obj_to_us
 
 User = get_user_model()
 
-GET_OR_NONE_TARGET = "config.graphql.document_mutations.BaseService.get_or_none"
+GET_OR_NONE_TARGET = "opencontractserver.shared.services.base.BaseService.get_or_none"
 
 UPLOAD_DOCUMENT_MUTATION = """
     mutation UploadDocument(
@@ -554,7 +554,7 @@ class RetryDocumentProcessingMutationTests(TestCase):
         set_permissions_for_obj_to_user(self.owner, doc, [PermissionTypes.CRUD])
 
         with patch(
-            "config.graphql.document_mutations.BaseService.require_permission",
+            "opencontractserver.shared.services.base.BaseService.require_permission",
             side_effect=RuntimeError("boom"),
         ):
             result = self._execute(self.owner, doc)

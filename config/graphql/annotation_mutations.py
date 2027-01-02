@@ -28,11 +28,10 @@ carry the ported business logic. See config/graphql_new/manifest.json.
 from __future__ import annotations
 
 import logging
-from typing import Annotated, Any, Literal
+from typing import Annotated, Literal
 
 import strawberry
 from django.core.exceptions import ValidationError
-from django.db import transaction
 
 from config.graphql import enums
 from config.graphql._util import strip_unset
@@ -50,40 +49,17 @@ from config.graphql.ratelimits import (
 from config.graphql.serializers import AnnotationSerializer
 from opencontractserver.annotations.models import (
     Annotation,
-    AnnotationLabel,
     Note,
-    Relationship,
     validate_link_url,
 )
-from opencontractserver.annotations.services import NoteService
-from opencontractserver.constants.annotations import (
-    OC_CITY_LABEL_COLOR,
-    OC_CITY_LABEL_DESCRIPTION,
-    OC_CITY_LABEL_ICON,
-    OC_COUNTRY_LABEL_COLOR,
-    OC_COUNTRY_LABEL_DESCRIPTION,
-    OC_COUNTRY_LABEL_ICON,
-    OC_STATE_LABEL_COLOR,
-    OC_STATE_LABEL_DESCRIPTION,
-    OC_STATE_LABEL_ICON,
-    OC_URL_LABEL,
-    OC_URL_LABEL_COLOR,
-    OC_URL_LABEL_DESCRIPTION,
-    OC_URL_LABEL_ICON,
+from opencontractserver.annotations.services import (
+    AnnotationService,
+    GeographicAnnotationService,
+    NoteService,
+    RelationshipEdit,
+    RelationshipService,
 )
-from opencontractserver.corpuses.models import Corpus
-from opencontractserver.documents.models import Document
-from opencontractserver.shared.services.authorization.annotations import (
-    creation_parents,
-    valid_endpoints,
-)
-from opencontractserver.shared.services.authorization.labels import (
-    can_ensure_label,
-    can_use_label,
-)
-from opencontractserver.shared.services.authorization.roles import owns
-from opencontractserver.shared.services.base import BaseService
-from opencontractserver.types.enums import LabelType, PermissionTypes
+from opencontractserver.types.enums import LabelType
 from opencontractserver.utils.ids import from_global_id
 
 logger = logging.getLogger(__name__)
@@ -104,11 +80,6 @@ def _write_light_rate_gate(root, info, **kwargs):
     return None
 
 
-_ANNOTATION_PARENT_NOT_FOUND_MSG = (
-    "Document or corpus not found, or you do not have " "permission to annotate it."
-)
-
-
 def _format_link_url_error(exc: ValidationError) -> str:
     """Surface a stable, human-readable link_url validation error.
 
@@ -124,150 +95,47 @@ def _format_link_url_error(exc: ValidationError) -> str:
     return "link_url failed validation."
 
 
-# --------------------------------------------------------------------------- #
-# Geographic auto-creating annotation mutations — issue #1819
-# --------------------------------------------------------------------------- #
-# Each of the three geographic mutations mirrors ``AddUrlAnnotation``
-# (auto-creates the corresponding OC_* label on first use, ensures the corpus
-# has a label set) but with one extra step: the supplied span text is fed to
-# the offline geocoding service (``opencontractserver/utils/geocoding``) and
-# the resolver result is stamped into ``Annotation.data`` so the map
-# aggregation service (#1820 / #1821) can group pins without ever re-running
-# the geocoder.
-#
-# When the resolver returns ``None`` (no row in the bundled dataset matches
-# the text) the annotation is still created — the user's labelling work
-# survives — but ``data['geocoded']`` is False so the aggregation service
-# skips it. The mutation response surfaces the warning so a future agent /
-# UI can prompt the user to clean up the text or pass a hint.
-#
-# These mutations are deliberately ``structural=True``: like other OC_*
-# auto-annotations (OC_SECTION, OC_URL), the geographic conventions encode
-# document structure rather than user opinion, and structural rows are
-# always read-only for non-superusers per the platform's permission model.
-
-# Only the visual / descriptive columns live here — the label-text column
-# is sourced from ``GEOCODE_LABEL_TYPE_TO_LABEL_TEXT`` in the geographic
-# service module so a fourth geographic label type stays a single-edit
-# change.
-_GEOCODE_LABEL_TYPE_TO_OC_LABEL_METADATA: dict[str, tuple[str, str, str]] = {
-    "country": (
-        OC_COUNTRY_LABEL_COLOR,
-        OC_COUNTRY_LABEL_ICON,
-        OC_COUNTRY_LABEL_DESCRIPTION,
-    ),
-    "state": (
-        OC_STATE_LABEL_COLOR,
-        OC_STATE_LABEL_ICON,
-        OC_STATE_LABEL_DESCRIPTION,
-    ),
-    "city": (
-        OC_CITY_LABEL_COLOR,
-        OC_CITY_LABEL_ICON,
-        OC_CITY_LABEL_DESCRIPTION,
-    ),
-}
-
-
 def _create_geographic_annotation(
-    *,
-    user,
+    payload_cls,
     info,
-    corpus_pk: int | str,
-    document_pk: int | str,
-    page: int,
-    raw_text: str,
-    json: Any,
-    annotation_type,
     geocode_label_type: Literal["country", "state", "city"],
-    country_hint: str | None,
-    state_hint: str | None,
-) -> tuple[bool, str, Annotation | None]:
-    """Shared body for the three Add*Annotation mutations.
+    *,
+    corpus_id,
+    document_id,
+    annotation_type,
+    raw_text,
+    **fields,
+):
+    """Shared body of the country, state and city mutations.
 
-    Returns ``(ok, message, annotation)`` so each mutation class is a thin
-    wrapper that just unpacks the tuple — the actual ``resolve_place`` →
-    ``ensure_label_and_labelset`` → ``Annotation.save`` flow lives in one
-    place so all three label types follow the exact same contract.
-
-    Per #1819, the annotation is created even when the geocoder fails — we
-    don't want to silently lose the user's labelling work — but the
-    ``data['geocoded']`` flag distinguishes resolved from un-resolved rows
-    so the aggregation service excludes the latter.
+    The answer says whether the place is on the map now, or what could help.
     """
-    # Guard empty / whitespace-only ``raw_text`` up front — an empty span
-    # produces a no-op annotation (``geocoded=False``, no canonical_name)
-    # that pollutes the user's annotation set without contributing to the
-    # map. Surface a clear error instead of silently creating it.
-    if not raw_text or not raw_text.strip():
-        return False, "raw_text must not be empty", None
-
-    parents = creation_parents(user, corpus_pk, document_pk)
-    if parents is None:
-        return False, _ANNOTATION_PARENT_NOT_FOUND_MSG, None
-    document, corpus = parents
-
-    from opencontractserver.annotations.services.geographic_service import (
-        GEOCODE_LABEL_TYPE_TO_LABEL_TEXT,
-        build_geocoded_annotation_data,
-    )
-
-    label_text = GEOCODE_LABEL_TYPE_TO_LABEL_TEXT[geocode_label_type]
-    color, icon, description = _GEOCODE_LABEL_TYPE_TO_OC_LABEL_METADATA[
-        geocode_label_type
-    ]
-
-    if not can_ensure_label(user, corpus, label_text, annotation_type.value):
-        return False, _ANNOTATION_PARENT_NOT_FOUND_MSG, None
-
-    annotation_data = build_geocoded_annotation_data(
+    annotation, error = GeographicAnnotationService.create(
+        info.context.user,
         geocode_label_type,
-        raw_text,
-        country_hint=country_hint,
-        state_hint=state_hint,
+        corpus_pk=from_global_id(corpus_id)[1],
+        document_pk=from_global_id(document_id)[1],
+        # Re-wrap the raw enum value; see _mutate_AddAnnotation.
+        annotation_type=LabelType(annotation_type).value,
+        raw_text=raw_text,
+        **fields,
     )
-    if annotation_data["geocoded"]:
-        message = f"Resolved '{raw_text}' to '{annotation_data['canonical_name']}'"
+    if error:
+        return payload_cls(ok=False, message=error, annotation=None, geocoded=False)
+    if annotation.data["geocoded"]:
+        message = f"Resolved '{raw_text}' to '{annotation.data['canonical_name']}'"
     else:
         message = (
             f"Annotation created but '{raw_text}' did not resolve to a "
             f"known {geocode_label_type}; pin omitted from map "
             "aggregation. Pass country_hint / state_hint to disambiguate."
         )
-
-    with transaction.atomic():
-        label = corpus.ensure_label_and_labelset(
-            label_text=label_text,
-            creator_id=user.pk,
-            label_type=annotation_type.value,
-            color=color,
-            icon=icon,
-            description=description,
-        )
-        # Structural items are platform-managed; the corpus-level
-        # convention forbids users from editing them later (only
-        # superusers can — see ``AnnotationManager.user_can`` Phase B).
-        if not label.read_only and BaseService.user_has(
-            label, user, PermissionTypes.UPDATE
-        ):
-            label.read_only = True
-            label.save(update_fields=["read_only"])
-
-        annotation = Annotation(
-            page=page,
-            raw_text=raw_text,
-            corpus_id=corpus.pk,
-            document_id=document.pk,
-            annotation_label_id=label.pk,
-            creator=user,
-            json=json,
-            annotation_type=annotation_type.value,
-            structural=True,
-            data=annotation_data,
-        )
-        annotation.save()
-
-    return True, message, annotation
+    return payload_cls(
+        ok=True,
+        message=message,
+        annotation=annotation,
+        geocoded=annotation.data["geocoded"],
+    )
 
 
 @strawberry.type(name="AddAnnotation")
@@ -540,12 +408,6 @@ def _mutate_AddAnnotation(
     # ``annotation_type.value`` keeps working.
     annotation_type = LabelType(annotation_type)
 
-    corpus_pk = from_global_id(corpus_id)[1]
-    document_pk = from_global_id(document_id)[1]
-    label_pk = from_global_id(annotation_label_id)[1]
-
-    user = info.context.user
-
     if link_url:
         try:
             validate_link_url(link_url)
@@ -554,23 +416,14 @@ def _mutate_AddAnnotation(
                 ok=False, annotation=None, message=_format_link_url_error(exc)
             )
 
-    parents = creation_parents(user, corpus_pk, document_pk)
-    if parents is None or not can_use_label(user, parents[1], label_pk):
-        return payload_cls(
-            ok=False,
-            annotation=None,
-            message=_ANNOTATION_PARENT_NOT_FOUND_MSG,
-        )
-    document, corpus = parents
-
-    annotation = Annotation(
+    annotation, error = AnnotationService.create(
+        info.context.user,
+        corpus_pk=from_global_id(corpus_id)[1],
+        document_pk=from_global_id(document_id)[1],
+        label_pk=from_global_id(annotation_label_id)[1],
         page=page,
         raw_text=raw_text,
         long_description=long_description,
-        corpus_id=corpus.pk,
-        document_id=document.pk,
-        annotation_label_id=label_pk,
-        creator=user,
         json=json,
         annotation_type=annotation_type.value,
         # Normalise empty string to None so the column ends up NULL
@@ -578,9 +431,9 @@ def _mutate_AddAnnotation(
         # call, not the persisted value).
         link_url=link_url or None,
     )
-    annotation.save()
-
-    return payload_cls(ok=True, message="Annotation created", annotation=annotation)
+    return payload_cls(
+        ok=not error, message=error or "Annotation created", annotation=annotation
+    )
 
 
 def m_add_annotation(
@@ -679,11 +532,6 @@ def _mutate_AddUrlAnnotation(
     # Re-wrap the raw enum value; see _mutate_AddAnnotation.
     annotation_type = LabelType(annotation_type)
 
-    corpus_pk = from_global_id(corpus_id)[1]
-    document_pk = from_global_id(document_id)[1]
-
-    user = info.context.user
-
     try:
         validate_link_url(link_url)
     except ValidationError as exc:
@@ -691,49 +539,19 @@ def _mutate_AddUrlAnnotation(
             ok=False, annotation=None, message=_format_link_url_error(exc)
         )
 
-    parents = creation_parents(user, corpus_pk, document_pk)
-    if parents is None:
-        return payload_cls(
-            ok=False,
-            annotation=None,
-            message=_ANNOTATION_PARENT_NOT_FOUND_MSG,
-        )
-    document, corpus = parents
-
-    if not can_ensure_label(user, corpus, OC_URL_LABEL, annotation_type.value):
-        return payload_cls(
-            ok=False, annotation=None, message=_ANNOTATION_PARENT_NOT_FOUND_MSG
-        )
-
-    with transaction.atomic():
-        # ``ensure_label_and_labelset`` is idempotent per (text, label_type).
-        # PDF (TOKEN_LABEL) and text (SPAN_LABEL) documents each get their
-        # own OC_URL row — the lookup filters on both fields, so flipping
-        # types between calls cannot return a label of the wrong shape to
-        # the renderer.
-        label = corpus.ensure_label_and_labelset(
-            label_text=OC_URL_LABEL,
-            creator_id=user.pk,
-            label_type=annotation_type.value,
-            color=OC_URL_LABEL_COLOR,
-            icon=OC_URL_LABEL_ICON,
-            description=OC_URL_LABEL_DESCRIPTION,
-        )
-
-        annotation = Annotation(
-            page=page,
-            raw_text=raw_text,
-            corpus_id=corpus.pk,
-            document_id=document.pk,
-            annotation_label_id=label.pk,
-            creator=user,
-            json=json,
-            annotation_type=annotation_type.value,
-            link_url=link_url,
-        )
-        annotation.save()
-
-    return payload_cls(ok=True, message="URL annotation created", annotation=annotation)
+    annotation, error = AnnotationService.create_link(
+        info.context.user,
+        corpus_pk=from_global_id(corpus_id)[1],
+        document_pk=from_global_id(document_id)[1],
+        annotation_type=annotation_type.value,
+        link_url=link_url,
+        page=page,
+        raw_text=raw_text,
+        json=json,
+    )
+    return payload_cls(
+        ok=not error, message=error or "URL annotation created", annotation=annotation
+    )
 
 
 def m_add_url_annotation(
@@ -813,33 +631,16 @@ def _mutate_AddCountryAnnotation(
     require_authenticated(info)
     # @graphql_ratelimit_dynamic (WRITE_LIGHT) — inlined; see _mutate_AddAnnotation.
     _write_light_rate_gate(root, info)
-    # Re-wrap the raw enum value; see _mutate_AddAnnotation.
-    annotation_type = LabelType(annotation_type)
-
-    corpus_pk = from_global_id(corpus_id)[1]
-    document_pk = from_global_id(document_id)[1]
-    user = info.context.user
-
-    ok, message, annotation = _create_geographic_annotation(
-        user=user,
-        info=info,
-        corpus_pk=corpus_pk,
-        document_pk=document_pk,
+    return _create_geographic_annotation(
+        payload_cls,
+        info,
+        "country",
+        corpus_id=corpus_id,
+        document_id=document_id,
+        annotation_type=annotation_type,
         page=page,
         raw_text=raw_text,
         json=json,
-        annotation_type=annotation_type,
-        geocode_label_type="country",
-        country_hint=None,
-        state_hint=None,
-    )
-    return payload_cls(
-        ok=ok,
-        message=message,
-        annotation=annotation,
-        geocoded=bool(
-            annotation and annotation.data and annotation.data.get("geocoded")
-        ),
     )
 
 
@@ -917,33 +718,17 @@ def _mutate_AddStateAnnotation(
     require_authenticated(info)
     # @graphql_ratelimit_dynamic (WRITE_LIGHT) — inlined; see _mutate_AddAnnotation.
     _write_light_rate_gate(root, info)
-    # Re-wrap the raw enum value; see _mutate_AddAnnotation.
-    annotation_type = LabelType(annotation_type)
-
-    corpus_pk = from_global_id(corpus_id)[1]
-    document_pk = from_global_id(document_id)[1]
-    user = info.context.user
-
-    ok, message, annotation = _create_geographic_annotation(
-        user=user,
-        info=info,
-        corpus_pk=corpus_pk,
-        document_pk=document_pk,
+    return _create_geographic_annotation(
+        payload_cls,
+        info,
+        "state",
+        corpus_id=corpus_id,
+        document_id=document_id,
+        annotation_type=annotation_type,
         page=page,
         raw_text=raw_text,
         json=json,
-        annotation_type=annotation_type,
-        geocode_label_type="state",
         country_hint=country_hint,
-        state_hint=None,
-    )
-    return payload_cls(
-        ok=ok,
-        message=message,
-        annotation=annotation,
-        geocoded=bool(
-            annotation and annotation.data and annotation.data.get("geocoded")
-        ),
     )
 
 
@@ -1008,33 +793,18 @@ def _mutate_AddCityAnnotation(
     require_authenticated(info)
     # @graphql_ratelimit_dynamic (WRITE_LIGHT) — inlined; see _mutate_AddAnnotation.
     _write_light_rate_gate(root, info)
-    # Re-wrap the raw enum value; see _mutate_AddAnnotation.
-    annotation_type = LabelType(annotation_type)
-
-    corpus_pk = from_global_id(corpus_id)[1]
-    document_pk = from_global_id(document_id)[1]
-    user = info.context.user
-
-    ok, message, annotation = _create_geographic_annotation(
-        user=user,
-        info=info,
-        corpus_pk=corpus_pk,
-        document_pk=document_pk,
+    return _create_geographic_annotation(
+        payload_cls,
+        info,
+        "city",
+        corpus_id=corpus_id,
+        document_id=document_id,
+        annotation_type=annotation_type,
         page=page,
         raw_text=raw_text,
         json=json,
-        annotation_type=annotation_type,
-        geocode_label_type="city",
         country_hint=country_hint,
         state_hint=state_hint,
-    )
-    return payload_cls(
-        ok=ok,
-        message=message,
-        annotation=annotation,
-        geocoded=bool(
-            annotation and annotation.data and annotation.data.get("geocoded")
-        ),
     )
 
 
@@ -1099,25 +869,12 @@ def _mutate_RemoveAnnotation(payload_cls, root, info, annotation_id):
     require_authenticated(info)
 
     try:
-        user = info.context.user
-        annotation_pk = from_global_id(annotation_id)[1]
-
-        # IDOR-safe fetch via the service layer — unified error message
-        # for not found and not permitted prevents enumeration.
-        annotation_obj = BaseService.get_or_none(
-            Annotation, annotation_pk, user, PermissionTypes.DELETE
+        result = AnnotationService.delete(
+            info.context.user, from_global_id(annotation_id)[1]
         )
-        if annotation_obj is None:
-            return payload_cls(
-                ok=False,
-                message="Annotation not found or you do not have permission to access it",
-            )
-
-        kept = BaseService.require_deletable(annotation_obj, user)
-        if kept:
-            return payload_cls(ok=False, message=kept)
-        annotation_obj.delete()
-        return payload_cls(ok=True, message="Annotation deleted successfully")
+        return payload_cls(
+            ok=result.ok, message=result.error or "Annotation deleted successfully"
+        )
     except Exception as e:
         logger.error(f"Error deleting annotation {annotation_id}: {e}")
         return payload_cls(ok=False, message="An unexpected error occurred")
@@ -1195,29 +952,15 @@ def _mutate_AddDocTypeAnnotation(
     # @login_required (graphql_jwt) — inlined; see _mutate_AddAnnotation.
     require_authenticated(info)
 
-    corpus_pk = from_global_id(corpus_id)[1]
-    document_pk = from_global_id(document_id)[1]
-    annotation_label_pk = from_global_id(annotation_label_id)[1]
-
-    user = info.context.user
-
-    parents = creation_parents(user, corpus_pk, document_pk)
-    if parents is None or not can_use_label(user, parents[1], annotation_label_pk):
-        return payload_cls(
-            ok=False,
-            annotation=None,
-            message=_ANNOTATION_PARENT_NOT_FOUND_MSG,
-        )
-    document, corpus = parents
-
-    annotation = Annotation.objects.create(
-        corpus_id=corpus.pk,
-        document_id=document.pk,
-        annotation_label_id=annotation_label_pk,
-        creator=user,
+    annotation, error = AnnotationService.create(
+        info.context.user,
+        corpus_pk=from_global_id(corpus_id)[1],
+        document_pk=from_global_id(document_id)[1],
+        label_pk=from_global_id(annotation_label_id)[1],
     )
-
-    return payload_cls(ok=True, message="Annotation created", annotation=annotation)
+    return payload_cls(
+        ok=not error, message=error or "Annotation created", annotation=annotation
+    )
 
 
 def m_add_doc_type_annotation(
@@ -1367,67 +1110,30 @@ def _mutate_AddRelationship(
     # @login_required (graphql_jwt) — inlined; see _mutate_AddAnnotation.
     require_authenticated(info)
 
-    user = info.context.user
-    # Unified message blocks IDOR enumeration of corpora, documents, and
-    # annotations the caller cannot see. Both "does not exist" and "no
-    # permission" branches must collapse to this string.
-    not_found_msg = (
-        "Relationship target(s) not found or you do not have permission "
-        "to create a relationship here."
-    )
-
     try:
-        # Cast each parsed pk to int so non-numeric payloads (a global ID
-        # of "BogusType:not-an-int" decodes successfully but yields a
-        # string pk) fail closed inside this try/except instead of later
-        # at the queryset boundary. This keeps the IDOR surface flat:
-        # every bad-input path collapses to ``not_found_msg``.
-        source_pks = [int(from_global_id(graphene_id)[1]) for graphene_id in source_ids]
-        target_pks = [int(from_global_id(graphene_id)[1]) for graphene_id in target_ids]
-        relationship_label_pk = int(from_global_id(relationship_label_id)[1])
+        # Something that is no number gets the answer for a missing row.
+        source_pks = [int(from_global_id(each)[1]) for each in source_ids]
+        target_pks = [int(from_global_id(each)[1]) for each in target_ids]
+        label_pk = int(from_global_id(relationship_label_id)[1])
         corpus_pk = int(from_global_id(corpus_id)[1])
         document_pk = int(from_global_id(document_id)[1])
     except Exception:
-        # Bad / unparseable / non-integer global IDs are indistinguishable
-        # from not-found to keep the IDOR surface flat. ``Exception``
-        # catches ``binascii.Error`` from ``from_global_id`` on
-        # undecodable input AND ``ValueError`` from the ``int()`` cast.
-        return payload_cls(ok=False, relationship=None, message=not_found_msg)
-
-    parents = creation_parents(user, corpus_pk, document_pk)
-    if parents is None or not can_use_label(user, parents[1], relationship_label_pk):
-        return payload_cls(ok=False, relationship=None, message=not_found_msg)
-
-    document, corpus = parents
-    if not valid_endpoints(user, document, corpus, source_pks + target_pks):
-        return payload_cls(ok=False, relationship=None, message=not_found_msg)
-
-    try:
-        with transaction.atomic():
-            relationship = Relationship.objects.create(
-                creator=user,
-                relationship_label_id=relationship_label_pk,
-                corpus_id=corpus_pk,
-                document_id=document_pk,
-            )
-            relationship.target_annotations.set(target_pks)
-            relationship.source_annotations.set(source_pks)
-    except Exception:
-        # Don't surface ORM or constraint messages to the caller — they
-        # leak schema/existence information. Log server-side instead.
-        # ``logger.exception`` already appends the traceback + message,
-        # so we omit the redundant exception variable.
-        logger.exception("Error creating relationship")
         return payload_cls(
-            ok=False,
-            relationship=None,
-            message="Error creating relationship.",
+            ok=False, relationship=None, message=RelationshipService.PLACE_NOT_FOUND
         )
 
+    relationship, error = RelationshipService.create(
+        info.context.user,
+        corpus_pk=corpus_pk,
+        document_pk=document_pk,
+        label_pk=label_pk,
+        source_pks=source_pks,
+        target_pks=target_pks,
+    )
     return payload_cls(
-        ok=True,
+        ok=not error,
         relationship=relationship,
-        message="Relationship created successfully",
+        message=error or "Relationship created successfully",
     )
 
 
@@ -1488,24 +1194,12 @@ def _mutate_RemoveRelationship(payload_cls, root, info, relationship_id):
     require_authenticated(info)
 
     try:
-        user = info.context.user
-        relationship_pk = from_global_id(relationship_id)[1]
-
-        # IDOR-safe fetch via the service layer.
-        relationship_obj = BaseService.get_or_none(
-            Relationship, relationship_pk, user, PermissionTypes.DELETE
+        result = RelationshipService.delete(
+            info.context.user, from_global_id(relationship_id)[1]
         )
-        if relationship_obj is None:
-            return payload_cls(
-                ok=False,
-                message="Relationship not found or you do not have permission to access it",
-            )
-
-        kept = BaseService.require_deletable(relationship_obj, user)
-        if kept:
-            return payload_cls(ok=False, message=kept)
-        relationship_obj.delete()
-        return payload_cls(ok=True, message="Relationship deleted successfully")
+        return payload_cls(
+            ok=result.ok, message=result.error or "Relationship deleted successfully"
+        )
     except Exception as e:
         logger.error(f"Error deleting relationship {relationship_id}: {e}")
         return payload_cls(ok=False, message="An unexpected error occurred")
@@ -1533,19 +1227,10 @@ def _mutate_RemoveRelationships(payload_cls, root, info, relationship_ids):
     # @login_required (graphql_jwt) — inlined; see _mutate_AddAnnotation.
     require_authenticated(info)
 
-    user = info.context.user
-    # Unified error message prevents IDOR enumeration of relationship IDs
-    not_found_msg = "Relationship not found or you do not have permission to access it"
-    pks = [from_global_id(graphene_id)[1] for graphene_id in relationship_ids]
-    relationships = BaseService.get_all_or_none(
-        Relationship, pks, user, PermissionTypes.DELETE
+    result = RelationshipService.delete_all(
+        info.context.user, [from_global_id(each)[1] for each in relationship_ids]
     )
-    if relationships is None:
-        return payload_cls(ok=False, message=not_found_msg)
-    if kept := BaseService.require_all_deletable(relationships, user):
-        return payload_cls(ok=False, message=kept)
-    relationships.delete()
-    return payload_cls(ok=True, message="Success")
+    return payload_cls(ok=result.ok, message=result.error or "Success")
 
 
 def m_remove_relationships(
@@ -1575,51 +1260,27 @@ def _mutate_UpdateRelationship(
     # @login_required (graphql_jwt) — inlined; see _mutate_AddAnnotation.
     require_authenticated(info)
 
-    user = info.context.user
-    # Unified error message prevents IDOR enumeration of relationship/annotation IDs
-    not_found_msg = "Relationship not found or you do not have permission to access it"
+    def pks(global_ids):
+        return [from_global_id(each or "")[1] for each in global_ids or []]
+
     try:
-        relationship_pk = from_global_id(relationship_id)[1]
-        relationship = BaseService.get_or_none(
-            Relationship, relationship_pk, user, PermissionTypes.UPDATE
+        relationship, error = RelationshipService.change_ends(
+            info.context.user,
+            from_global_id(relationship_id)[1],
+            add_sources=pks(add_source_ids),
+            add_targets=pks(add_target_ids),
+            remove_sources=pks(remove_source_ids),
+            remove_targets=pks(remove_target_ids),
         )
-        if relationship is None:
-            return payload_cls(
-                ok=False,
-                relationship=None,
-                message=not_found_msg,
-            )
-
-        def endpoint_ids(ids):
-            return {int(from_global_id(gid)[1]) for gid in ids or []}
-
-        add_sources = endpoint_ids(add_source_ids)
-        add_targets = endpoint_ids(add_target_ids)
-        remove_sources = endpoint_ids(remove_source_ids)
-        remove_targets = endpoint_ids(remove_target_ids)
-        if not valid_endpoints(
-            user,
-            relationship.document,
-            relationship.corpus,
-            add_sources | add_targets | remove_sources | remove_targets,
-        ):
-            return payload_cls(ok=False, relationship=None, message=not_found_msg)
-
-        with transaction.atomic():
-            relationship.source_annotations.add(*add_sources)
-            relationship.target_annotations.add(*add_targets)
-            relationship.source_annotations.remove(*remove_sources)
-            relationship.target_annotations.remove(*remove_targets)
-            relationship.save()
-
         return payload_cls(
-            ok=True,
+            ok=not error,
             relationship=relationship,
-            message="Relationship updated successfully",
+            message=error or "Relationship updated successfully",
         )
-
     except (TypeError, ValueError, OverflowError):
-        return payload_cls(ok=False, relationship=None, message=not_found_msg)
+        return payload_cls(
+            ok=False, relationship=None, message=RelationshipService.NOT_FOUND
+        )
     except Exception:
         logger.exception("Error updating relationship")
         return payload_cls(
@@ -1674,65 +1335,38 @@ def m_update_relationship(
     return _mutate_UpdateRelationship(UpdateRelationship, None, info, **kwargs)
 
 
-def _mutate_UpdateRelations(payload_cls, root, info, relationships):
-    """PORT: /home/user/oc-graphene-ref/config/graphql/annotation_mutations.py:1290
-
-    Port of UpdateRelations.mutate
+def _relationship_edit(item) -> RelationshipEdit | None:
+    """``None`` for an item that leaves something out or has an ID that is no number.
 
     graphene passed ``RelationInputType`` items as dict-like objects
     (``relationship["id"]``); strawberry passes dataclass instances, so
     the fields are read via attribute access.
     """
+    try:
+        return RelationshipEdit(
+            pk=int(from_global_id(item.id)[1]),
+            label_pk=int(from_global_id(item.relationship_label_id)[1]),
+            corpus_pk=int(from_global_id(item.corpus_id)[1]),
+            document_pk=int(from_global_id(item.document_id)[1]),
+            source_pks=[int(from_global_id(each)[1]) for each in item.source_ids],
+            target_pks=[int(from_global_id(each)[1]) for each in item.target_ids],
+        )
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        return None
+
+
+def _mutate_UpdateRelations(payload_cls, root, info, relationships):
+    """PORT: /home/user/oc-graphene-ref/config/graphql/annotation_mutations.py:1290
+
+    Port of UpdateRelations.mutate
+    """
     # @login_required (graphql_jwt) — inlined; see _mutate_AddAnnotation.
     require_authenticated(info)
 
-    user = info.context.user
-    # Unified error message prevents IDOR enumeration of relationship IDs
-    not_found_msg = "Relationship not found or you do not have permission to access it"
-    changes = []
-    for item in relationships or []:
-        try:
-            pk = int(from_global_id(item.id)[1])
-            source_pks = [int(from_global_id(gid)[1]) for gid in item.source_ids]
-            target_pks = [int(from_global_id(gid)[1]) for gid in item.target_ids]
-            label_pk = int(from_global_id(item.relationship_label_id)[1])
-            corpus_pk = int(from_global_id(item.corpus_id)[1])
-            document_pk = int(from_global_id(item.document_id)[1])
-        except (AttributeError, TypeError, ValueError, OverflowError):
-            return payload_cls(ok=False, message=not_found_msg)
-
-        relationship = BaseService.get_or_none(Relationship, pk, user)
-        # UPDATE cannot move a relationship to a different permission scope.
-        # Validate the entire batch before changing the first row.
-        if (
-            relationship is None
-            or relationship.document_id != document_pk
-            or relationship.corpus_id != corpus_pk
-            or BaseService.require_permission(
-                relationship, user, PermissionTypes.UPDATE
-            )
-            or (
-                label_pk != relationship.relationship_label_id
-                and not can_use_label(user, relationship.corpus, label_pk)
-            )
-            or not valid_endpoints(
-                user,
-                relationship.document,
-                relationship.corpus,
-                source_pks + target_pks,
-            )
-        ):
-            return payload_cls(ok=False, message=not_found_msg)
-        changes.append((relationship, label_pk, source_pks, target_pks))
-
-    with transaction.atomic():
-        for relationship, label_pk, source_pks, target_pks in changes:
-            relationship.relationship_label_id = label_pk
-            relationship.save()
-            relationship.target_annotations.set(target_pks)
-            relationship.source_annotations.set(source_pks)
-
-    return payload_cls(ok=True, message="Success")
+    result = RelationshipService.edit_all(
+        info.context.user, [_relationship_edit(item) for item in relationships or []]
+    )
+    return payload_cls(ok=result.ok, message=result.error or "Success")
 
 
 def m_update_relationships(
@@ -1765,54 +1399,21 @@ def _mutate_UpdateNote(payload_cls, root, info, note_id, new_content, title=None
     # @login_required (graphql_jwt) — inlined; see _mutate_AddAnnotation.
     require_authenticated(info)
 
-    from opencontractserver.annotations.models import Note
-
     try:
-        user = info.context.user
-        note_pk = from_global_id(note_id)[1]
-
-        # Unified "not found" message avoids leaking note existence to non-creators
-        not_found_msg = "Note not found or you do not have permission to update it."
-
-        # Service-layer IDOR-safe fetch so unauthorized IDs hit the same
-        # branch as truly-missing IDs.
-        note = BaseService.get_or_none(Note, note_pk, user, PermissionTypes.UPDATE)
-        if note is None:
-            return payload_cls(ok=False, message=not_found_msg, obj=None, version=None)
-
-        # Only the creator may edit a note (visibility != edit rights)
-        if not owns(user, note, PermissionTypes.UPDATE):
-            return payload_cls(
-                ok=False,
-                message=not_found_msg,
-                obj=None,
-                version=None,
-            )
-
-        # Update title if provided
-        if title is not None:
-            note.title = title
-
-        # Use the version_up method to create a new version
-        revision = note.version_up(new_content=new_content, author=user)
-
-        if revision is None:
-            # No changes were made
-            return payload_cls(
-                ok=True,
-                message="No changes detected. Note remains at current version.",
-                obj=note,
-                version=note.revisions.count(),
-            )
-
-        # Refresh the note to get the updated state
-        note.refresh_from_db()
-
+        edit, error = NoteService.update_note(
+            info.context.user,
+            from_global_id(note_id)[1],
+            content=new_content,
+            title=title,
+        )
+        if error:
+            return payload_cls(ok=False, message=error, obj=None, version=None)
+        if edit.is_new:
+            message = f"Note updated successfully. Now at version {edit.version}."
+        else:
+            message = "No changes detected. Note remains at current version."
         return payload_cls(
-            ok=True,
-            message=f"Note updated successfully. Now at version {revision.version}.",
-            obj=note,
-            version=revision.version,
+            ok=True, message=message, obj=edit.note, version=edit.version
         )
 
     except Exception as e:

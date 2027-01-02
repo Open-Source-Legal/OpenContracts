@@ -38,14 +38,11 @@ from config.graphql.core.relay import (
     register_type,
 )
 from config.graphql.ratelimits import RateLimited
-from opencontractserver.corpuses.models import Corpus
 from opencontractserver.research.constants import MAX_RESEARCH_PROMPT_CHARS
-from opencontractserver.research.models import ResearchReport
 from opencontractserver.research.services.research_reports import (
     ConcurrentResearchInProgress,
     ResearchReportService,
 )
-from opencontractserver.shared.services.base import BaseService
 from opencontractserver.utils.ids import from_global_id
 
 logger = logging.getLogger(__name__)
@@ -111,7 +108,7 @@ def _mutate_StartResearchReport(
     corpus_pk = _decode_global_pk(corpus_id)
     if corpus_pk is None:
         return payload_cls(
-            ok=False, message="Corpus not found or not visible.", obj=None
+            ok=False, message=ResearchReportService.CORPUS_NOT_FOUND, obj=None
         )
     if prompt is None or len(prompt) > MAX_RESEARCH_PROMPT_CHARS:
         return payload_cls(
@@ -119,39 +116,16 @@ def _mutate_StartResearchReport(
             message=(f"Prompt must be 1–{MAX_RESEARCH_PROMPT_CHARS} characters."),
             obj=None,
         )
-    corpus = BaseService.get_or_none(Corpus, corpus_pk, info.context.user)
-    if corpus is None:
-        return payload_cls(
-            ok=False, message="Corpus not found or not visible.", obj=None
-        )
-
-    # An optional group widens retrieval past the anchor corpus. Resolved and
-    # permission-gated here rather than passed as an id, so a group the caller
-    # cannot see is REFUSED — silently ignoring it would start a run that reads
-    # only the anchor corpus and reports as though it had read the group.
-    corpus_group = None
-    if corpus_group_id:
-        from opencontractserver.corpuses.services import CorpusGroupService
-
-        group_pk = _decode_global_pk(corpus_group_id)
-        corpus_group = (
-            CorpusGroupService.get_group_by_id(info.context.user, group_pk)
-            if group_pk is not None
-            else None
-        )
-        if corpus_group is None:
-            return payload_cls(
-                ok=False, message="Corpus group not found or not visible.", obj=None
-            )
-
     try:
-        report = ResearchReportService.start(
-            user=info.context.user,
-            corpus=corpus,
+        result = ResearchReportService.start_by_id(
+            info.context.user,
+            corpus_pk,
             prompt=prompt,
             title=title,
             max_steps=max_steps,
-            corpus_group=corpus_group,
+            corpus_group_pk=(
+                from_global_id(corpus_group_id)[1] if corpus_group_id else None
+            ),
         )
     except ConcurrentResearchInProgress as exc:
         return payload_cls(ok=False, message=str(exc), obj=None)
@@ -162,7 +136,9 @@ def _mutate_StartResearchReport(
         return payload_cls(
             ok=False, message="Failed to start research report.", obj=None
         )
-    return payload_cls(ok=True, message="Started.", obj=report)
+    return payload_cls(
+        ok=result.ok, message=result.error or "Started.", obj=result.value
+    )
 
 
 def m_start_research_report(
@@ -199,18 +175,9 @@ def _mutate_CancelResearchReport(payload_cls, root, info, id):
     # @login_required (graphql_jwt) — inlined; see _mutate_StartResearchReport.
     require_authenticated(info)
 
-    pk = _decode_global_pk(id)
-    if pk is None:
-        return payload_cls(ok=False, message="Research report not found.", obj=None)
-    user = info.context.user
-    report = ResearchReportService.get_to_cancel(user, pk)
-    if report is None:
-        return payload_cls(ok=False, message="Research report not found.", obj=None)
-    ResearchReportService.request_cancel(user, report)
+    result = ResearchReportService.cancel(info.context.user, from_global_id(id)[1])
     return payload_cls(
-        ok=True,
-        message="Cancel requested.",
-        obj=BaseService.get_or_none(ResearchReport, pk, user),
+        ok=result.ok, message=result.error or "Cancel requested.", obj=result.value
     )
 
 

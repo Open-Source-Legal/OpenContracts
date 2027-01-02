@@ -224,7 +224,8 @@ class CreateThreadCoverageTests(TestCase):
 
     def test_unexpected_error_returns_generic_failure(self):
         with patch(
-            "config.graphql.conversation_mutations.set_permissions_for_obj_to_user",
+            "opencontractserver.conversations.services.conversation_service"
+            ".set_permissions_for_obj_to_user",
             side_effect=RuntimeError("boom"),
         ):
             result = _execute(

@@ -41,10 +41,7 @@ from config.graphql.core.relay import (
 from config.graphql.core.scalars import GenericScalar
 from config.graphql.ratelimits import RateLimited, RateLimits, graphql_ratelimit
 from config.telemetry import record_event
-from opencontractserver.analyzer.models import Analysis
 from opencontractserver.analyzer.services import AnalysisLifecycleService
-from opencontractserver.shared.services.authorization.roles import administers
-from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id
 
 logger = logging.getLogger(__name__)
@@ -232,14 +229,6 @@ def _mutate_MakeAnalysisPublic(payload_cls, root, info, analysis_id):
     # inner function ``mutate`` also keeps the rate limiter's default
     # cache group ("mutate", the decorated function's name) identical to
     # the graphene deployment.
-    if not administers(
-        info.context.user,
-        Analysis,
-        PermissionTypes.PERMISSION,
-        pk=from_global_id(analysis_id)[1],
-    ):
-        raise PermissionDenied()
-
     @graphql_ratelimit(rate=RateLimits.ADMIN_OPERATION)
     def mutate(root, info, analysis_id):
 
@@ -248,11 +237,15 @@ def _mutate_MakeAnalysisPublic(payload_cls, root, info, analysis_id):
             result = AnalysisLifecycleService.make_public(
                 info.context.user, analysis_pk
             )
+            if result.error == AnalysisLifecycleService.PUBLISHED_BY_ADMINISTRATORS:
+                raise PermissionDenied()
             return payload_cls(
                 ok=result.ok,
                 message=result.value if result.ok else result.error,
             )
 
+        except PermissionDenied:
+            raise
         except Exception as e:
             return payload_cls(
                 ok=False,

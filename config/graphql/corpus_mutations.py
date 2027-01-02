@@ -28,12 +28,11 @@ carry the ported business logic. See config/graphql_new/manifest.json.
 from __future__ import annotations
 
 import logging
-from typing import Annotated, Any
+from typing import Annotated
 
 import strawberry
 from django.conf import settings
-from django.db import DatabaseError, transaction
-from django.utils import timezone
+from django.db import DatabaseError
 
 from config.graphql._util import strip_unset
 from config.graphql.core.auth import PermissionDenied, require_authenticated
@@ -45,35 +44,24 @@ from config.graphql.core.scalars import GenericScalar
 from config.graphql.ratelimits import RateLimited, RateLimits, graphql_ratelimit
 from config.graphql.serializers import CorpusSerializer
 from config.telemetry import record_event
+from opencontractserver.agents.services import CorpusMemoryService
 from opencontractserver.analyzer.models import Analyzer
 from opencontractserver.corpuses.models import (
     Corpus,
     CorpusAction,
-    CorpusActionTemplate,
 )
 from opencontractserver.corpuses.services import (
     CorpusActionService,
+    CorpusDocumentService,
     CorpusService,
 )
 from opencontractserver.corpuses.services.branding import (
     corpus_readme_will_be_auto_branded,
 )
-from opencontractserver.documents.models import Document
-from opencontractserver.documents.versioning import calculate_content_version
+from opencontractserver.corpuses.services.corpus_actions import NewAgent
+from opencontractserver.corpuses.services.labels import CorpusLabelService
 from opencontractserver.extracts.models import Fieldset
-from opencontractserver.shared.services.authorization import (
-    corpus_actions as action_access,
-)
-from opencontractserver.shared.services.authorization.corpuses import active_paths
-from opencontractserver.shared.services.authorization.roles import administers, owns
-from opencontractserver.shared.services.base import BaseService
-from opencontractserver.tasks import fork_corpus
-from opencontractserver.types.enums import PermissionTypes
-from opencontractserver.utils.corpus_collector import collect_corpus_objects
 from opencontractserver.utils.ids import from_global_id, to_global_id
-from opencontractserver.utils.permissioning import (
-    set_permissions_for_obj_to_user,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -394,72 +382,15 @@ def _mutate_StartCorpusFork(
     new_corpus = None
 
     try:
-
-        # Get annotation ids for the old corpus - these refer to a corpus, doc and label by id, so easaiest way to
-        # copy these is to first filter by annotations for our corpus. Then, later, we'll use a dict to map old ids
-        # for labels and docs to new obj ids
-        # Pre-guard ``from_global_id``: a malformed base64 id raises before
-        # the helper is reached, so catch it here and return the same
-        # unified IDOR-safe message as a missing / hidden corpus.
-        try:
-            corpus_pk = from_global_id(corpus_id)[1]
-        except Exception:
-            return payload_cls(
-                ok=False,
-                message="Corpus not found or you don't have permission to fork it.",
-                new_corpus=None,
-            )
-
-        # IDOR protection: ``get_or_none`` filters through
-        # ``visible_to_user``, which already enforces READ — missing
-        # pk and no-READ collapse to the same ``None`` return.
-        corpus = BaseService.get_or_none(Corpus, corpus_pk, info.context.user)
-        if corpus is None:
-            return payload_cls(
-                ok=False,
-                message="Corpus not found or you don't have permission to fork it.",
-                new_corpus=None,
-            )
-
-        if error := CorpusService.embedder_error(preferred_embedder):
-            return payload_cls(ok=False, message=error, new_corpus=None)
-
-        # Collect all object IDs using the shared collector
-        collected = collect_corpus_objects(corpus, include_metadata=True)
-
-        # Issue #437: a fork may use another embedder. Its documents are then
-        # embedded with it as they are added.
-        corpus = CorpusService.create_fork(
+        result = CorpusService.fork(
             info.context.user,
-            corpus,
+            from_global_id(corpus_id)[1],
             preferred_embedder=preferred_embedder,
         )
-
-        # Copy docs, annotations, folders, relationships, and metadata using async task
-        # to avoid massive lag if we have large dataset or lots of users requesting copies.
-        # Use on_commit to ensure corpus is persisted before task runs.
-        # Capture args as defaults to avoid late-binding closure issues.
-        def dispatch_fork_task(
-            _corpus_id=corpus.id,
-            _collected=collected,
-            _user_id=info.context.user.id,
-        ) -> Any:
-            fork_corpus.si(
-                _corpus_id,
-                _collected.document_ids,
-                _collected.label_set_id,
-                _collected.annotation_ids,
-                _collected.folder_ids,
-                _collected.relationship_ids,
-                _user_id,
-                _collected.metadata_column_ids,
-                _collected.metadata_datacell_ids,
-            ).apply_async()
-
-        transaction.on_commit(dispatch_fork_task)
-
+        if not result.ok:
+            return payload_cls(ok=False, message=result.error, new_corpus=None)
         ok = True
-        new_corpus = corpus
+        new_corpus = result.value
 
     except Exception as e:
         message = f"Error trying to fork corpus with id {corpus_id}: {e}"
@@ -507,67 +438,24 @@ def _mutate_ReEmbedCorpus(payload_cls, root, info, corpus_id, new_embedder):
     # @login_required (graphql_jwt) — inlined; see _mutate_StartCorpusFork.
     require_authenticated(info)
 
-    from opencontractserver.tasks.corpus_tasks import reembed_corpus
-
-    user = info.context.user
-
-    try:
-        corpus_pk = from_global_id(corpus_id)[1]
-    except Exception:
-        return payload_cls(ok=False, message="Corpus not found")
-
-    # IDOR protection: same response for missing pk, hidden pk, and
-    # a caller who may not do this.
-    corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
-    if corpus is None or not CorpusService.creator_may_change(user, corpus):
-        return payload_cls(ok=False, message="Corpus not found")
-
-    if not new_embedder:
-        return payload_cls(ok=False, message="Name the new embedder.")
-    if error := CorpusService.embedder_error(new_embedder):
-        return payload_cls(ok=False, message=error)
-
-    # The task sets the preferred embedder before dispatching capped batches.
-    # Only a retry needs to check whether there is still work to do.
-    resuming = corpus.preferred_embedder == new_embedder
-    outstanding = (
-        CorpusService.count_annotations_missing_embeddings(corpus, new_embedder)
-        if resuming
-        else 0
+    result = CorpusService.re_embed(
+        info.context.user, from_global_id(corpus_id)[1], new_embedder
     )
-    if resuming and not outstanding:
-        return payload_cls(
-            ok=True,
-            message="Corpus already uses this embedder. No re-embedding needed.",
+    outstanding = result.value
+    if not result.ok:
+        message = result.error
+    elif outstanding is None:
+        message = (
+            f"Re-embedding started. The corpus will use '{new_embedder}' once complete."
         )
-
-    # Atomically lock the corpus to prevent concurrent re-embed operations.
-    if not CorpusService.claim_lock(corpus.pk):
-        return payload_cls(
-            ok=False,
-            message="Corpus is currently locked by another operation. "
-            "Please wait for it to complete.",
-        )
-
-    transaction.on_commit(
-        lambda: reembed_corpus.delay(
-            corpus_id=corpus.pk,
-            new_embedder_path=new_embedder,
-            user_id=user.pk,
-        )
-    )
-
-    return payload_cls(
-        ok=True,
-        message=(
+    elif outstanding:
+        message = (
             f"Resuming re-embedding: {outstanding} annotation(s) still need "
-            f"'{new_embedder}' embeddings. Large corpora need more than one "
-            "run."
-            if resuming
-            else f"Re-embedding started. The corpus will use "
-            f"'{new_embedder}' once complete."
-        ),
-    )
+            f"'{new_embedder}' embeddings. Large corpora need more than one run."
+        )
+    else:
+        message = "Corpus already uses this embedder. No re-embedding needed."
+    return payload_cls(ok=result.ok, message=message)
 
 
 def m_re_embed_corpus(
@@ -603,24 +491,9 @@ def _mutate_SetCorpusVisibility(payload_cls, root, info, corpus_id, is_public):
     # match the graphene original.
     @graphql_ratelimit(rate=RateLimits.WRITE_MEDIUM)
     def mutate(root, info, corpus_id, is_public):
-        user = info.context.user
-
-        # IDOR protection: same response whether the global ID is malformed,
-        # the corpus doesn't exist, the caller can't READ it, or the caller
-        # can READ but lacks PERMISSION. ``get_or_none`` enforces the
-        # READ gate; ``CorpusService.set_visibility`` adds the PERMISSION check.
-        not_found_msg = "Corpus not found or you don't have permission"
-
-        try:
-            corpus_pk = from_global_id(corpus_id)[1]
-        except Exception:
-            return payload_cls(ok=False, message=not_found_msg)
-
-        corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
-        if corpus is None:
-            return payload_cls(ok=False, message=not_found_msg)
-
-        result = CorpusService.set_visibility(user, corpus, is_public)
+        result = CorpusService.set_visibility_by_id(
+            info.context.user, from_global_id(corpus_id)[1], is_public
+        )
         return payload_cls(
             ok=result.ok,
             message=result.value if result.ok else result.error,
@@ -658,13 +531,7 @@ def _mutate_CreateCorpusMutation(payload_cls, root, info, **kwargs):
     # starter palette. We default here (mutation layer) rather than in
     # Corpus.save() to keep direct ORM creates in tests/scripts opt-in.
     if not kwargs.get("label_set"):
-        from opencontractserver.annotations.models import LabelSet
-
-        default_labelset = (
-            BaseService.filter_visible(LabelSet, info.context.user)
-            .filter(is_default=True)
-            .first()
-        )
+        default_labelset = CorpusLabelService.default_set(info.context.user)
         if default_labelset is not None:
             kwargs["label_set"] = to_global_id("LabelSetType", default_labelset.pk)
 
@@ -768,37 +635,15 @@ def _mutate_UpdateCorpusMutation(payload_cls, root, info, **kwargs):
 
     Port of UpdateCorpusMutation.mutate
     """
-    # Issue #437: Prevent changing preferred_embedder after documents exist.
-    # This avoids creating inconsistent embeddings within a corpus.
-    # Use the ReEmbedCorpus mutation instead for controlled embedder
-    # migration. We filter through ``visible_to_user`` so a caller who
-    # can't see the corpus doesn't get a leaked "this corpus has docs"
-    # signal from the early-exit — they fall through to the parent's
-    # standard not-found / not-permitted response.
+    # Issue #437: once a corpus has documents, ``reEmbedCorpus`` changes its embedder.
     if "preferred_embedder" in kwargs:
-        corpus_global_id = kwargs.get("id")
-        if corpus_global_id:
-            # A malformed base64 id raises in ``from_global_id``; skip the
-            # pre-check and let the parent ``super().mutate()`` return its
-            # standard not-found / not-permitted response.
-            try:
-                corpus_pk = from_global_id(corpus_global_id)[1]
-            except Exception:
-                corpus_pk = None
-            corpus = (
-                BaseService.get_or_none(Corpus, corpus_pk, info.context.user)
-                if corpus_pk is not None
-                else None
-            )
-            # Whoever may not change the corpus gets the refusal below.
-            if corpus is not None and BaseService.user_has(
-                corpus, info.context.user, PermissionTypes.UPDATE
-            ):
-                embedder_error = CorpusService.assert_embedder_change_allowed(
-                    corpus, kwargs["preferred_embedder"]
-                )
-                if embedder_error:
-                    return payload_cls(ok=False, message=embedder_error)
+        embedder_error = CorpusService.embedder_change_error(
+            info.context.user,
+            from_global_id(kwargs["id"])[1],
+            kwargs["preferred_embedder"],
+        )
+        if embedder_error:
+            return payload_cls(ok=False, message=embedder_error)
 
     # ``super().mutate()`` in the graphene original (see
     # _mutate_CreateCorpusMutation).
@@ -891,57 +736,22 @@ def _mutate_UpdateCorpusDescription(payload_cls, root, info, corpus_id, new_cont
     # @login_required (graphql_jwt) — inlined; see _mutate_StartCorpusFork.
     require_authenticated(info)
 
-    from opencontractserver.corpuses.models import Corpus
-
     try:
-        user = info.context.user
-        corpus_pk = from_global_id(corpus_id)[1]
-
-        # Unified message prevents IDOR enumeration of corpora the caller cannot edit
-        not_found_msg = "Corpus not found or you do not have permission to update it."
-
-        # ``get_or_none`` enforces the READ gate;
-        # ``CorpusService.update_description`` lets only the creator write
-        # the article, so its history has a single author, and returns the
-        # same unified IDOR-safe message.
-        corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
-        if corpus is None:
-            return payload_cls(ok=False, message=not_found_msg, obj=None, version=None)
-
-        result = CorpusService.update_description(user, corpus, new_content)
-        if not result.ok:
+        result = CorpusService.update_description_by_id(
+            info.context.user, from_global_id(corpus_id)[1], new_content
+        )
+        if result.value is None:
             return payload_cls(ok=False, message=result.error, obj=None, version=None)
-        new_caml_doc = result.value
-
-        if new_caml_doc is None:
-            # No changes were made — return the current version count so
-            # the caller knows where the description stands. The version
-            # count reads from the legacy ``Corpus.revisions`` relation
-            # as a transitional signal; it should be replaced by the
-            # Readme.CAML version-tree count once the frontend migrates.
-            return payload_cls(
-                ok=True,
-                message="No changes detected. Description remains at current version.",
-                obj=corpus,
-                version=corpus.revisions.count(),
-            )
-
-        # Refresh the corpus to get the updated state (the signal
-        # cascaded the cache columns onto the row).
-        corpus.refresh_from_db()
-
-        # Derive the version from the Readme.CAML content-tree —
-        # ``import_document`` returns the new head and the version is
-        # the count of ancestors up the version_tree (Rule C2). This
-        # matches what the GraphQL schema previously surfaced (the
-        # 1-indexed ``CorpusDescriptionRevision.version`` counter).
-        new_version = calculate_content_version(new_caml_doc)
-
+        corpus, version, is_new = result.value
         return payload_cls(
             ok=True,
-            message=f"Corpus description updated successfully. Now at version {new_version}.",
+            message=(
+                f"Corpus description updated successfully. Now at version {version}."
+                if is_new
+                else "No changes detected. Description remains at current version."
+            ),
             obj=corpus,
-            version=new_version,
+            version=version,
         )
 
     except Exception as e:
@@ -985,26 +795,9 @@ def _mutate_DeleteCorpusMutation(payload_cls, root, info, id):
     # @graphql_ratelimit on an inner ``mutate`` — see _mutate_SetCorpusVisibility.
     @graphql_ratelimit(rate=RateLimits.WRITE_LIGHT)
     def mutate(root, info, id):
-        # Unified IDOR-safe envelope: same response whether the corpus
-        # doesn't exist, the caller can't see it, or they can see it but
-        # lack DELETE permission.  ``get_or_none`` enforces the READ
-        # gate; ``CorpusService.delete_corpus`` runs the personal-corpus,
-        # user-lock, and DELETE-permission checks. Returning ``ok=False``
-        # (rather than raising ``Corpus.DoesNotExist``) keeps the response
-        # shape consistent so the frontend can always pattern-match on
-        # ``data.deleteCorpus.ok``.
-        not_found_msg = "Corpus not found or you don't have permission to delete it."
-
-        try:
-            corpus_pk = from_global_id(id)[1]
-        except Exception:
-            return payload_cls(ok=False, message=not_found_msg)
-
-        obj = BaseService.get_or_none(Corpus, corpus_pk, info.context.user)
-        if obj is None:
-            return payload_cls(ok=False, message=not_found_msg)
-
-        result = CorpusService.delete_corpus(info.context.user, obj)
+        result = CorpusService.delete_corpus_by_id(
+            info.context.user, from_global_id(id)[1]
+        )
         return payload_cls(
             ok=result.ok,
             message="Success!" if result.ok else result.error,
@@ -1029,45 +822,17 @@ def _mutate_AddDocumentsToCorpus(payload_cls, root, info, corpus_id, document_id
     # @login_required (graphql_jwt) — inlined; see _mutate_StartCorpusFork.
     require_authenticated(info)
 
-    from opencontractserver.corpuses.services import CorpusDocumentService
-
-    # Unified message prevents enumeration of corpora the caller cannot see/edit
-    not_found_msg = (
-        "Corpus not found or you do not have permission to add documents to it"
-    )
-    # Decode global ids up-front so a malformed id surfaces as a clean
-    # envelope rather than echoing raw exception text through the outer
-    # ``except Exception`` (IDOR review on PR #1693). The corpus and the
-    # document ids are decoded separately so a malformed *document* id
-    # does not return a misleading corpus-scoped message.
-    try:
-        corpus_pk = from_global_id(corpus_id)[1]
-    except Exception:
-        return payload_cls(message=not_found_msg, ok=False)
     try:
         doc_pks = [int(from_global_id(doc_id)[1]) for doc_id in document_ids]
     except Exception:
         return payload_cls(message="One or more document ids are invalid", ok=False)
     try:
-        user = info.context.user
-        corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
-        if corpus is None:
-            return payload_cls(message=not_found_msg, ok=False)
-
-        # Delegate to service - handles permission checks, validation, dual-system update
-        added_count, added_ids, error = CorpusDocumentService.add_documents_to_corpus(
-            user=user,
-            document_ids=doc_pks,
-            corpus=corpus,
-            folder=None,  # No folder specified - add to root
+        result = CorpusDocumentService.add_documents_to_corpus_by_id(
+            info.context.user, from_global_id(corpus_id)[1], doc_pks
         )
-
-        if error:
-            return payload_cls(message=error, ok=False)
-
         return payload_cls(
-            message=f"Successfully added {added_count} document(s)",
-            ok=True,
+            message=result.error or f"Successfully added {result.value} document(s)",
+            ok=result.ok,
         )
 
     except Exception as e:
@@ -1103,44 +868,17 @@ def _mutate_RemoveDocumentsFromCorpus(
     # @login_required (graphql_jwt) — inlined; see _mutate_StartCorpusFork.
     require_authenticated(info)
 
-    from opencontractserver.corpuses.services import CorpusDocumentService
-
-    # Unified message prevents enumeration of corpora the caller cannot see/edit
-    not_found_msg = (
-        "Corpus not found or you do not have permission to remove documents from it"
-    )
-    # Decode global ids up-front so a malformed id surfaces as a clean
-    # envelope rather than echoing raw exception text through the outer
-    # ``except Exception`` (IDOR review on PR #1693). The corpus and the
-    # document ids are decoded separately so a malformed *document* id
-    # does not return a misleading corpus-scoped message.
-    try:
-        corpus_pk = from_global_id(corpus_id)[1]
-    except Exception:
-        return payload_cls(message=not_found_msg, ok=False)
     try:
         doc_pks = [int(from_global_id(doc_id)[1]) for doc_id in document_ids_to_remove]
     except Exception:
         return payload_cls(message="One or more document ids are invalid", ok=False)
     try:
-        user = info.context.user
-        corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
-        if corpus is None:
-            return payload_cls(message=not_found_msg, ok=False)
-
-        # Delegate to service - handles permission checks, soft-delete, audit trail
-        removed_count, error = CorpusDocumentService.remove_documents_from_corpus(
-            user=user,
-            document_ids=doc_pks,
-            corpus=corpus,
+        result = CorpusDocumentService.remove_documents_from_corpus_by_id(
+            info.context.user, from_global_id(corpus_id)[1], doc_pks
         )
-
-        if error:
-            return payload_cls(message=error, ok=False)
-
         return payload_cls(
-            message=f"Successfully removed {removed_count} document(s)",
-            ok=True,
+            message=result.error or f"Successfully removed {result.value} document(s)",
+            ok=result.ok,
         )
 
     except Exception as e:
@@ -1201,272 +939,35 @@ def _mutate_CreateCorpusAction(
     from opencontractserver.agents.models import AgentConfiguration
 
     try:
-        user = info.context.user
-        no_permission_msg = "You don't have permission to create actions on this corpus"
-        # Pre-guard ``from_global_id``: a malformed base64 id raises before
-        # the helper is reached — return the same unified message as a
-        # missing / hidden / no-permission corpus.
-        try:
-            corpus_pk = from_global_id(corpus_id)[1]
-        except Exception:
-            return payload_cls(ok=False, message=no_permission_msg, obj=None)
-
-        # Get corpus with visibility filter to prevent IDOR. ``None``
-        # short-circuits to the same unified message as a no-CRUD result
-        # so missing / hidden / no-permission look identical to the caller.
-        corpus = BaseService.get_or_none(Corpus, corpus_pk, user, PermissionTypes.CRUD)
-        if corpus is None:
-            return payload_cls(
-                ok=False,
-                message=no_permission_msg,
-                obj=None,
-            )
-
-        if run_on_all_corpuses and not administers(
-            user, CorpusAction, PermissionTypes.CREATE
-        ):
-            return payload_cls(
-                ok=False,
-                message="Only site administrators can configure actions for all corpuses.",
-                obj=None,
-            )
-
-        # Validate inline agent creation parameters
-        if create_agent_inline:
-            if not inline_agent_name:
-                return payload_cls(
-                    ok=False,
-                    message="inline_agent_name is required when create_agent_inline=True",
-                    obj=None,
-                )
-            if not inline_agent_instructions:
-                return payload_cls(
-                    ok=False,
-                    message="inline_agent_instructions is required when create_agent_inline=True",
-                    obj=None,
-                )
-            if not task_instructions:
-                return payload_cls(
-                    ok=False,
-                    message="task_instructions is required when creating an agent action",
-                    obj=None,
-                )
-            # Cannot provide both inline creation and existing agent
-            if agent_config_id:
-                return payload_cls(
-                    ok=False,
-                    message="Cannot provide both agent_config_id and create_agent_inline=True",
-                    obj=None,
-                )
-
-        # For thread/message triggers with inline agent, validate tools are moderation category.
-        if create_agent_inline and trigger in ["new_thread", "new_message"]:
-            from opencontractserver.llms.tools.tool_registry import (
-                TOOL_REGISTRY,
-                ToolCategory,
-            )
-
-            valid_moderation_tools = {
-                tool.name
-                for tool in TOOL_REGISTRY
-                if tool.category == ToolCategory.MODERATION
-            }
-
-            if not inline_agent_tools:
-                return payload_cls(
-                    ok=False,
-                    message="At least one tool is required for moderation agents. "
-                    f"Available moderation tools: {', '.join(sorted(valid_moderation_tools))}",
-                    obj=None,
-                )
-
-            invalid_tools = set(inline_agent_tools) - valid_moderation_tools
-            if invalid_tools:
-                return payload_cls(
-                    ok=False,
-                    message=f"Invalid tools for moderation agent: {', '.join(sorted(invalid_tools))}. "
-                    f"Valid moderation tools: {', '.join(sorted(valid_moderation_tools))}",
-                    obj=None,
-                )
-
-        # Determine action type: fieldset, analyzer, agent (with config),
-        # agent (inline), or lightweight agent (task_instructions only)
-        has_fieldset = bool(fieldset_id)
-        has_analyzer = bool(analyzer_id)
-        has_agent_config = bool(agent_config_id)
-        has_inline_agent = bool(create_agent_inline)
-        has_task_instructions = bool(task_instructions)
-
-        # Fieldset/analyzer/agent_config/inline are mutually exclusive
-        fk_count = sum([has_fieldset, has_analyzer, has_agent_config, has_inline_agent])
-        if fk_count > 1:
-            return payload_cls(
-                ok=False,
-                message=(
-                    "Only one of fieldset_id, analyzer_id, "
-                    "agent_config_id, or create_agent_inline can be provided"
-                ),
-                obj=None,
-            )
-
-        # Must have at least one action type
-        if fk_count == 0 and not has_task_instructions:
-            return payload_cls(
-                ok=False,
-                message=(
-                    "Provide one of: fieldset_id, analyzer_id, agent_config_id, "
-                    "create_agent_inline, or task_instructions"
-                ),
-                obj=None,
-            )
-
-        # task_instructions is required for all agent-type actions
-        if (has_agent_config or has_inline_agent) and not has_task_instructions:
-            return payload_cls(
-                ok=False,
-                message="task_instructions is required for agent actions",
-                obj=None,
-            )
-
-        # task_instructions must not be set on fieldset/analyzer actions
-        if (has_fieldset or has_analyzer) and has_task_instructions:
-            return payload_cls(
-                ok=False,
-                message="task_instructions cannot be set on fieldset or analyzer actions",
-                obj=None,
-            )
-
-        # Get fieldset, analyzer, or agent_config if provided
-        fieldset = None
-        analyzer = None
-        agent_config = None
-
-        if fieldset_id:
-            fieldset_pk = from_global_id(fieldset_id)[1]
-            fieldset = BaseService.get_or_none(Fieldset, fieldset_pk, user)
-            if fieldset is None:
-                raise Fieldset.DoesNotExist
-
-        if analyzer_id:
-            analyzer_pk = from_global_id(analyzer_id)[1]
-            analyzer = BaseService.get_or_none(Analyzer, analyzer_pk, user)
-            if analyzer is None:
-                raise Analyzer.DoesNotExist
-
-        if agent_config_id:
-            agent_config_pk = from_global_id(agent_config_id)[1]
-            agent_config = BaseService.get_or_none(
-                AgentConfiguration,
-                agent_config_pk,
-                user,
-            )
-            if agent_config is None:
-                raise AgentConfiguration.DoesNotExist
-            if not agent_config.is_active:
-                return payload_cls(
-                    ok=False,
-                    message="The selected agent configuration is not active",
-                    obj=None,
-                )
-
-        resource = fieldset or analyzer or agent_config
-        if (run_on_all_corpuses and create_agent_inline) or (
-            resource is not None
-            and not action_access.can_use_resource(
-                user, resource, corpus.pk, global_action=run_on_all_corpuses
-            )
-        ):
-            return payload_cls(
-                ok=False,
-                message="Resource unavailable for this action scope.",
-                obj=None,
-            )
-
-        # Create inline agent if requested (wrapped in transaction with action creation)
-        if create_agent_inline:
-            # Validation above guarantees both are populated when reaching here,
-            # but use an explicit guard (not assert) so -O optimised builds are safe.
-            if inline_agent_name is None or inline_agent_instructions is None:
-                raise ValueError(
-                    "inline_agent_name and inline_agent_instructions are required "
-                    "when create_agent_inline=True"
-                )
-            with transaction.atomic():
-                agent_config = AgentConfiguration.objects.create(
-                    name=inline_agent_name,
-                    description=inline_agent_description
-                    or f"Moderator agent for {corpus.title}",
-                    system_instructions=inline_agent_instructions,
-                    available_tools=inline_agent_tools or [],
-                    permission_required_tools=[],
-                    badge_config={
-                        "icon": "shield",
-                        "color": "#6366f1",
-                        "label": "Moderator",
-                    },
-                    scope="CORPUS",
-                    corpus=corpus,
-                    creator=user,
-                    is_active=True,
-                    is_public=False,
-                )
-
-                set_permissions_for_obj_to_user(
-                    user,
-                    agent_config,
-                    [PermissionTypes.CRUD],
-                )
-
-                corpus_action = CorpusAction.objects.create(
-                    name=name or "Corpus Action",
-                    corpus=corpus,
-                    fieldset=fieldset,
-                    analyzer=analyzer,
-                    agent_config=agent_config,
-                    task_instructions=task_instructions or "",
-                    pre_authorized_tools=pre_authorized_tools or [],
-                    trigger=trigger,
-                    disabled=disabled,
-                    run_on_all_corpuses=run_on_all_corpuses,
-                    creator=user,
-                )
-
-                set_permissions_for_obj_to_user(
-                    user,
-                    corpus_action,
-                    [PermissionTypes.CRUD],
-                )
-
-                return payload_cls(
-                    ok=True,
-                    message="Successfully created corpus action with inline agent",
-                    obj=corpus_action,
-                )
-
-        # Standard path: Create the corpus action
-        corpus_action = CorpusAction.objects.create(
-            name=name or "Corpus Action",
-            corpus=corpus,
-            fieldset=fieldset,
-            analyzer=analyzer,
-            agent_config=agent_config,
-            task_instructions=task_instructions or "",
-            pre_authorized_tools=pre_authorized_tools or [],
+        result = CorpusActionService.create_action(
+            info.context.user,
+            from_global_id(corpus_id)[1],
             trigger=trigger,
+            name=name,
+            fieldset_pk=from_global_id(fieldset_id)[1] if fieldset_id else None,
+            analyzer_pk=from_global_id(analyzer_id)[1] if analyzer_id else None,
+            agent_config_pk=(
+                from_global_id(agent_config_id)[1] if agent_config_id else None
+            ),
+            new_agent=(
+                NewAgent(
+                    name=inline_agent_name or "",
+                    instructions=inline_agent_instructions or "",
+                    description=inline_agent_description or "",
+                    tools=inline_agent_tools or [],
+                )
+                if create_agent_inline
+                else None
+            ),
+            task_instructions=task_instructions,
+            pre_authorized_tools=pre_authorized_tools,
             disabled=disabled,
             run_on_all_corpuses=run_on_all_corpuses,
-            creator=user,
         )
-
-        set_permissions_for_obj_to_user(
-            user,
-            corpus_action,
-            [PermissionTypes.CRUD],
-        )
-
-        return payload_cls(
-            ok=True, message="Successfully created corpus action", obj=corpus_action
-        )
+        done = "Successfully created corpus action"
+        if create_agent_inline:
+            done += " with inline agent"
+        return payload_cls(ok=result.ok, message=result.error or done, obj=result.value)
 
     except AgentConfiguration.DoesNotExist:
         return payload_cls(
@@ -1625,135 +1126,31 @@ def _mutate_UpdateCorpusAction(
     from opencontractserver.agents.models import AgentConfiguration
 
     try:
-        user = info.context.user
-        action_pk = from_global_id(id)[1]
-
-        # Get the corpus action via service layer (IDOR-safe).
-        corpus_action = BaseService.get_or_none(CorpusAction, action_pk, user)
-        if corpus_action is None or BaseService.require_permission(
-            corpus_action.corpus, user, PermissionTypes.UPDATE
-        ):
-            raise CorpusAction.DoesNotExist
-
-        # Check if user is the creator
-        if not owns(user, corpus_action, PermissionTypes.UPDATE):
-            return payload_cls(
-                ok=False,
-                message="You can only update your own corpus actions",
-                obj=None,
-            )
-
-        global_action = (
-            corpus_action.run_on_all_corpuses
-            if run_on_all_corpuses is None
-            else run_on_all_corpuses
+        result = CorpusActionService.update_action(
+            info.context.user,
+            from_global_id(id)[1],
+            name=name,
+            trigger=trigger,
+            fieldset_pk=(
+                from_global_id(fieldset_id)[1] if fieldset_id is not None else None
+            ),
+            analyzer_pk=(
+                from_global_id(analyzer_id)[1] if analyzer_id is not None else None
+            ),
+            agent_config_pk=(
+                from_global_id(agent_config_id)[1]
+                if agent_config_id is not None
+                else None
+            ),
+            task_instructions=task_instructions,
+            pre_authorized_tools=pre_authorized_tools,
+            disabled=disabled,
+            run_on_all_corpuses=run_on_all_corpuses,
         )
-        if global_action and not administers(
-            user, corpus_action, PermissionTypes.UPDATE
-        ):
-            return payload_cls(
-                ok=False,
-                message="Only site administrators can configure actions for all corpuses.",
-                obj=None,
-            )
-
-        # Update simple fields if provided
-        if name is not None:
-            corpus_action.name = name
-
-        if trigger is not None:
-            corpus_action.trigger = trigger
-
-        if disabled is not None:
-            corpus_action.disabled = disabled
-
-        if run_on_all_corpuses is not None:
-            corpus_action.run_on_all_corpuses = run_on_all_corpuses
-
-        # Handle action type changes (fieldset, analyzer, or agent)
-        # If any of these are provided, clear the others and set the new one
-        if fieldset_id is not None:
-            fieldset_pk = from_global_id(fieldset_id)[1]
-            fieldset = BaseService.get_or_none(Fieldset, fieldset_pk, user)
-            if fieldset is None:
-                raise Fieldset.DoesNotExist
-            corpus_action.fieldset = fieldset
-            corpus_action.analyzer = None
-            corpus_action.agent_config = None
-            corpus_action.task_instructions = ""
-            corpus_action.pre_authorized_tools = []
-
-        elif analyzer_id is not None:
-            analyzer_pk = from_global_id(analyzer_id)[1]
-            analyzer = BaseService.get_or_none(Analyzer, analyzer_pk, user)
-            if analyzer is None:
-                raise Analyzer.DoesNotExist
-            corpus_action.analyzer = analyzer
-            corpus_action.fieldset = None
-            corpus_action.agent_config = None
-            corpus_action.task_instructions = ""
-            corpus_action.pre_authorized_tools = []
-
-        elif agent_config_id is not None:
-            agent_config_pk = from_global_id(agent_config_id)[1]
-            agent_config = BaseService.get_or_none(
-                AgentConfiguration,
-                agent_config_pk,
-                user,
-            )
-            if agent_config is None:
-                raise AgentConfiguration.DoesNotExist
-            if not agent_config.is_active:
-                return payload_cls(
-                    ok=False,
-                    message="The selected agent configuration is not active",
-                    obj=None,
-                )
-            if agent_config.pk != corpus_action.agent_config_id:
-                # The list was chosen for the tools of the previous agent.
-                corpus_action.pre_authorized_tools = []
-            corpus_action.agent_config = agent_config
-            corpus_action.fieldset = None
-            corpus_action.analyzer = None
-
-        # Reject task_instructions on non-agent actions early,
-        # before setting fields that model validation would later reject.
-        will_be_agent = corpus_action.is_agent_action or agent_config_id is not None
-        if not will_be_agent and task_instructions:
-            return payload_cls(
-                ok=False,
-                message="task_instructions can only be set on agent-based actions",
-                obj=None,
-            )
-
-        # Update agent-specific fields if this is (or is becoming) an agent action
-        if will_be_agent or task_instructions is not None:
-            if task_instructions is not None:
-                corpus_action.task_instructions = task_instructions
-            if pre_authorized_tools is not None:
-                corpus_action.pre_authorized_tools = pre_authorized_tools
-
-        # An action whose analyzer or agent became unavailable can still be
-        # switched off. Switching it on again takes the check.
-        if not corpus_action.disabled and not action_access.configuration_allowed(
-            corpus_action
-        ):
-            return payload_cls(
-                ok=False,
-                message="Resource unavailable for this action scope.",
-                obj=None,
-            )
-        corpus_action.save()
-
         return payload_cls(
-            ok=True, message="Successfully updated corpus action", obj=corpus_action
-        )
-
-    except CorpusAction.DoesNotExist:
-        return payload_cls(
-            ok=False,
-            message="Corpus action not found",
-            obj=None,
+            ok=result.ok,
+            message=result.error or "Successfully updated corpus action",
+            obj=result.value,
         )
 
     except AgentConfiguration.DoesNotExist:
@@ -1873,12 +1270,9 @@ def m_delete_corpus_action(
     ] = strawberry.UNSET,
 ) -> DeleteCorpusAction | None:
     require_authenticated(info)
-    user = info.context.user
-    action = BaseService.get_or_none(
-        CorpusAction, from_global_id(id)[1], user, PermissionTypes.DELETE
-    )
-    if action is None:
-        return DeleteCorpusAction(ok=False, message="Corpus action not found.")
+    found = CorpusActionService.for_deletion(info.context.user, from_global_id(id)[1])
+    if not found.ok:
+        return DeleteCorpusAction(ok=False, message=found.error)
     kwargs = strip_unset({"id": id})
     return drf_deletion(
         payload_cls=DeleteCorpusAction,
@@ -1897,93 +1291,23 @@ def _mutate_RunCorpusAction(
 
     Port of RunCorpusAction.mutate
     """
-    if not administers(
-        info.context.user,
-        CorpusAction,
-        PermissionTypes.UPDATE,
-        pk=from_global_id(corpus_action_id)[1],
-    ):
+    user, action_pk = info.context.user, from_global_id(corpus_action_id)[1]
+    if not CorpusActionService.runs_by_hand(user, action_pk):
         raise PermissionDenied()
 
     # @graphql_ratelimit on an inner ``mutate`` — see _mutate_SetCorpusVisibility.
     @graphql_ratelimit(rate=RateLimits.ADMIN_OPERATION)
-    def mutate(root, info, corpus_action_id: str, document_id: str):
-        from opencontractserver.corpuses.models import CorpusActionExecution
-        from opencontractserver.tasks.agent_tasks import run_agent_corpus_action
-        from opencontractserver.utils.ids import from_global_id
-
-        user = info.context.user
-
-        # Decode Relay global IDs to database PKs
-        _, action_pk = from_global_id(corpus_action_id)
-        _, doc_pk = from_global_id(document_id)
-
-        action = BaseService.get_or_none(CorpusAction, action_pk, user)
-        if (
-            action is None
-            or action.disabled
-            or not action_access.start_or_refuse(user, action)
-        ):
-            return payload_cls(ok=False, message="Corpus action not found.")
-
-        # Must be an agent action
-        if not action.is_agent_action:
-            return payload_cls(
-                ok=False,
-                message="Only agent-based actions can be manually triggered.",
-            )
-
-        # Validate document exists and belongs to the action's corpus
-        document = BaseService.get_or_none(
-            Document, doc_pk, user, wanted_for=PermissionTypes.CREATE
+    def mutate(root, info, document_id: str):
+        result = CorpusActionService.run_action(
+            user, action_pk, from_global_id(document_id)[1]
         )
-        if (
-            document is None
-            or not active_paths(action.corpus_id).filter(document=document).exists()
-        ):
-            return payload_cls(
-                ok=False,
-                message="Document is not in this action's corpus.",
-            )
-
-        # Create execution record
-        execution = CorpusActionExecution.objects.create(
-            corpus_action=action,
-            document=document,
-            corpus=action.corpus,
-            action_type=CorpusActionExecution.ActionType.AGENT,
-            status=CorpusActionExecution.Status.QUEUED,
-            trigger=action.trigger,
-            queued_at=timezone.now(),
-            creator=user,
-        )
-
-        # Dispatch Celery task after transaction commits (ATOMIC_REQUESTS
-        # wraps the entire request — dispatching inside the transaction
-        # causes Celery to look up the execution before it's visible).
-        transaction.on_commit(
-            lambda: run_agent_corpus_action.delay(
-                corpus_action_id=action.id,
-                document_id=document.id,
-                user_id=user.id,
-                execution_id=execution.id,
-                force=True,
-            )
-        )
-
-        # Refresh so Django TextChoices enums are properly stored as
-        # plain strings, which Graphene's enum serialization expects.
-        execution.refresh_from_db()
-
         return payload_cls(
-            ok=True,
-            message="Action queued successfully.",
-            obj=execution,
+            ok=result.ok,
+            message=result.error or "Action queued successfully.",
+            obj=result.value,
         )
 
-    return mutate(
-        root, info, corpus_action_id=corpus_action_id, document_id=document_id
-    )
+    return mutate(root, info, document_id=document_id)
 
 
 def m_run_corpus_action(
@@ -2088,52 +1412,16 @@ def _mutate_AddTemplateToCorpus(
     require_authenticated(info)
 
     try:
-        user = info.context.user
-        no_permission_msg = "You don't have permission to add templates to this corpus"
-        # Pre-guard both ``from_global_id`` decodes: a malformed base64
-        # corpus or template id raises before the helper is reached —
-        # return the same unified message rather than a leaked decode error.
-        try:
-            corpus_pk = from_global_id(corpus_id)[1]
-            template_pk = from_global_id(template_id)[1]
-        except Exception:
-            return payload_cls(ok=False, message=no_permission_msg, obj=None)
-
-        # Get corpus with visibility filter to prevent IDOR. ``None``
-        # collapses missing / hidden / no-CRUD into the same response.
-        corpus = BaseService.get_or_none(Corpus, corpus_pk, user, PermissionTypes.CRUD)
-        if corpus is None:
-            return payload_cls(
-                ok=False,
-                message=no_permission_msg,
-                obj=None,
-            )
-
-        # Get the template (templates are global, no user filter needed)
-        template = CorpusActionTemplate.objects.get(pk=template_pk, is_active=True)
-
-        # Shared install recipe (dedupe fast-path, savepoint-wrapped
-        # clone, IntegrityError race recovery, CRUD grant) — the same
-        # method the one-click intelligence setup uses, so the two
-        # install paths cannot drift.
-        from opencontractserver.corpuses.services import CorpusActionService
-
-        action, created = CorpusActionService.install_template(user, corpus, template)
-        if not created:
-            return payload_cls(
-                ok=False,
-                message="This template has already been added to the corpus",
-                obj=None,
-            )
-
-        return payload_cls(
-            ok=True,
-            message="Template added to corpus successfully",
-            obj=action,
+        result = CorpusActionService.add_template(
+            info.context.user,
+            from_global_id(corpus_id)[1],
+            from_global_id(template_id)[1],
         )
-
-    except CorpusActionTemplate.DoesNotExist:
-        return payload_cls(ok=False, message="Template not found or inactive", obj=None)
+        return payload_cls(
+            ok=result.ok,
+            message=result.error or "Template added to corpus successfully",
+            obj=result.value,
+        )
 
     except DatabaseError:
         logger.exception("Database error adding template to corpus")
@@ -2220,28 +1508,12 @@ def _mutate_ToggleCorpusMemory(payload_cls, root, info, corpus_id, enabled):
     # @graphql_ratelimit on an inner ``mutate`` — see _mutate_SetCorpusVisibility.
     @graphql_ratelimit(rate=RateLimits.WRITE_LIGHT)
     def mutate(root, info, corpus_id, enabled):
-        user = info.context.user
-        # IDOR protection: same response whether the pk is malformed,
-        # corpus doesn't exist, is hidden from the caller, or the caller has
-        # READ but no CRUD on it.
-        not_found_msg = "Corpus not found or you don't have permission to modify it."
-        # ``from_global_id`` can raise a bare ``Exception`` (via
-        # ``binascii.Error``) on malformed base64 input — narrower
-        # ``(ValueError, IndexError)`` would let those slip through as
-        # raw GraphQL ``errors``.  Mirrors the broader catch used at
-        # the other migrated ``from_global_id`` sites in this file.
-        try:
-            corpus_pk = from_global_id(corpus_id)[1]
-        except Exception:
-            return payload_cls(ok=False, message=not_found_msg, corpus=None)
-
-        corpus = BaseService.get_or_none(Corpus, corpus_pk, user, PermissionTypes.CRUD)
+        result = CorpusMemoryService.switch(
+            info.context.user, from_global_id(corpus_id)[1], on=enabled
+        )
+        corpus = result.value
         if corpus is None:
-            return payload_cls(ok=False, message=not_found_msg, corpus=None)
-
-        corpus.memory_enabled = enabled
-        corpus.save(update_fields=["memory_enabled", "modified"])
-
+            return payload_cls(ok=False, message=result.error, corpus=None)
         status = "enabled" if enabled else "disabled"
         return payload_cls(
             ok=True,

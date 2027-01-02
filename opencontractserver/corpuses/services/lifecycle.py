@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from django.db import IntegrityError, transaction
 from django.db.models import QuerySet
@@ -29,6 +29,7 @@ from opencontractserver.corpuses.services.visibility import CorpusVisibilityServ
 from opencontractserver.shared.services.authorization import corpuses as access
 from opencontractserver.shared.services.authorization import may, not_found
 from opencontractserver.shared.services.base import BaseService
+from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
@@ -45,7 +46,27 @@ class DocumentLifecycleService(BaseService):
     Listing the trash requires corpus READ and document READ, and emptying it
     covers the listed documents only. Soft-delete and permanent-delete require
     corpus DELETE; restore requires corpus UPDATE and document READ.
+
+    The methods that end in ``_by_id`` are for a person who names the rows. One that they
+    cannot read is missing.
     """
+
+    NOT_FOUND = "Document or corpus not found, or you do not have permission."
+    CORPUS_NOT_FOUND = "Corpus not found"
+
+    @classmethod
+    def _named(
+        cls, user: User, document_pk: Any, corpus_pk: Any, action: PermissionTypes
+    ) -> tuple[Document, Corpus] | None:
+        """Both, if ``user`` can read them. ``action`` is what the audit trail needs."""
+        from opencontractserver.corpuses.models import Corpus
+        from opencontractserver.documents.models import Document
+
+        document = cls.get_or_none(Document, document_pk, user, wanted_for=action)
+        if document is None:
+            return None
+        corpus = cls.get_or_none(Corpus, corpus_pk, user)
+        return None if corpus is None else (document, corpus)
 
     @classmethod
     def get_deleted_documents(
@@ -226,6 +247,33 @@ class DocumentLifecycleService(BaseService):
         return True, ""
 
     @classmethod
+    def restore_by_id(
+        cls, user: User, document_pk: Any, corpus_pk: Any
+    ) -> ServiceResult[Document]:
+        """``restore_document`` for a document in the trash of a corpus."""
+        from opencontractserver.documents.models import DocumentPath
+
+        named = cls._named(user, document_pk, corpus_pk, PermissionTypes.UPDATE)
+        if named is None:
+            return ServiceResult.failure(cls.NOT_FOUND)
+        document, corpus = named
+        trashed = (
+            DocumentPath.objects.filter(
+                document=document, corpus=corpus, is_deleted=True, is_current=True
+            )
+            .order_by("-created")
+            .first()
+        )
+        if trashed is None:
+            return ServiceResult.failure(
+                "Document is not currently in a deleted state in this corpus."
+            )
+        _, error = cls.restore_document(user=user, document_path=trashed)
+        if error:
+            return ServiceResult.failure(error)
+        return ServiceResult.success(document)
+
+    @classmethod
     def permanently_delete_document(
         cls,
         user: User,
@@ -268,6 +316,20 @@ class DocumentLifecycleService(BaseService):
 
         # Delegate to versioning module
         return permanently_delete_document(corpus, document, user)
+
+    @classmethod
+    def permanently_delete_by_id(
+        cls, user: User, document_pk: Any, corpus_pk: Any
+    ) -> ServiceResult[None]:
+        """``permanently_delete_document`` for a document in the trash of a corpus."""
+        named = cls._named(user, document_pk, corpus_pk, PermissionTypes.DELETE)
+        if named is None:
+            return ServiceResult.failure(cls.NOT_FOUND)
+        document, corpus = named
+        deleted, error = cls.permanently_delete_document(
+            user=user, document=document, corpus=corpus
+        )
+        return ServiceResult.success(None) if deleted else ServiceResult.failure(error)
 
     @classmethod
     def empty_trash(
@@ -328,6 +390,16 @@ class DocumentLifecycleService(BaseService):
                 "read them"
             )
         return deleted_count, message
+
+    @classmethod
+    def empty_trash_by_id(cls, user: User, corpus_pk: Any) -> tuple[int, str]:
+        """``empty_trash``, for a corpus by its ID."""
+        from opencontractserver.corpuses.models import Corpus
+
+        corpus = cls.get_or_none(Corpus, corpus_pk, user)
+        if corpus is None:
+            return 0, cls.CORPUS_NOT_FOUND
+        return cls.empty_trash(user=user, corpus=corpus)
 
     @classmethod
     def empty_corpus(
@@ -406,6 +478,16 @@ class DocumentLifecycleService(BaseService):
             user.id,
         )
         return trashed, ""
+
+    @classmethod
+    def empty_corpus_by_id(cls, user: User, corpus_pk: Any) -> tuple[int, str]:
+        """``empty_corpus``, for a corpus by its ID."""
+        from opencontractserver.corpuses.models import Corpus
+
+        corpus = cls.get_or_none(Corpus, corpus_pk, user)
+        if corpus is None:
+            return 0, cls.CORPUS_NOT_FOUND
+        return cls.empty_corpus(user=user, corpus=corpus)
 
     @classmethod
     def bulk_soft_delete_documents(

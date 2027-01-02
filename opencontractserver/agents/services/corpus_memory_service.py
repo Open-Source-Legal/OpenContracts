@@ -96,6 +96,20 @@ class CorpusMemoryService(BaseService):
         return can_change_memory(user, corpus)
 
     @classmethod
+    def switch(cls, user: Any, corpus_pk: Any, *, on: bool) -> ServiceResult[Corpus]:
+        """Have agents on a corpus remember what they learn, or not. It takes CRUD."""
+        from opencontractserver.corpuses.models import Corpus
+
+        corpus = cls.get_or_none(Corpus, corpus_pk, user, PermissionTypes.CRUD)
+        if corpus is None:
+            return ServiceResult.failure(
+                "Corpus not found or you don't have permission to modify it."
+            )
+        corpus.memory_enabled = on
+        corpus.save(update_fields=["memory_enabled", "modified"])
+        return ServiceResult.success(corpus)
+
+    @classmethod
     def get_memory(
         cls, user: Any, corpus_pk: Any, *, personal: bool
     ) -> CorpusMemory | None:

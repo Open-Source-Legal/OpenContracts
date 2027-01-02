@@ -41,7 +41,7 @@ class ForkLifecycleTests(TestCase):
 
     def fork(self):
         """Fork through the API and keep the task it queues."""
-        with patch("config.graphql.corpus_mutations.fork_corpus.si") as queued:
+        with patch("opencontractserver.tasks.fork_corpus.si") as queued:
             with self.captureOnCommitCallbacks(execute=True):
                 data = execute_as(
                     self.reader,

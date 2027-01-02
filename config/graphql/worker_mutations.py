@@ -44,8 +44,6 @@ from config.graphql.worker_types import (
     CorpusAccessTokenCreatedType,
     WorkerAccountType,
 )
-from opencontractserver.shared.services.authorization.roles import administers
-from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.worker_uploads.models import WorkerAccount
 from opencontractserver.worker_uploads.services import (
     CorpusAccessTokenService,
@@ -123,18 +121,21 @@ register_type(
 )
 
 
+def _refusal(error: str) -> Exception:
+    if error == WorkerAccountService.SUPERUSER_ONLY:
+        return PermissionDenied()
+    return GraphQLError(error)
+
+
 def _mutate_CreateWorkerAccount(payload_cls, root, info, name, description=""):
     """Port of CreateWorkerAccount.mutate"""
-    if not administers(info.context.user, WorkerAccount, PermissionTypes.CREATE):
-        raise PermissionDenied()
-
     result = WorkerAccountService.create_worker_account(
         info.context.user,
         name=name,
         description=description,
     )
     if not result.ok:
-        raise GraphQLError(result.error)
+        raise _refusal(result.error)
 
     # ``result.ok`` invariant: success carries a non-None value. ``cast``
     # narrows the type for mypy without relying on ``assert`` (which is
@@ -163,18 +164,13 @@ def m_create_worker_account(
 
 def _mutate_DeactivateWorkerAccount(payload_cls, root, info, worker_account_id):
     """Port of DeactivateWorkerAccount.mutate"""
-    if not administers(
-        info.context.user, WorkerAccount, PermissionTypes.UPDATE, pk=worker_account_id
-    ):
-        raise PermissionDenied()
-
     result = WorkerAccountService.set_active(
         info.context.user,
         worker_account_id,
         active=False,
     )
     if not result.ok:
-        raise GraphQLError(result.error)
+        raise _refusal(result.error)
     return payload_cls(ok=True)
 
 
@@ -192,18 +188,13 @@ def m_deactivate_worker_account(
 
 def _mutate_ReactivateWorkerAccount(payload_cls, root, info, worker_account_id):
     """Port of ReactivateWorkerAccount.mutate"""
-    if not administers(
-        info.context.user, WorkerAccount, PermissionTypes.UPDATE, pk=worker_account_id
-    ):
-        raise PermissionDenied()
-
     result = WorkerAccountService.set_active(
         info.context.user,
         worker_account_id,
         active=True,
     )
     if not result.ok:
-        raise GraphQLError(result.error)
+        raise _refusal(result.error)
     return payload_cls(ok=True)
 
 

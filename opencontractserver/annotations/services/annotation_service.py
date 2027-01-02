@@ -1,8 +1,11 @@
-"""Annotation queries with inherited parent rights and independent source privacy."""
+"""Annotations: queries with inherited parent rights and independent source privacy, and
+where somebody may add or delete one.
+"""
 
 from collections.abc import Iterable
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
+from django.db import transaction
 from django.db.models import (
     Count,
     OuterRef,
@@ -15,6 +18,10 @@ from django.db.models import (
 
 from opencontractserver.constants.annotations import (
     ANNOTATION_TEXT_SEARCH_DEFAULT_LIMIT,
+    OC_URL_LABEL,
+    OC_URL_LABEL_COLOR,
+    OC_URL_LABEL_DESCRIPTION,
+    OC_URL_LABEL_ICON,
 )
 from opencontractserver.shared.QuerySets import is_live
 from opencontractserver.shared.services import BaseService
@@ -25,16 +32,28 @@ from opencontractserver.shared.services.authorization.annotation_rights import (
 )
 from opencontractserver.shared.services.authorization.annotations import (
     corpus_rows,
+    creation_parents,
     document_rows,
     on_documents,
     rows_in_corpus,
 )
 from opencontractserver.shared.services.authorization.checked import checked
 from opencontractserver.shared.services.authorization.corpuses import reachable_paths
+from opencontractserver.shared.services.authorization.labels import (
+    can_ensure_label,
+    can_use_label,
+)
 from opencontractserver.shared.services.authorization.sources import (
     extract_annotation_ids,
 )
 from opencontractserver.shared.services.authorization.standard import readable
+from opencontractserver.shared.services.conventions import ServiceResult
+from opencontractserver.types.enums import PermissionTypes
+
+if TYPE_CHECKING:
+    from opencontractserver.annotations.models import Annotation
+    from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.documents.models import Document
 
 
 class AnnotationService(BaseService):
@@ -48,9 +67,125 @@ class AnnotationService(BaseService):
     - Structural annotations always have READ permission if document is readable
     """
 
+    NOT_FOUND = "Annotation not found or you do not have permission to access it"
+    PLACE_NOT_FOUND = (
+        "Document or corpus not found, or you do not have permission to annotate it."
+    )
+
     _compute_effective_permissions = staticmethod(parent_rights)
     _get_document_for_request = staticmethod(document_for_request)
     _get_corpus_for_request = staticmethod(corpus_for_request)
+
+    @classmethod
+    def place_for(
+        cls,
+        user: Any,
+        corpus_pk: Any,
+        document_pk: Any,
+        *,
+        label_pk: Any = None,
+        to_ensure: tuple[str, str] | None = None,
+    ) -> "tuple[Document, Corpus] | None":
+        """The document and the corpus, if ``user`` may add something there with a label.
+
+        It takes what ``creation_parents`` asks for, and a label that ``user`` can read or
+        that the corpus has in its set. ``to_ensure`` is the text and the type of one that
+        the corpus gets if it is missing. Then ``user`` has to be able to add it.
+        """
+        parents = creation_parents(user, corpus_pk, document_pk)
+        if parents is None:
+            return None
+        corpus = parents[1]
+        if to_ensure is None:
+            has_label = can_use_label(user, corpus, label_pk)
+        else:
+            has_label = can_ensure_label(user, corpus, *to_ensure)
+        return parents if has_label else None
+
+    @classmethod
+    def create(
+        cls,
+        user: Any,
+        *,
+        corpus_pk: Any,
+        document_pk: Any,
+        label_pk: Any,
+        **fields: Any,
+    ) -> "ServiceResult[Annotation]":
+        """Annotate a document in a corpus (``place_for``). ``fields`` are the others."""
+        from opencontractserver.annotations.models import Annotation
+
+        place = cls.place_for(user, corpus_pk, document_pk, label_pk=label_pk)
+        if place is None:
+            return ServiceResult.failure(cls.PLACE_NOT_FOUND)
+        document, corpus = place
+        annotation = Annotation.objects.create(
+            corpus_id=corpus.pk,
+            document_id=document.pk,
+            annotation_label_id=label_pk,
+            creator=user,
+            **fields,
+        )
+        return ServiceResult.success(annotation)
+
+    @classmethod
+    def create_link(
+        cls,
+        user: Any,
+        *,
+        corpus_pk: Any,
+        document_pk: Any,
+        annotation_type: str,
+        link_url: str,
+        **fields: Any,
+    ) -> "ServiceResult[Annotation]":
+        """Make a passage a link to ``link_url``.
+
+        PDF and text documents each have a label of their own for that, because
+        ``annotation_type`` is the type of the label as well.
+        """
+        from opencontractserver.annotations.models import Annotation
+
+        place = cls.place_for(
+            user, corpus_pk, document_pk, to_ensure=(OC_URL_LABEL, annotation_type)
+        )
+        if place is None:
+            return ServiceResult.failure(cls.PLACE_NOT_FOUND)
+        document, corpus = place
+        with transaction.atomic():
+            label = corpus.ensure_label_and_labelset(
+                label_text=OC_URL_LABEL,
+                creator_id=user.pk,
+                label_type=annotation_type,
+                color=OC_URL_LABEL_COLOR,
+                icon=OC_URL_LABEL_ICON,
+                description=OC_URL_LABEL_DESCRIPTION,
+            )
+            annotation = Annotation.objects.create(
+                corpus_id=corpus.pk,
+                document_id=document.pk,
+                annotation_label_id=label.pk,
+                creator=user,
+                annotation_type=annotation_type,
+                link_url=link_url,
+                **fields,
+            )
+        return ServiceResult.success(annotation)
+
+    @classmethod
+    def delete(cls, user: Any, annotation_pk: Any) -> ServiceResult[None]:
+        """Delete an annotation, unless something that has to stay would go with it."""
+        from opencontractserver.annotations.models import Annotation
+
+        annotation = cls.get_or_none(
+            Annotation, annotation_pk, user, PermissionTypes.DELETE
+        )
+        if annotation is None:
+            return ServiceResult.failure(cls.NOT_FOUND)
+        if kept := cls.require_deletable(annotation, user):
+            return ServiceResult.failure(kept)
+        annotation.delete()
+        return ServiceResult.success(None)
 
     @staticmethod
     def _is_filed_in(document_id: int, corpus_id: int, *, current: bool) -> bool:

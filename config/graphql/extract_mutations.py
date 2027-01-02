@@ -32,7 +32,6 @@ from typing import Annotated
 
 import strawberry
 from django.conf import settings
-from django.db import transaction
 
 from config.graphql._util import strip_unset
 from config.graphql.core.auth import require_authenticated
@@ -43,157 +42,12 @@ from config.graphql.core.relay import (
 from config.graphql.core.scalars import GenericScalar
 from config.graphql.ratelimits import RateLimited
 from config.telemetry import record_event
-from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
-from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
-from opencontractserver.extracts.services import ExtractService
-from opencontractserver.shared.services.authorization import went_without
-from opencontractserver.shared.services.authorization.corpuses import (
-    covered_documents,
-)
-from opencontractserver.shared.services.authorization.sources import (
-    extract_details,
-)
-from opencontractserver.shared.services.base import BaseService
-from opencontractserver.types.enums import PermissionTypes
-from opencontractserver.utils.celery_tasks import get_extract_task_by_name
+from opencontractserver.extracts.models import Datacell, Extract
+from opencontractserver.extracts.services import ExtractService, MetadataService
 from opencontractserver.utils.ids import from_global_id
-from opencontractserver.utils.permissioning import (
-    set_permissions_for_obj_to_user,
-)
 
 logger = logging.getLogger(__name__)
-
-
-def _metadata_column(column_id: str, user) -> Column | None:
-    """A field of the metadata schema of a corpus that ``user`` can read.
-
-    ``None`` for any other column too, so the caller has one answer for all of them.
-    """
-    columns = BaseService.filter_visible(Column, user).filter(
-        fieldset__corpus__isnull=False
-    )
-    return BaseService.find(
-        columns.select_related("fieldset__corpus"),
-        from_global_id(column_id)[1],
-        user,
-    )
-
-
-# ---------------------------------------------------------------------------
-# Iteration support — CreateExtractIteration
-# ---------------------------------------------------------------------------
-
-# Iteration axes. Kept as a small Enum so the frontend can render dedicated
-# affordances per axis without leaking field-level details into UI logic.
-EXTRACT_ITERATION_AXES = ("MODEL", "DOCUMENT_VERSIONS", "FIELDSET")
-
-
-def _extract_task(task_name: str, user) -> str:
-    """A registered extract task, or the name a column the user can read has.
-
-    Clients send a column's own name back when they edit or copy it. A name
-    whose task is gone is safe to keep: only registered tasks are ever run.
-    """
-    if (
-        get_extract_task_by_name(task_name) is None
-        and not Column.objects.filter(
-            fieldset__in=BaseService.filter_visible(Fieldset, user), task_name=task_name
-        ).exists()
-    ):
-        raise ValueError(f"{task_name} is not one of the registered extract tasks.")
-    return task_name
-
-
-@transaction.atomic
-def _clone_fieldset_for_iteration(
-    source_fieldset: Fieldset,
-    user,
-    column_overrides: dict | None = None,
-) -> Fieldset:
-    """Deep-clone a fieldset and its columns for a FIELDSET-axis iteration.
-
-    ``column_overrides`` maps source-column global ids to a dict of fields
-    to override on the cloned column (e.g. updated query/instructions/output_type).
-
-    The copy is the user's own, so it leaves out what a wall keeps them from reading.
-    """
-    new_fieldset = Fieldset.objects.create(
-        name=f"{source_fieldset.name} (iteration)",
-        description=source_fieldset.description,
-        creator=user,
-    )
-    set_permissions_for_obj_to_user(
-        user, new_fieldset, [PermissionTypes.CRUD], is_new=True
-    )
-
-    overrides_by_pk: dict = {}
-    if column_overrides:
-        for gid, payload in column_overrides.items():
-            try:
-                overrides_by_pk[int(from_global_id(gid)[1])] = payload or {}
-            except Exception:
-                # Silently skip bad ids; the iteration should still proceed
-                # with un-overridden clones rather than 500.
-                continue
-
-    shown = BaseService.filter_visible(Column, user)
-    for column in shown.filter(fieldset=source_fieldset).order_by("pk"):
-        overrides = overrides_by_pk.get(column.pk, {})
-        clone = Column.objects.create(
-            fieldset=new_fieldset,
-            name=overrides.get("name", column.name),
-            query=overrides.get("query", column.query),
-            match_text=overrides.get("match_text", column.match_text),
-            must_contain_text=overrides.get(
-                "must_contain_text", column.must_contain_text
-            ),
-            output_type=overrides.get("output_type", column.output_type),
-            limit_to_label=overrides.get("limit_to_label", column.limit_to_label),
-            instructions=overrides.get("instructions", column.instructions),
-            extract_is_list=overrides.get("extract_is_list", column.extract_is_list),
-            task_name=(
-                _extract_task(overrides["task_name"], user)
-                if "task_name" in overrides
-                else column.task_name
-            ),
-            data_type=column.data_type,
-            validation_config=column.validation_config,
-            is_manual_entry=column.is_manual_entry,
-            default_value=column.default_value,
-            help_text=column.help_text,
-            display_order=column.display_order,
-            creator=user,
-        )
-        set_permissions_for_obj_to_user(
-            user, clone, [PermissionTypes.CRUD], is_new=True
-        )
-    return new_fieldset
-
-
-def _resolve_iteration_documents(source_extract: Extract, axis: str):
-    """Pick the document set for a new iteration.
-
-    - DOCUMENT_VERSIONS: re-resolve every doc in the parent to the *current*
-      Document in its ``version_tree_id`` so the iteration runs against the
-      latest content.
-    - All other axes: keep the parent's exact pinned Document PKs so the
-      diff is apples-to-apples.
-    """
-    parent_docs = list(source_extract.documents.all())
-    if axis != "DOCUMENT_VERSIONS":
-        return parent_docs
-
-    tree_ids = [d.version_tree_id for d in parent_docs if d.version_tree_id]
-    if not tree_ids:
-        return parent_docs
-    current_by_tree = {
-        d.version_tree_id: d
-        for d in Document.objects.filter(version_tree_id__in=tree_ids, is_current=True)
-    }
-    # Fall back to the original Document if no current row exists for a tree
-    # (e.g. soft-deleted) so the iteration set always matches the parent shape.
-    return [current_by_tree.get(d.version_tree_id, d) for d in parent_docs]
 
 
 @strawberry.type(name="CreateFieldset")
@@ -479,17 +333,8 @@ def _mutate_CreateFieldset(payload_cls, root, info, name, description):
     # match core.auth's ``(root, info, ...)`` calling convention.
     require_authenticated(info)
 
-    fieldset = Fieldset(
-        name=name,
-        description=description,
-        creator=info.context.user,
-    )
-    fieldset.save()
-    set_permissions_for_obj_to_user(
-        info.context.user,
-        fieldset,
-        [PermissionTypes.CRUD],
-        is_new=True,
+    fieldset = ExtractService.create_fieldset(
+        info.context.user, name=name, description=description
     )
 
     record_event(
@@ -522,23 +367,16 @@ def _mutate_UpdateFieldset(payload_cls, root, info, id, name=None, description=N
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateFieldset.
     require_authenticated(info)
 
-    # Unified message blocks IDOR enumeration: same response whether the
-    # fieldset does not exist or the caller lacks UPDATE permission.
-    not_found_msg = "Fieldset not found or you do not have permission to update it."
-
     try:
-        user = info.context.user
-        fieldset = ExtractService.editable_fieldset(user, from_global_id(id)[1])
-        if fieldset is None:
-            return payload_cls(ok=False, message=not_found_msg)
-
-        if name is not None:
-            fieldset.name = name
-        if description is not None:
-            fieldset.description = description
-        fieldset.save()
-
-        return payload_cls(ok=True, message="SUCCESS!", obj=fieldset)
+        result = ExtractService.update_fieldset(
+            info.context.user,
+            from_global_id(id)[1],
+            name=name,
+            description=description,
+        )
+        if result.value is None:
+            return payload_cls(ok=False, message=result.error)
+        return payload_cls(ok=True, message="SUCCESS!", obj=result.value)
 
     except Exception:
         logger.exception("Error updating fieldset")
@@ -582,38 +420,22 @@ def _mutate_CreateColumn(
     if {query, match_text} == {None}:
         raise ValueError("One of `query` or `match_text` must be provided.")
 
-    fieldset = ExtractService.editable_fieldset(
-        info.context.user, from_global_id(fieldset_id)[1]
-    )
-    if fieldset is None:
-        return payload_cls(
-            ok=False, message="Fieldset not found or access denied.", obj=None
-        )
-    column = Column(
+    result = ExtractService.create_column(
+        info.context.user,
+        from_global_id(fieldset_id)[1],
         name=name,
-        fieldset=fieldset,
         query=query,
         match_text=match_text,
         output_type=output_type,
         limit_to_label=limit_to_label,
         instructions=instructions,
         must_contain_text=must_contain_text,
-        **(
-            {"task_name": _extract_task(task_name, info.context.user)}
-            if task_name is not None
-            else {}
-        ),
+        task_name=task_name,
         extract_is_list=extract_is_list if extract_is_list is not None else False,
-        creator=info.context.user,
     )
-    column.save()
-    set_permissions_for_obj_to_user(
-        info.context.user,
-        column,
-        [PermissionTypes.CRUD],
-        is_new=True,
+    return payload_cls(
+        ok=result.ok, message=result.error or "SUCCESS!", obj=result.value
     )
-    return payload_cls(ok=True, message="SUCCESS!", obj=column)
 
 
 def m_create_column(
@@ -690,37 +512,19 @@ def _mutate_UpdateColumnMutation(
     obj = None
 
     try:
-        pk = from_global_id(id)[1]
-        obj = ExtractService.editable_column(info.context.user, pk)
-
-        if task_name is not None:
-            obj.task_name = _extract_task(task_name, info.context.user)
-
-        if name is not None:
-            obj.name = name
-
-        if query is not None:
-            obj.query = query
-
-        if match_text is not None:
-            obj.match_text = match_text
-
-        if output_type is not None:
-            obj.output_type = output_type
-
-        if limit_to_label is not None:
-            obj.limit_to_label = limit_to_label
-
-        if instructions is not None:
-            obj.instructions = instructions
-
-        if extract_is_list is not None:
-            obj.extract_is_list = extract_is_list
-
-        if must_contain_text is not None:
-            obj.must_contain_text = must_contain_text
-
-        obj.save()
+        obj = ExtractService.update_column(
+            info.context.user,
+            from_global_id(id)[1],
+            task_name=task_name,
+            name=name,
+            query=query,
+            match_text=match_text,
+            output_type=output_type,
+            limit_to_label=limit_to_label,
+            instructions=instructions,
+            extract_is_list=extract_is_list,
+            must_contain_text=must_contain_text,
+        )
         message = "SUCCESS!"
         ok = True
 
@@ -838,20 +642,14 @@ def _mutate_CreateExtract(
         if fieldset_name is None:
             fieldset_name = f"{name} Fieldset"
 
-        fieldset = Fieldset.objects.create(
+        fieldset = ExtractService.create_fieldset(
+            info.context.user,
             name=fieldset_name,
             description=(
                 fieldset_description
                 if fieldset_description is not None
                 else f"Autogenerated {fieldset_name}"
             ),
-            creator=info.context.user,
-        )
-        set_permissions_for_obj_to_user(
-            info.context.user,
-            fieldset,
-            [PermissionTypes.CRUD],
-            is_new=True,
         )
 
     extract = ExtractService.create(
@@ -889,6 +687,20 @@ def m_create_extract(
     return _mutate_CreateExtract(CreateExtract, None, info, **kwargs)
 
 
+def _by_column_pk(overrides):
+    """``overrides`` by the primary key of a column. A bad ID is left out: the iteration
+    should still proceed with a plain copy of that column."""
+    if not isinstance(overrides, dict):
+        return overrides
+    by_pk = {}
+    for global_id, changes in overrides.items():
+        try:
+            by_pk[int(from_global_id(global_id)[1])] = changes
+        except ValueError:
+            continue
+    return by_pk
+
+
 def _mutate_CreateExtractIteration(
     payload_cls,
     root,
@@ -909,71 +721,17 @@ def _mutate_CreateExtractIteration(
 
     user = info.context.user
 
-    if axis not in EXTRACT_ITERATION_AXES:
-        return payload_cls(
-            ok=False,
-            message=(f"axis must be one of {', '.join(EXTRACT_ITERATION_AXES)}"),
-        )
-
-    # Unified message blocks IDOR enumeration: same response whether the
-    # source extract doesn't exist or the caller lacks READ permission.
-    source_not_found_msg = (
-        "Source extract not found or you don't have permission to read it."
-    )
-
-    try:
-        source_pk = int(from_global_id(source_extract_id)[1])
-    except (TypeError, ValueError):
-        return payload_cls(ok=False, message=source_not_found_msg)
-
-    sources = extract_details(user).select_related("fieldset", "corpus")
-    source = BaseService.find(sources, source_pk, user)
-    if source and not BaseService.is_readable(Fieldset, source.fieldset_id, user):
-        source = None
-    if source and source.corpus_id:
-        if ExtractService.corpus_to_run_in(user, source.corpus_id) is None:
-            source = None
-    if source is None:
-        went_without(user, Extract, [source_pk])
-        return payload_cls(ok=False, message=source_not_found_msg)
-
-    # Pick a fieldset based on axis: clone for FIELDSET, share otherwise.
-    # Shared fieldsets are the right call for MODEL/DOC drift testing
-    # because we want the column definitions to stay byte-identical.
-    if axis == "FIELDSET":
-        new_fieldset = _clone_fieldset_for_iteration(
-            source.fieldset,
-            user,
-            column_overrides=column_overrides,
-        )
-    else:
-        new_fieldset = source.fieldset
-
-    # Compute a default name as "<source> (iteration N)" where N counts
-    # existing siblings + the source itself, so users can't easily
-    # collide names by repeated forking.
-    if not name:
-        sibling_count = extract_details(user).filter(parent_extract=source).count()
-        name = f"{source.name} (iteration {sibling_count + 1})"
-
-    # Inherit parent model_config when caller didn't supply one. We deep-
-    # copy via dict() so subsequent edits to the parent don't leak in.
-    effective_model_config = (
-        dict(model_config)
-        if model_config is not None
-        else dict(source.model_config or {})
-    )
-
-    new_extract = ExtractService.create(
+    result = ExtractService.iterate(
         user,
+        from_global_id(source_extract_id)[1],
+        axis,
         name=name,
-        corpus=source.corpus,
-        fieldset=new_fieldset,
-        document_ids=[d.pk for d in _resolve_iteration_documents(source, axis)],
+        model_config=model_config,
+        column_overrides=_by_column_pk(column_overrides),
         start=bool(auto_start),
-        parent_extract=source,
-        model_config=effective_model_config,
     )
+    if not result.ok:
+        return payload_cls(ok=False, message=result.error)
 
     record_event(
         "extract_iteration_created",
@@ -985,7 +743,7 @@ def _mutate_CreateExtractIteration(
         },
     )
 
-    return payload_cls(ok=True, message="Iteration created.", obj=new_extract)
+    return payload_cls(ok=True, message="Iteration created.", obj=result.value)
 
 
 def m_create_extract_iteration(
@@ -1091,7 +849,6 @@ def m_delete_extract(
     )
 
 
-@transaction.atomic
 def _mutate_UpdateExtractMutation(
     payload_cls,
     root,
@@ -1109,86 +866,19 @@ def _mutate_UpdateExtractMutation(
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateFieldset.
     require_authenticated(info)
 
-    user = info.context.user
-
-    # Unified message blocks IDOR enumeration: same response whether the
-    # extract doesn't exist or the caller lacks UPDATE permission.
-    extract_not_found_msg = (
-        "Extract not found or you don't have permission to update it."
+    result = ExtractService.update(
+        info.context.user,
+        from_global_id(id)[1],
+        name=title,
+        error=error,
+        corpus_pk=None if corpus_id is None else from_global_id(corpus_id)[1],
+        fieldset_pk=None if fieldset_id is None else from_global_id(fieldset_id)[1],
     )
-
-    try:
-        extract_pk = from_global_id(id)[1]
-    except Exception:
-        return payload_cls(ok=False, message=extract_not_found_msg, obj=None)
-
-    # The corpus and the fieldset have to go together when they are saved.
-    extract = ExtractService.lock_editable(user, extract_pk)
-    if extract is None:
-        return payload_cls(ok=False, message=extract_not_found_msg, obj=None)
-
-    if title is not None:
-        extract.name = title
-
-    if error is not None:
-        extract.error = error
-
-    if corpus_id is not None:
-        try:
-            corpus_pk = from_global_id(corpus_id)[1]
-        except Exception:
-            return payload_cls(
-                ok=False,
-                message="Corpus not found or you don't have permission to use it.",
-                obj=None,
-            )
-        corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
-        if corpus is None:
-            return payload_cls(
-                ok=False,
-                message="Corpus not found or you don't have permission to use it.",
-                obj=None,
-            )
-        documents = extract.documents.all()
-        if (
-            ExtractService.filter_documents_in_scope(user, corpus, documents).count()
-            != documents.count()
-        ):
-            return payload_cls(
-                ok=False,
-                message="Some of this extract's documents are not in that corpus.",
-                obj=None,
-            )
-        extract.corpus = corpus
-
-    if fieldset_id is not None or corpus_id is not None:
-        try:
-            fieldset_pk = (
-                from_global_id(fieldset_id)[1]
-                if fieldset_id is not None
-                else extract.fieldset_id
-            )
-        except Exception:
-            return payload_cls(
-                ok=False,
-                message=("Fieldset not found or you don't have permission to use it."),
-                obj=None,
-            )
-        fieldset = BaseService.get_or_none(Fieldset, fieldset_pk, user)
-        if fieldset is None or (
-            fieldset.corpus_id and fieldset.corpus_id != extract.corpus_id
-        ):
-            return payload_cls(
-                ok=False,
-                message=("Fieldset not found or you don't have permission to use it."),
-                obj=None,
-            )
-        extract.fieldset = fieldset
-
-    extract.save()
-    extract.refresh_from_db()
-
-    return payload_cls(ok=True, message="Extract updated successfully.", obj=extract)
+    return payload_cls(
+        ok=result.ok,
+        message=result.error or "Extract updated successfully.",
+        obj=result.value,
+    )
 
 
 def m_update_extract(
@@ -1234,15 +924,6 @@ def m_update_extract(
     return _mutate_UpdateExtractMutation(UpdateExtractMutation, None, info, **kwargs)
 
 
-def _log_left_out(user, extract, document_ids, action):
-    """An extract takes READ on the document itself, also from readers of its corpus."""
-    went_without(user, Document, document_ids)
-    covered = covered_documents(user, extract.corpus_id)
-    if action == PermissionTypes.UPDATE:  # What is not in it cannot be taken out.
-        covered = covered.filter(pk__in=extract.documents.values("pk"))
-    went_without(user, Document, document_ids, action, among=covered)
-
-
 def _mutate_AddDocumentsToExtract(payload_cls, root, info, extract_id, document_ids):
     """PORT: /home/user/venv-oc/lib/python3.11/site-packages/graphql_jwt/decorators.py:1121
 
@@ -1255,24 +936,10 @@ def _mutate_AddDocumentsToExtract(payload_cls, root, info, extract_id, document_
     doc_objs: list[Document] = []
 
     try:
-        user = info.context.user
-
-        extract_pk = from_global_id(extract_id)[1]
-        doc_pks = list(
-            map(lambda graphene_id: from_global_id(graphene_id)[1], document_ids)
+        doc_pks = [from_global_id(document_id)[1] for document_id in document_ids]
+        doc_objs = ExtractService.add_documents(
+            info.context.user, from_global_id(extract_id)[1], doc_pks
         )
-        requested = Document.objects.filter(pk__in=doc_pks)
-        with transaction.atomic():
-            extract = ExtractService.editable_for_documents(user, extract_pk)
-            doc_objs = list(
-                ExtractService.filter_documents_in_scope(
-                    user, extract.corpus, requested
-                )
-            )
-            extract.documents.add(*doc_objs)
-        left_out = {int(pk) for pk in doc_pks} - {doc.pk for doc in doc_objs}
-        _log_left_out(user, extract, left_out, PermissionTypes.CREATE)
-
         ok = True
         skipped = len(set(doc_pks)) - len(doc_objs)
         message = (
@@ -1319,21 +986,10 @@ def _mutate_RemoveDocumentsFromExtract(
     require_authenticated(info)
 
     try:
-        user = info.context.user
-        extract_pk = from_global_id(extract_id)[1]
         requested = {int(from_global_id(gid)[1]): gid for gid in document_ids_to_remove}
-        with transaction.atomic():
-            extract = ExtractService.editable_for_documents(user, extract_pk)
-            documents = list(
-                ExtractService.filter_documents_in_scope(
-                    user,
-                    extract.corpus,
-                    extract.documents.filter(pk__in=requested),
-                )
-            )
-            extract.documents.remove(*documents)
-        left_out = requested.keys() - {doc.pk for doc in documents}
-        _log_left_out(user, extract, left_out, PermissionTypes.UPDATE)
+        documents = ExtractService.remove_documents(
+            info.context.user, from_global_id(extract_id)[1], requested
+        )
         return payload_cls(
             ok=True,
             message="Success",
@@ -1383,10 +1039,7 @@ def _mutate_ApproveDatacell(payload_cls, root, info, datacell_id):
 
     try:
         pk = from_global_id(datacell_id)[1]
-        obj = ExtractService.editable_datacell(info.context.user, pk)
-        obj.approved_by = info.context.user
-        obj.rejected_by = None
-        obj.save(update_fields=["approved_by", "rejected_by", "modified"])
+        obj = ExtractService.approve_datacell(info.context.user, pk)
 
     except Datacell.DoesNotExist:
         ok = False
@@ -1425,10 +1078,7 @@ def _mutate_RejectDatacell(payload_cls, root, info, datacell_id):
 
     try:
         pk = from_global_id(datacell_id)[1]
-        obj = ExtractService.editable_datacell(info.context.user, pk)
-        obj.rejected_by = info.context.user
-        obj.approved_by = None
-        obj.save(update_fields=["approved_by", "rejected_by", "modified"])
+        obj = ExtractService.reject_datacell(info.context.user, pk)
 
     except Datacell.DoesNotExist:
         ok = False
@@ -1465,9 +1115,7 @@ def _mutate_EditDatacell(payload_cls, root, info, datacell_id, edited_data):
 
     try:
         pk = from_global_id(datacell_id)[1]
-        obj = ExtractService.editable_datacell(info.context.user, pk)
-        obj.corrected_data = edited_data
-        obj.save(update_fields=["corrected_data", "modified"])
+        obj = ExtractService.correct_datacell(info.context.user, pk, edited_data)
 
     except Datacell.DoesNotExist:
         ok = False
@@ -1552,93 +1200,26 @@ def _mutate_CreateMetadataColumn(
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateFieldset.
     require_authenticated(info)
 
-    # Unified message blocks IDOR enumeration: same response whether the
-    # corpus does not exist or the caller lacks UPDATE permission.
-    not_found_msg = "Corpus not found or you do not have permission to update it."
-
     try:
-        user = info.context.user
-        corpus = BaseService.get_or_none(
-            Corpus, from_global_id(corpus_id)[1], user, PermissionTypes.UPDATE
-        )
-        if corpus is None:
-            return payload_cls(ok=False, message=not_found_msg)
-
-        # Get or create metadata fieldset for corpus
-        if not hasattr(corpus, "metadata_schema") or corpus.metadata_schema is None:
-            fieldset = Fieldset.objects.create(
-                name=f"{corpus.title} Metadata",
-                description=f"Metadata schema for {corpus.title}",
-                corpus=corpus,
-                creator=user,
-            )
-            set_permissions_for_obj_to_user(
-                user,
-                fieldset,
-                [PermissionTypes.CRUD],
-                is_new=True,
-            )
-        else:
-            fieldset = corpus.metadata_schema
-
-        # Validate data type
-        valid_types = [
-            "STRING",
-            "TEXT",
-            "BOOLEAN",
-            "INTEGER",
-            "FLOAT",
-            "DATE",
-            "DATETIME",
-            "URL",
-            "EMAIL",
-            "CHOICE",
-            "MULTI_CHOICE",
-            "JSON",
-        ]
-        if data_type not in valid_types:
-            return payload_cls(
-                ok=False,
-                message=f"Invalid data type. Must be one of: {', '.join(valid_types)}",
-            )
-
-        # Validate choice fields
-        if data_type in ["CHOICE", "MULTI_CHOICE"]:
-            if not validation_config or "choices" not in validation_config:
-                return payload_cls(
-                    ok=False,
-                    message="Choice fields require 'choices' in validation_config",
-                )
-
-        # Create column
-        column = Column.objects.create(
-            fieldset=fieldset,
+        result = MetadataService.create_column(
+            info.context.user,
+            from_global_id(corpus_id)[1],
             name=name,
             data_type=data_type,
-            validation_config=validation_config or {},
+            validation_config=validation_config,
             default_value=default_value,
-            help_text=help_text or "",
+            help_text=help_text,
             display_order=display_order,
-            is_manual_entry=True,
-            output_type=data_type.lower(),  # For compatibility
-            creator=user,
         )
-
-        set_permissions_for_obj_to_user(
-            user,
-            column,
-            [PermissionTypes.CRUD],
-            is_new=True,
-        )
-
         return payload_cls(
-            ok=True, message="Metadata field created successfully", obj=column
+            ok=result.ok,
+            message=result.error or "Metadata field created successfully",
+            obj=result.value,
         )
 
     except Exception:
         # Don't surface ORM/constraint text — log and return a generic
-        # message. Corpus.DoesNotExist is handled in the inner try above
-        # to keep the IDOR-safe response path unified.
+        # message.
         logger.exception("Error creating metadata field")
         return payload_cls(ok=False, message="Error creating metadata field.")
 
@@ -1696,50 +1277,14 @@ def _mutate_UpdateMetadataColumn(payload_cls, root, info, column_id, **kwargs):
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateFieldset.
     require_authenticated(info)
 
-    # Unified message blocks IDOR enumeration: same response whether the
-    # column does not exist or the caller lacks UPDATE permission.
-    not_found_msg = "Column not found or you do not have permission to update it."
-
     try:
-        user = info.context.user
-        # A metadata field changes with its corpus, whoever made it
-        # (``sources.py::COLUMN_CHANGES``).
-        column = _metadata_column(column_id, user)
-        if column is None:
-            return payload_cls(ok=False, message=not_found_msg)
-
-        if BaseService.require_permission(column, user, PermissionTypes.UPDATE):
-            return payload_cls(ok=False, message=not_found_msg)
-
-        # Ensure it's a manual entry column
-        if not column.is_manual_entry:
-            return payload_cls(
-                ok=False, message="Only manual entry columns can be updated"
-            )
-
-        # Update fields
-        if "name" in kwargs:
-            column.name = kwargs["name"]
-        if "validation_config" in kwargs:
-            # Validate choice fields
-            if column.data_type in ["CHOICE", "MULTI_CHOICE"]:
-                if "choices" not in kwargs["validation_config"]:
-                    return payload_cls(
-                        ok=False,
-                        message="Choice fields require 'choices' in validation_config",
-                    )
-            column.validation_config = kwargs["validation_config"]
-        if "default_value" in kwargs:
-            column.default_value = kwargs["default_value"]
-        if "help_text" in kwargs:
-            column.help_text = kwargs["help_text"]
-        if "display_order" in kwargs:
-            column.display_order = kwargs["display_order"]
-
-        column.save()
-
+        result = MetadataService.update_column(
+            info.context.user, from_global_id(column_id)[1], **kwargs
+        )
         return payload_cls(
-            ok=True, message="Metadata field updated successfully", obj=column
+            ok=result.ok,
+            message=result.error or "Metadata field updated successfully",
+            obj=result.value,
         )
 
     except Exception:
@@ -1784,49 +1329,16 @@ def _mutate_DeleteMetadataColumn(payload_cls, root, info, column_id):
 
     Port of DeleteMetadataColumn.mutate
     """
-    from opencontractserver.extracts.services import MetadataService
-
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateFieldset.
     require_authenticated(info)
 
-    # Unified message blocks IDOR enumeration: same response whether the
-    # column does not exist or the caller lacks DELETE permission.
-    not_found_msg = "Column not found or you do not have permission to delete it."
-
     try:
-        user = info.context.user
-        # READ-gate the column lookup through the service layer so an
-        # invisible column returns the unified not-found message before
-        # any fieldset/corpus traversal (IDOR-safe). Mirrors how
-        # CreateMetadataColumn/UpdateMetadataColumn fetch the column.
-        column = _metadata_column(column_id, user)
-        if column is None:
-            return payload_cls(ok=False, message=not_found_msg)
-
-        # As in UpdateMetadataColumn, the corpus decides, also about the values
-        # that go with the field.
-        if BaseService.require_permission(column, user, PermissionTypes.DELETE):
-            return payload_cls(ok=False, message=not_found_msg)
-
-        # Mirrors UpdateMetadataColumn: only manual-entry (metadata)
-        # columns are managed through this surface — extract columns
-        # have their own lifecycle (DeleteColumn).
-        if not column.is_manual_entry:
-            return payload_cls(
-                ok=False, message="Only manual entry columns can be deleted"
-            )
-        # Whoever may edit the corpus has no say over the results of an extract.
-        if MetadataService.is_used_by_extract(column):
-            return payload_cls(
-                ok=False,
-                message="An extract uses this field, so it cannot be deleted.",
-            )
-
-        if kept := BaseService.require_deletable(column, user):
-            return payload_cls(ok=False, message=kept)
-
-        column.delete()
-        return payload_cls(ok=True, message="Metadata field deleted successfully")
+        result = MetadataService.delete_column(
+            info.context.user, from_global_id(column_id)[1]
+        )
+        return payload_cls(
+            ok=result.ok, message=result.error or "Metadata field deleted successfully"
+        )
 
     except Exception:
         logger.exception("Error deleting metadata field")
@@ -1850,51 +1362,23 @@ def _mutate_SetMetadataValue(
 
     Port of SetMetadataValue.mutate
     """
-    from opencontractserver.extracts.services import MetadataService
-
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateFieldset.
     require_authenticated(info)
 
     try:
-        user = info.context.user
-        local_doc_id = int(from_global_id(document_id)[1])
-        local_corpus_id = int(from_global_id(corpus_id)[1])
-        local_column_id = int(from_global_id(column_id)[1])
-
-        # Check permissions: Corpus UPDATE + Document READ
-        has_perm, error_msg = MetadataService.check_metadata_mutation_permission(
-            user, local_doc_id, local_corpus_id, "UPDATE", local_column_id
+        result = MetadataService.set_document_value(
+            info.context.user,
+            int(from_global_id(document_id)[1]),
+            int(from_global_id(corpus_id)[1]),
+            int(from_global_id(column_id)[1]),
+            value,
         )
-        if not has_perm:
-            return payload_cls(ok=False, message=error_msg)
-
-        # Validate column belongs to corpus metadata schema
-        is_valid, error_msg, column = MetadataService.validate_metadata_column(
-            local_column_id, local_corpus_id
-        )
-        if not is_valid or column is None:
-            return payload_cls(ok=False, message=error_msg)
-
-        # Get document for foreign key
-        document = Document.objects.get(pk=local_doc_id)
-
-        # Find or create datacell
-        datacell, created = MetadataService.set_value(user, document, column, value)
-
-        if created:
-            set_permissions_for_obj_to_user(
-                user,
-                datacell,
-                [PermissionTypes.CRUD],
-                is_new=True,
-            )
-
         return payload_cls(
-            ok=True, message="Metadata value set successfully", obj=datacell
+            ok=result.ok,
+            message=result.error or "Metadata value set successfully",
+            obj=result.value,
         )
 
-    except Document.DoesNotExist:
-        return payload_cls(ok=False, message="Document not found")
     except Exception as e:
         return payload_cls(ok=False, message=f"Error setting metadata value: {str(e)}")
 
@@ -1932,44 +1416,20 @@ def _mutate_DeleteMetadataValue(
 
     Port of DeleteMetadataValue.mutate
     """
-    from opencontractserver.extracts.services import MetadataService
-
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateFieldset.
     require_authenticated(info)
 
     try:
-        user = info.context.user
-        local_doc_id = int(from_global_id(document_id)[1])
-        local_corpus_id = int(from_global_id(corpus_id)[1])
-        local_column_id = int(from_global_id(column_id)[1])
-
-        # Check document + corpus permissions using optimizer (MIN logic)
-        has_perm, error_msg = MetadataService.check_metadata_mutation_permission(
-            user, local_doc_id, local_corpus_id, "DELETE", local_column_id
+        result = MetadataService.delete_document_value(
+            info.context.user,
+            int(from_global_id(document_id)[1]),
+            int(from_global_id(corpus_id)[1]),
+            int(from_global_id(column_id)[1]),
         )
-        if not has_perm:
-            return payload_cls(ok=False, message=error_msg)
-
-        # Validate column belongs to corpus metadata schema
-        is_valid, error_msg, column = MetadataService.validate_metadata_column(
-            local_column_id, local_corpus_id
+        return payload_cls(
+            ok=result.ok, message=result.error or "Metadata value deleted successfully"
         )
-        if not is_valid:
-            return payload_cls(ok=False, message=error_msg)
 
-        # Get document for lookup
-        document = Document.objects.get(pk=local_doc_id)
-
-        # Find and delete the datacell
-        datacell = MetadataService.values().get(document=document, column=column)
-        datacell.delete()
-
-        return payload_cls(ok=True, message="Metadata value deleted successfully")
-
-    except Document.DoesNotExist:
-        return payload_cls(ok=False, message="Document not found")
-    except Datacell.DoesNotExist:
-        return payload_cls(ok=False, message="Metadata value not found")
     except Exception as e:
         return payload_cls(ok=False, message=f"Error deleting metadata value: {str(e)}")
 

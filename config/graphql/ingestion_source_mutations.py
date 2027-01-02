@@ -27,11 +27,9 @@ carry the ported business logic. See config/graphql_new/manifest.json.
 
 from __future__ import annotations
 
-import logging
 from typing import Annotated, Any
 
 import strawberry
-from django.db import IntegrityError
 
 from config.graphql import enums
 from config.graphql._util import strip_unset
@@ -42,35 +40,15 @@ from config.graphql.core.relay import (
 from config.graphql.core.scalars import GenericScalar
 from config.graphql.document_types import INGESTION_SOURCE_GLOBAL_ID_TYPE
 from config.graphql.ratelimits import RateLimits, graphql_ratelimit
-from opencontractserver.documents.models import (
-    IngestionSource,
-    IngestionSourceCategory,
-)
-from opencontractserver.shared.services.authorization.roles import own_row
+from opencontractserver.documents.models import IngestionSourceCategory
+from opencontractserver.documents.services import IngestionSourceService
 from opencontractserver.utils.ids import from_global_id
-from opencontractserver.utils.permissioning import (
-    PermissionTypes,
-    set_permissions_for_obj_to_user,
-)
-
-logger = logging.getLogger(__name__)
-_NOT_FOUND_MSG = "Ingestion source not found"
 
 
-def _parse_ingestion_source_global_id(
-    global_id: str,
-) -> tuple[str | None, str | None]:
-    """Parse and validate a global ID for IngestionSource.
-
-    Returns (pk, None) on success or (None, error_message) on failure.
-    """
-    try:
-        type_name, pk = from_global_id(global_id)
-    except (ValueError, TypeError):
-        return None, _NOT_FOUND_MSG
-    if type_name != INGESTION_SOURCE_GLOBAL_ID_TYPE:
-        return None, _NOT_FOUND_MSG
-    return pk, None
+def ingestion_source_pk(global_id: str) -> str | None:
+    """The primary key in the ID of an ingestion source. ``None`` for any other ID."""
+    type_name, pk = from_global_id(global_id)
+    return pk if type_name == INGESTION_SOURCE_GLOBAL_ID_TYPE else None
 
 
 def _resolve_source_type(source_type) -> Any:
@@ -138,35 +116,16 @@ def _mutate_CreateIngestionSourceMutation(
 
     @graphql_ratelimit(rate=RateLimits.WRITE_MEDIUM)
     def mutate(root, info, name, source_type=None, config=None):
-        user = info.context.user
-
-        resolved_type = _resolve_source_type(source_type)
-
-        # Use try/except around create() instead of exists() + create()
-        # to avoid TOCTOU race condition with the unique constraint.
-        try:
-            source = IngestionSource.objects.create(
-                name=name,
-                source_type=resolved_type,
-                config=config or {},
-                creator=user,
-            )
-        except IntegrityError as exc:
-            logger.debug("IntegrityError on create, falling back to error: %s", exc)
-            return payload_cls(
-                ok=False,
-                message=f"An ingestion source named '{name}' already exists",
-                ingestion_source=None,
-            )
-
-        set_permissions_for_obj_to_user(
-            user, source, [PermissionTypes.CRUD], is_new=True
+        result = IngestionSourceService.create(
+            info.context.user,
+            name=name,
+            source_type=_resolve_source_type(source_type),
+            config=config,
         )
-
         return payload_cls(
-            ok=True,
-            message="Success",
-            ingestion_source=source,
+            ok=result.ok,
+            message=result.error or "Success",
+            ingestion_source=result.value,
         )
 
     return mutate(root, info, name, source_type=source_type, config=config)
@@ -207,60 +166,21 @@ def _mutate_UpdateIngestionSourceMutation(payload_cls, root, info, id, **kwargs)
 
     @graphql_ratelimit(rate=RateLimits.WRITE_MEDIUM)
     def mutate(root, info, id, **kwargs):
-        user = info.context.user
-
-        pk, error = _parse_ingestion_source_global_id(id)
+        pk = ingestion_source_pk(id)
         if pk is None:
             return payload_cls(
                 ok=False,
-                message=error or _NOT_FOUND_MSG,
+                message=IngestionSourceService.NOT_FOUND,
                 ingestion_source=None,
             )
 
-        # Intentionally scoped to creator even for superusers: ingestion
-        # sources may hold credential references, so admin cross-user
-        # management is out of scope.
-        source = own_row(
-            IngestionSource.objects.all(), pk, user, PermissionTypes.UPDATE
-        )
-        if source is None:
-            return payload_cls(
-                ok=False,
-                message=_NOT_FOUND_MSG,
-                ingestion_source=None,
-            )
-
-        if "source_type" in kwargs and kwargs["source_type"] is not None:
+        if kwargs.get("source_type") is not None:
             kwargs["source_type"] = _resolve_source_type(kwargs["source_type"])
-
-        # Note: the `is not None` guard prevents nulling JSON fields like
-        # `config` (to clear it, pass config={} instead).  Boolean fields
-        # like `active` are unaffected because `False is not None` is True.
-        update_fields = []
-        for field in ("name", "source_type", "config", "active"):
-            if field in kwargs and kwargs[field] is not None:
-                setattr(source, field, kwargs[field])
-                update_fields.append(field)
-
-        if update_fields:
-            # Use try/except around save() instead of a pre-flight exists()
-            # check to avoid TOCTOU race on the unique (creator, name)
-            # constraint — consistent with CreateIngestionSourceMutation.
-            try:
-                source.save(update_fields=update_fields)
-            except IntegrityError as exc:
-                logger.debug("IntegrityError on update, name conflict: %s", exc)
-                new_name = kwargs.get("name", source.name)
-                return payload_cls(
-                    ok=False,
-                    message=f"An ingestion source named '{new_name}' already exists",
-                    ingestion_source=None,
-                )
-
+        result = IngestionSourceService.update(info.context.user, pk, **kwargs)
         return payload_cls(
-            ok=True,
-            message="Success",
-            ingestion_source=source,
+            ok=result.ok,
+            message=result.error or "Success",
+            ingestion_source=result.value,
         )
 
     return mutate(root, info, id, **kwargs)
@@ -302,28 +222,11 @@ def _mutate_DeleteIngestionSourceMutation(payload_cls, root, info, id):
 
     @graphql_ratelimit(rate=RateLimits.WRITE_LIGHT)
     def mutate(root, info, id):
-        user = info.context.user
-
-        pk, error = _parse_ingestion_source_global_id(id)
+        pk = ingestion_source_pk(id)
         if pk is None:
-            return payload_cls(
-                ok=False,
-                message=error or _NOT_FOUND_MSG,
-            )
-
-        # Intentionally scoped to creator even for superusers — see
-        # UpdateIngestionSourceMutation for rationale.
-        source = own_row(
-            IngestionSource.objects.all(), pk, user, PermissionTypes.DELETE
-        )
-        if source is None:
-            return payload_cls(
-                ok=False,
-                message=_NOT_FOUND_MSG,
-            )
-
-        source.delete()
-        return payload_cls(ok=True, message="Success")
+            return payload_cls(ok=False, message=IngestionSourceService.NOT_FOUND)
+        result = IngestionSourceService.delete(info.context.user, pk)
+        return payload_cls(ok=result.ok, message=result.error or "Success")
 
     return mutate(root, info, id)
 

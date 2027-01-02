@@ -205,7 +205,7 @@ def add_annotations_from_exact_strings(
         # Skip blank/whitespace-only spans. Besides wasting a geocoder call for
         # OC_* labels, ``doc_text.find("")`` returns the search start so the
         # occurrence loop below would never advance (infinite loop). Mirrors the
-        # blank-``raw_text`` guard in ``_create_geographic_annotation``.
+        # blank-``raw_text`` guard in ``GeographicAnnotationService.create``.
         if not exact_str.strip():
             continue
         # Normalise the optional ``hints`` mapping. ``item`` is an AnnotationItem
