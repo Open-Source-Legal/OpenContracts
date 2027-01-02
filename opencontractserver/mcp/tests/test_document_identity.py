@@ -213,26 +213,30 @@ class SharedDocumentSlugServiceTest(_TwoNDAsFixture, TestCase):
 
     def test_an_address_names_the_creator_only_where_the_slug_is_shared(self):
         letter = self.add_document(self.bob, "Side letter")
-        documents = [self.ann_nda, self.bob_nda, letter]
 
-        def addresses(user):
-            found = CorpusDocumentService.get_document_addresses(
-                user, self.corpus, documents
+        def addressed(limit=10):
+            return CorpusDocumentService.get_addressed_documents(
+                self.rita, self.corpus, limit
             )
-            return [found[document.pk] for document in documents]
 
-        self.assertEqual(addresses(self.rita), [ANN_NDA, BOB_NDA, letter.slug])
-        for document, address in zip(documents, addresses(self.rita), strict=True):
+        self.assertEqual(
+            addressed(),
+            [(self.ann_nda, ANN_NDA), (self.bob_nda, BOB_NDA), (letter, letter.slug)],
+        )
+        for document, address in addressed():
             self.assertEqual(
                 CorpusDocumentService.get_corpus_document_by_address(
                     self.rita, self.corpus, address
                 ),
                 document,
             )
+        # Also when the other one is not on the page.
+        self.assertEqual(addressed(limit=1), [(self.ann_nda, ANN_NDA)])
         with walls_enforced:
             self.screen(self.rita, self.ann_nda)
-            documents.remove(self.ann_nda)
-            self.assertEqual(addresses(self.rita), ["NDA-2", letter.slug])
+            self.assertEqual(
+                addressed(), [(self.bob_nda, "NDA-2"), (letter, letter.slug)]
+            )
 
     @walls_enforced
     def test_a_hidden_document_looks_like_a_missing_one(self):
@@ -467,6 +471,18 @@ class SharedDocumentSlugServerTest(
                 self.assertTrue(result.is_error)
                 self.assertIn(f"{ANN_NDA}, {BOB_NDA}", content.text)
                 self.assertNotIn("get() returned more than one", content.text)
+
+    def test_the_matches_are_told_to_the_caller_and_not_to_the_log(self):
+        """Whoever reads the log need not be able to read the corpus."""
+        with self.assertLogs(level="DEBUG") as logs:
+            result = self.call(self.rita, "list_annotations", document_slug="NDA-2")
+            self.read_error(self.rita, f"document://{DEALS}/NDA-2")
+            self.read_error(self.rita, "document://Deals/NDA-2")
+        self.assertIn(BOB_NDA, result.content[0].text)
+        logged = "\n".join(logs.output)
+        self.assertIn("MCP tool list_annotations: the given slug is ambiguous", logged)
+        for name in ("NDA-2", "Ann-Author", "Bob-Builder"):
+            self.assertNotIn(name, logged)
 
     def test_resource_uris_name_each_document(self):
         for corpus in (DEALS, "Deals"):

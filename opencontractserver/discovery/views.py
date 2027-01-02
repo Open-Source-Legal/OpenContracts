@@ -502,7 +502,10 @@ def llms_full_txt(request: HttpRequest) -> HttpResponse:
         "- query (string, required): Search query text",
         "- limit (int, default 10, max 50): Number of results",
         "",
-        "Returns: { query, results: [{ type, slug, title, similarity_score }] }",
+        (
+            "Returns: { query, results: [{ type (passage or block), document_slug, "
+            "document_creator_slug, document_title, page, text, similarity_score }] }"
+        ),
         "",
         "### list_threads",
         "",

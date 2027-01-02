@@ -217,6 +217,10 @@ class LlmsFullTxtTest(TestCase):
                     "- document_slug (string" in section,
                 )
         self.assertIn("`{document_creator_slug}:{document_slug}`", resources)
+        # A hit of a search names its document by the same two fields.
+        search = tools.split("### search_corpus")[1].split("### ")[0]
+        for field in ("document_slug", "document_creator_slug"):
+            self.assertIn(field, search.split("Returns:")[1])
 
     def test_includes_example_request(self):
         response = self.client.get("/llms-full.txt")

@@ -898,6 +898,11 @@ def _build_on_call_tool(
                 except jsonschema.ValidationError as e:
                     return await _reject_malformed_arguments(params.name, e)
             content = await dispatch(params.name, arguments)
+        except MultipleObjectsReturned as e:
+            # The caller named several rows. The message lists them for that caller
+            # only, so it stays out of the log, which others read.
+            logger.info("MCP tool %s: the given slug is ambiguous", params.name)
+            return _tool_error_result(str(e))
         except Exception as e:
             # Client-facing shape is the isError result; keep a server-side
             # trace too so a failure is visible in logs, not only to the
@@ -1738,18 +1743,12 @@ def get_scoped_resource_definitions(
     )
 
     # Add document resources using CorpusDocumentService
-    documents = list(
-        CorpusDocumentService.get_corpus_documents(
-            user=effective_user, corpus=corpus, include_deleted=False
-        ).select_related("creator")[:limit]
-    )
-    addresses = CorpusDocumentService.get_document_addresses(
-        effective_user, corpus, documents
-    )
-    for doc in documents:
+    for doc, address in CorpusDocumentService.get_addressed_documents(
+        effective_user, corpus, limit
+    ):
         resources.append(
             Resource(
-                uri=f"document://{corpus_address}/{addresses[doc.pk]}",
+                uri=f"document://{corpus_address}/{address}",
                 name=f"Document: {doc.title or doc.slug}",
                 description=doc.description[:100] if doc.description else "Document",
                 mime_type=MCP_RESOURCE_MIME_TYPE,

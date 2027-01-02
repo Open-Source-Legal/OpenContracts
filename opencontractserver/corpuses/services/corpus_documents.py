@@ -15,10 +15,9 @@ Split out of the former ``corpus_objs_service.py`` monolith — see
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
-from django.db.models import Count, QuerySet
+from django.db.models import Exists, OuterRef, QuerySet
 
 from opencontractserver.constants.discovery import MAX_AMBIGUOUS_DOCUMENTS_LISTED
 from opencontractserver.shared.services.authorization import corpuses as access
@@ -350,32 +349,32 @@ class CorpusDocumentService(BaseService):
         )
 
     @classmethod
-    def get_document_addresses(
-        cls, user: UserOrAnonymous, corpus: Corpus, documents: Iterable[Document]
-    ) -> dict[int, str]:
-        """By document ID, the shortest address that names it to ``user`` in ``corpus``.
+    def get_addressed_documents(
+        cls, user: UserOrAnonymous, corpus: Corpus, limit: int
+    ) -> list[tuple[Document, str]]:
+        """The first documents of ``get_corpus_documents``, each with its address.
 
-        That is the slug, with the creator before it where ``user`` can read another
-        document there that shares the slug. ``documents`` are some of those that
-        ``get_corpus_documents`` gives ``user``, with their creators.
+        That is the shortest one that names the document to ``user`` there: its slug,
+        with the creator before it where ``user`` can read another document that shares
+        the slug. One query finds both, so two documents never get the same address.
         """
-        documents = list(documents)
-        shared = set(
-            cls.get_corpus_documents(user, corpus)
-            .filter(slug__in={document.slug for document in documents})
-            .order_by()
-            .values("slug")
-            .annotate(sharing=Count("pk"))
-            .filter(sharing__gt=1)
-            .values_list("slug", flat=True)
+        documents = cls.get_corpus_documents(user, corpus)
+        others = documents.filter(slug=OuterRef("slug")).exclude(pk=OuterRef("pk"))
+        rows = (
+            documents.select_related("creator")
+            .annotate(shares_slug=Exists(others))
+            .order_by("pk")[:limit]
         )
-        return {
-            document.pk: format_document_address(
-                str(document.slug),
-                document.creator.slug if document.slug in shared else None,
+        return [
+            (
+                document,
+                format_document_address(
+                    str(document.slug),
+                    document.creator.slug if document.shares_slug else None,
+                ),
             )
-            for document in documents
-        }
+            for document in rows
+        ]
 
     @classmethod
     def get_corpus_caml_articles(
