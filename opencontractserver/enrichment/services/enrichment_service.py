@@ -39,7 +39,7 @@ from opencontractserver.enrichment.writer import EnrichmentWriter, WriteResult
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import JobStatus, PermissionTypes
 from opencontractserver.utils.files import read_field_file_text
-from opencontractserver.utils.frontend_paths import document_in_corpus_path
+from opencontractserver.utils.frontend_paths import document_url
 
 logger = logging.getLogger(__name__)
 User = get_user_model()
@@ -1151,7 +1151,9 @@ class EnrichmentService:
                 | Q(source_annotation__link_url__isnull=False)
             )
             .select_related(
-                "source_annotation", "target_document", "target_corpus__creator"
+                "source_annotation",
+                "target_document__creator",
+                "target_corpus__creator",
             )
         )
         # Include historical paths: the link opens the version actually cited.
@@ -1176,10 +1178,9 @@ class EnrichmentService:
                 and target_document is not None
             ):
                 target_corpus = ref.target_corpus or corpus
-                link_url = document_in_corpus_path(
-                    corpus_creator_slug=target_corpus.creator.slug,
-                    corpus_slug=target_corpus.slug,
-                    document_slug=target_document.slug,
+                link_url = document_url(
+                    target_document,
+                    target_corpus,
                     version_number=versions.get((target_document.pk, target_corpus.pk)),
                 )
             else:

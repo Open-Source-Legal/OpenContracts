@@ -2152,7 +2152,10 @@ class TestCreateMarkdownLink(TestCase):
         """Test creating a markdown link for a document within a corpus."""
         result = create_markdown_link("document", self.doc.id, self.user.id)
         # Document should include corpus context if annotations link it to a corpus
-        expected = "[Test Document.pdf](/d/linkuser/test-corpus/test-document-pdf)"
+        expected = (
+            "[Test Document.pdf]"
+            "(/d/linkuser/test-corpus/test-document-pdf?creator=linkuser)"
+        )
         self.assertEqual(result, expected)
 
     def test_create_markdown_link_for_document_standalone(self):
@@ -2171,7 +2174,10 @@ class TestCreateMarkdownLink(TestCase):
     def test_create_markdown_link_for_annotation(self):
         """Test creating a markdown link for an annotation."""
         result = create_markdown_link("annotation", self.annotation.id, self.user.id)
-        expected = f"[This is a test annotation](/d/linkuser/test-corpus/test-document-pdf?ann={self.annotation.id})"
+        expected = (
+            "[This is a test annotation](/d/linkuser/test-corpus/test-document-pdf"
+            f"?creator=linkuser&ann={self.annotation.id})"
+        )
         self.assertEqual(result, expected)
 
     def test_create_markdown_link_for_annotation_with_long_text(self):
@@ -2444,7 +2450,10 @@ class AsyncTestCreateMarkdownLink(TransactionTestCase):
     async def test_acreate_markdown_link_for_document(self):
         """Test async creation of document markdown link."""
         result = await acreate_markdown_link("document", self.doc.id, self.user.id)
-        expected = f"[Async Test Document](/d/{self.user.slug}/{self.corpus.slug}/{self.doc.slug})"
+        expected = (
+            f"[Async Test Document](/d/{self.user.slug}/{self.corpus.slug}"
+            f"/{self.doc.slug}?creator={self.user.slug})"
+        )
         self.assertEqual(result, expected)
 
     async def test_acreate_markdown_link_for_annotation(self):
@@ -2454,7 +2463,8 @@ class AsyncTestCreateMarkdownLink(TransactionTestCase):
         )
         expected = (
             f"[Async test annotation]"
-            f"(/d/{self.user.slug}/{self.corpus.slug}/{self.doc.slug}?ann={self.annotation.id})"
+            f"(/d/{self.user.slug}/{self.corpus.slug}/{self.doc.slug}"
+            f"?creator={self.user.slug}&ann={self.annotation.id})"
         )
         self.assertEqual(result, expected)
 

@@ -37,6 +37,8 @@ interface DocSeed {
   title: string | null;
   description?: string;
   pageCount?: number;
+  slug?: string;
+  creator?: string;
 }
 
 // The panel asks for up to 100 documents (corpusId + limit: 100). MockedProvider
@@ -58,11 +60,12 @@ const docsMock = (
         edges: docs.map((d) => ({
           node: {
             id: d.id,
-            slug: d.id.toLowerCase(),
+            slug: d.slug ?? d.id.toLowerCase(),
             title: d.title,
             description: d.description ?? "",
             pageCount: d.pageCount ?? 0,
             fileType: "application/pdf",
+            creator: d.creator ? { id: d.creator, slug: d.creator } : null,
           },
         })),
       },
@@ -433,6 +436,37 @@ test.describe("IntelligencePanel", () => {
     await expect(page.getByTestId("router-location")).toHaveText(
       "/d/corpus-owner/cross-doc100/doc1"
     );
+
+    await component.unmount();
+  });
+
+  test("opens each of two documents that share a slug", async ({
+    mount,
+    page,
+  }) => {
+    const component = await mount(
+      <IntelligencePanelCorpusContextTestWrapper
+        corpusId={CORPUS_ID}
+        corpus={corpusNavigationContext}
+        mocks={[
+          docsMock([
+            { id: "A", title: "NDA 1", slug: "nda", creator: "corpus-owner" },
+            { id: "B", title: "NDA 2", slug: "nda", creator: "bob" },
+          ]),
+          governanceMock(0),
+          setupStatusSilentMock,
+        ]}
+      />
+    );
+    for (const [entry, creator] of [
+      ["NDA 2", "bob"],
+      ["NDA 1", "corpus-owner"],
+    ]) {
+      await page.locator(ENTRY).filter({ hasText: entry }).click();
+      await expect(page.getByTestId("router-location")).toHaveText(
+        `/d/corpus-owner/cross-doc100/nda?creator=${creator}`
+      );
+    }
 
     await component.unmount();
   });

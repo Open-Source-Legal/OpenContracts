@@ -4,6 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { CorpusMapView } from "../src/components/corpuses/CorpusMapView";
 import { CorpusType } from "../src/types/graphql-api";
 import { corpusMapPin } from "../src/graphql/cache";
+import { LocationProbe } from "./utils/LocationProbe";
 
 /** Relay global id used by the corpus-scoped geo query mocks in the .ct file. */
 export const CORPUS_MAP_TEST_CORPUS_ID = "Q29ycHVzVHlwZToxMjM=";
@@ -51,6 +52,7 @@ export const CorpusMapViewTestWrapper: React.FC<{
         >
           <CorpusMapView corpus={corpus} onBack={() => {}} />
         </div>
+        <LocationProbe />
       </MemoryRouter>
     </MockedProvider>
   );

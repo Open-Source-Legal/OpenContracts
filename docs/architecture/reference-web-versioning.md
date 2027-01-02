@@ -31,7 +31,8 @@ Current-target and version-number lookups are batched per source corpus and
 request. Both the current document and its active corpus path must be visible.
 An inaccessible newer version exposes no document ID or version number.
 
-Mention links use `/d/{creator}/{corpus}/{document-slug}?v=N`. The existing
+Mention links use `/d/{creator}/{corpus}/{document-slug}?creator={document-creator}&v=N`
+(`utils/frontend_paths.py::document_url`). The existing
 `CentralRouteManager` and `documentInCorpusBySlugs(versionNumber:)` route
 support handles these pinned URLs. The version selector changes the document
 slug as well as the version parameter when switching versions. The References

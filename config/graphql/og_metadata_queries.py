@@ -32,6 +32,7 @@ from typing import Annotated
 
 import strawberry
 from django.contrib.auth.models import AnonymousUser
+from django.db.models import Q
 
 from config.graphql._util import strip_unset
 from config.graphql.og_metadata_types import (
@@ -154,7 +155,7 @@ def q_og_document_metadata(
 
 @graphql_ratelimit(key="ip", rate="60/m", group="og_metadata")
 def _resolve_Query_og_document_in_corpus_metadata(
-    root, info, user_slug, corpus_slug, document_slug
+    root, info, user_slug, corpus_slug, document_slug, document_creator_slug=None
 ):
     """Public OG metadata for document in corpus context - no auth required."""
     from django.contrib.auth import get_user_model
@@ -165,11 +166,12 @@ def _resolve_Query_og_document_in_corpus_metadata(
         corpus = _published(Corpus).get(creator=user, slug=corpus_slug)
         # A document in a public corpus is readable there while it is itself
         # private. The ``is_public=True`` filter keeps it out of previews.
+        whose = Q(creator__slug=document_creator_slug) if document_creator_slug else Q()
         document = (
             CorpusDocumentService.get_corpus_documents(
                 user=AnonymousUser(), corpus=corpus
             )
-            .filter(slug=document_slug, is_public=True)
+            .filter(whose, slug=document_slug, is_public=True)
             .first()
         )
         if not document:
@@ -202,6 +204,13 @@ def q_og_document_in_corpus_metadata(
     document_slug: Annotated[
         str, strawberry.argument(name="documentSlug")
     ] = strawberry.UNSET,
+    document_creator_slug: Annotated[
+        str | None,
+        strawberry.argument(
+            name="documentCreatorSlug",
+            description="Slug of the creator of the document, as in documentInCorpusBySlugs.",
+        ),
+    ] = strawberry.UNSET,
 ) -> None | (
     Annotated[
         OGDocumentMetadataType, strawberry.lazy("config.graphql.og_metadata_types")
@@ -212,6 +221,7 @@ def q_og_document_in_corpus_metadata(
             "user_slug": user_slug,
             "corpus_slug": corpus_slug,
             "document_slug": document_slug,
+            "document_creator_slug": document_creator_slug,
         }
     )
     return _resolve_Query_og_document_in_corpus_metadata(None, info, **kwargs)
@@ -221,7 +231,7 @@ def q_og_document_in_corpus_metadata(
 def _resolve_Query_og_thread_metadata(root, info, user_slug, corpus_slug, thread_id):
     """Public OG metadata for discussion thread - no auth required."""
     from django.contrib.auth import get_user_model
-    from django.db.models import Count, Q
+    from django.db.models import Count
 
     User = get_user_model()
     try:

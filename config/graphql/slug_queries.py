@@ -113,6 +113,7 @@ def _resolve_Query_document_in_corpus_by_slugs(
     corpus_slug: str,
     document_slug: str,
     version_number: int | None = None,
+    document_creator_slug: str | None = None,
 ):
     """PORT: /home/user/oc-graphene-ref/config/graphql/slug_queries.py:90
 
@@ -124,6 +125,7 @@ def _resolve_Query_document_in_corpus_by_slugs(
         document_slug,
         corpus_slug,
         version_number,
+        document_creator_slug,
     )
 
 
@@ -143,6 +145,13 @@ def q_document_in_corpus_by_slugs(
             description="Optional version number to resolve a specific historical version. When omitted, returns the current (latest) version.",
         ),
     ] = strawberry.UNSET,
+    document_creator_slug: Annotated[
+        str | None,
+        strawberry.argument(
+            name="documentCreatorSlug",
+            description="Slug of the creator of the document. userSlug is that of the corpus's creator, and several people can add documents with the same slug to a corpus. When omitted, returns the oldest of them that the viewer can read.",
+        ),
+    ] = strawberry.UNSET,
 ) -> None | (Annotated[DocumentType, strawberry.lazy("config.graphql.document_types")]):
     kwargs = strip_unset(
         {
@@ -150,6 +159,7 @@ def q_document_in_corpus_by_slugs(
             "corpus_slug": corpus_slug,
             "document_slug": document_slug,
             "version_number": version_number,
+            "document_creator_slug": document_creator_slug,
         }
     )
     return _resolve_Query_document_in_corpus_by_slugs(None, info, **kwargs)

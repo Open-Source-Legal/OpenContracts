@@ -19,6 +19,7 @@ import {
   DOCUMENT_RELATIONSHIP_TYPE_RELATIONSHIP,
   DOCUMENT_RELATIONSHIP_LABEL_PARENT,
 } from "../src/assets/configurations/constants";
+import { LocationProbe } from "./utils/LocationProbe";
 
 // Test corpus ID
 const TEST_CORPUS_ID = "corpus-1";
@@ -31,8 +32,8 @@ const mockCorpus = {
 };
 
 // Mock documents for the corpus (used by GET_CORPUS_DOCUMENTS_FOR_TOC).
-// The TOC document query was slimmed down to omit `icon` and `creator` —
-// the TOC derives icons from `fileType` and never displays creator info.
+// The TOC document query was slimmed down to omit `icon` — the TOC derives icons from
+// `fileType`. The creator is part of the links.
 const mockCorpusDocuments = [
   {
     node: {
@@ -41,6 +42,7 @@ const mockCorpusDocuments = [
       description: "A parent document for testing hierarchy",
       slug: "parent-document",
       fileType: "application/pdf",
+      creator: { id: "user-2", slug: "bob", __typename: "UserType" },
       __typename: "DocumentType",
     },
     __typename: "DocumentTypeEdge",
@@ -663,6 +665,7 @@ export const DocumentTableOfContentsTestWrapper: React.FC<Props> = ({
             maxDepth={maxDepth}
           />
         </MockedProvider>
+        <LocationProbe />
       </MemoryRouter>
     </Provider>
   );

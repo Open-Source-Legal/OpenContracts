@@ -22,7 +22,7 @@ test.describe("CorpusDocumentCards - article", () => {
     await expect(page.getByText("Readme.CAML")).toHaveCount(2);
     await page.getByText("Readme.CAML").first().click();
     await expect(page.getByTestId("location")).toHaveText(
-      "/d/owner/leases/other-matter"
+      "/d/owner/leases/other-matter?creator=owner"
     );
     await expect(page.getByText("Article editor opened")).toHaveCount(0);
   });

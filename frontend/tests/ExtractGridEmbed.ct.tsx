@@ -48,6 +48,17 @@ test.describe("ExtractGridEmbed - Populated", () => {
     await expect(page.getByText("p.2").first()).toBeVisible();
     await expect(page.getByText("p.5").first()).toBeVisible();
 
+    // Both links say whose document they mean, and the chip also which source.
+    const address =
+      "/d/test-user/supply-chain-analysis/master-services-agreement?creator=test-user";
+    await expect(
+      page.getByRole("link", { name: "Master Services Agreement" })
+    ).toHaveAttribute("href", address);
+    await expect(page.getByTitle("View source (p.2)")).toHaveAttribute(
+      "href",
+      `${address}&ann=src-1`
+    );
+
     await docScreenshot(page, "caml--extract-grid-embed--populated");
 
     await component.unmount();

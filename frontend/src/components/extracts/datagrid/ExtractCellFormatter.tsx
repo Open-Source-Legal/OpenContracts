@@ -337,9 +337,11 @@ export const ExtractCellFormatter: React.FC<ExtractCellFormatterProps> = ({
     ) {
       const first = only_display_these_annotations[0];
       if (first.document && first.corpus) {
-        const url = getDocumentUrl(first.document, first.corpus);
+        const url = getDocumentUrl(first.document, first.corpus, {
+          annotationIds: [first.id],
+        });
         if (url !== "#") {
-          navigate(`${url}?ann=${first.id}`);
+          navigate(url);
         } else {
           console.warn("Cannot navigate - missing slugs:", first);
         }

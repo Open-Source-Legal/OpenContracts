@@ -49,11 +49,12 @@ const QUERIES: Record<EntityType, string> = {
   `,
 
   document_in_corpus: `
-    query OGDocumentInCorpus($userSlug: String!, $corpusSlug: String!, $documentSlug: String!) {
+    query OGDocumentInCorpus($userSlug: String!, $corpusSlug: String!, $documentSlug: String!, $documentCreatorSlug: String) {
       ogDocumentInCorpusMetadata(
         userSlug: $userSlug
         corpusSlug: $corpusSlug
         documentSlug: $documentSlug
+        documentCreatorSlug: $documentCreatorSlug
       ) {
         title
         description
@@ -100,6 +101,8 @@ function buildVariables(route: ParsedRoute): Record<string, string> {
   if (route.userSlug) vars.userSlug = route.userSlug;
   if (route.corpusSlug) vars.corpusSlug = route.corpusSlug;
   if (route.documentSlug) vars.documentSlug = route.documentSlug;
+  if (route.documentCreatorSlug)
+    vars.documentCreatorSlug = route.documentCreatorSlug;
   if (route.extractId) vars.extractId = route.extractId;
   if (route.threadId) vars.threadId = route.threadId;
 

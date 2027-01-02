@@ -289,7 +289,7 @@ export const CorpusDocumentCards = ({
       document as any,
       corpusData as any,
       navigate,
-      window.location.pathname
+      window.location.pathname + window.location.search
     );
   };
 

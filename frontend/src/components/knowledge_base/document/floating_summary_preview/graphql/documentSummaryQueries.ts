@@ -2,7 +2,7 @@ import { gql } from "@apollo/client";
 
 export const GET_DOCUMENT_SUMMARY_VERSIONS = gql`
   query GetDocumentSummaryVersions($documentId: ID!, $corpusId: ID!) {
-    document(id: $documentId) {
+    document(id: $documentId, corpusId: $corpusId) {
       id
       summaryContent(corpusId: $corpusId)
       currentSummaryVersion(corpusId: $corpusId)
@@ -83,7 +83,7 @@ export interface DocumentSummaryData {
 }
 
 export interface GetDocumentSummaryVersionsResponse {
-  document: DocumentSummaryData;
+  document: DocumentSummaryData | null;
 }
 
 export interface GetDocumentSummaryVersionsVariables {

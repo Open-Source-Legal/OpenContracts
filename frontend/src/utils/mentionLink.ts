@@ -1,16 +1,16 @@
-import { MENTION_PREVIEW_LENGTH } from "../assets/configurations/constants";
+import { parsePath } from "react-router-dom";
+import {
+  DOCUMENT_CREATOR_PARAM,
+  MENTION_PREVIEW_LENGTH,
+} from "../assets/configurations/constants";
 import type { UnifiedMentionResource } from "../components/threads/hooks/useUnifiedMentionSearch";
 import type { MentionedResourceType } from "../types/graphql-api";
+import { getDocumentUrl, withDocumentCreator } from "./navigationUtils";
 import { sanitizeForMention } from "./textSanitization";
 
 export interface MentionLink {
   label: string;
   href: string;
-}
-
-interface AddressPart {
-  slug: string;
-  creator: { slug: string };
 }
 
 /**
@@ -49,17 +49,19 @@ export function buildMentionLink(
       const document = resource.document!;
       return {
         label: resource.title,
-        href: documentAddress(document, known(document.corpus)),
+        href: getDocumentUrl(document, known(document.corpus)),
       };
     }
 
     case "annotation": {
       const { document, corpus, label, rawText } = resource.annotation!;
-      const address = documentAddress(document, known(corpus));
       const labelText = label?.text ?? "Annotation";
       return {
         label: `${annotationPreview(rawText, labelText)} (${labelText})`,
-        href: `${address}?ann=${resource.id}&structural=true`,
+        href: getDocumentUrl(document, known(corpus), {
+          annotationIds: [resource.id],
+          showStructural: true,
+        }),
       };
     }
 
@@ -93,14 +95,14 @@ export function mentionDestination(
   const document =
     resource?.type === "annotation" ? resource.document : resource;
   if (!document?.url || !href.startsWith("/d/")) return href;
-  // The query names a version, an annotation or a thread.
-  return document.url + href.slice(href.split(/[?#]/)[0].length);
-}
-
-function documentAddress(document: AddressPart, corpus?: AddressPart): string {
-  return corpus
-    ? `/d/${corpus.creator.slug}/${corpus.slug}/${document.slug}`
-    : `/d/${document.creator.slug}/${document.slug}`;
+  // The query of the link names a version, an annotation or a thread. Whose document
+  // it is, if that has to be said, is part of the address from the server.
+  const { search = "", hash = "" } = parsePath(href);
+  const address = parsePath(document.url);
+  const creator = new URLSearchParams(address.search).get(
+    DOCUMENT_CREATOR_PARAM
+  );
+  return address.pathname + withDocumentCreator(search, creator) + hash;
 }
 
 function annotationPreview(rawText: string | null, labelText: string): string {

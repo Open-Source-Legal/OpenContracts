@@ -230,6 +230,45 @@ class RefusedReadTests(AuditCase):
         address = {"owner": self.owner.slug, "slug": self.document.slug}
         self.assertEqual(self.query(by_slug, **address), self.refused(self.document))
 
+    def test_an_address_in_a_corpus_refuses_the_document_that_it_names(self):
+        """Another one there has the same slug. Only the named one was asked for."""
+        other, *_ = self.private.add_document(
+            document=Document.objects.create(title="Memo", creator=self.owner),
+            user=User.objects.create_user("audit-colleague"),
+        )
+        Document.objects.filter(pk=other.pk).update(slug=self.document.slug)
+        grant(self.reader, self.private, [P.READ])
+        barriers.screen("Conflict", [self.reader], [self.document, other])
+        query = """query ($owner: String!, $corpus: String!, $slug: String!,
+                          $creator: String, $version: Int) {
+            documentInCorpusBySlugs(
+                userSlug: $owner, corpusSlug: $corpus, documentSlug: $slug
+                documentCreatorSlug: $creator, versionNumber: $version
+            ) { id }
+        }"""
+        both = [*self.refused(self.document), *self.refused(other)]
+        for creator, expected in (
+            (self.owner.slug, self.refused(self.document)),
+            (other.creator.slug, self.refused(other)),
+            (self.reader.slug, []),
+            (None, both),
+        ):
+            for version in (None, 1):
+                with (
+                    self.subTest(creator=creator, version=version),
+                    override_settings(WALLS_ENFORCE_WALLS=True),
+                ):
+                    cache.clear()
+                    found = self.query(
+                        query,
+                        owner=self.owner.slug,
+                        corpus=self.private.slug,
+                        slug=self.document.slug,
+                        creator=creator,
+                        version=version,
+                    )
+                    self.assertCountEqual(found, expected)
+
     def test_the_messages_of_a_thread_that_is_open(self):
         """Nothing is looked up afterwards, and nobody is said to have been refused who got
         an answer."""

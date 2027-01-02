@@ -6,6 +6,7 @@ import {
   corpusGeoInitialVariables,
   GET_GEOGRAPHIC_ANNOTATIONS_FOR_CORPUS,
 } from "../src/graphql/queries/geographicAnnotations";
+import { GET_DOCUMENT_BY_ID_FOR_REDIRECT } from "../src/graphql/queries";
 
 // __typename is required in the mock RESULT so MockedProvider materialises the
 // pins (matching the DiscoverMapPanel mocks even with addTypename={false}).
@@ -87,6 +88,46 @@ test("CorpusMapView renders corpus pins and reveals corpus documents on click", 
   ).toHaveCount(2);
 
   await docScreenshot(page, "corpus--map-view--with-pins");
+});
+
+test("CorpusMapView opens a document of a pin in the corpus", async ({
+  mount,
+  page,
+}) => {
+  const [id] = PARIS_PIN.sampleDocumentIds;
+  const inTheCorpus = {
+    request: {
+      query: GET_DOCUMENT_BY_ID_FOR_REDIRECT,
+      variables: { id, corpusId: CORPUS_MAP_TEST_CORPUS_ID },
+    },
+    result: {
+      data: {
+        document: {
+          id,
+          slug: "nda-2",
+          title: "NDA",
+          creator: { id: "u2", slug: "bob", username: "", email: "" },
+          linkCorpus: {
+            id: CORPUS_MAP_TEST_CORPUS_ID,
+            slug: "deals",
+            creator: { id: "u1", slug: "ann" },
+          },
+        },
+      },
+    },
+  };
+  await mount(
+    <CorpusMapViewTestWrapper
+      focusPin="Paris"
+      mocks={[geoMock([PARIS_PIN]), geoMock([PARIS_PIN]), inTheCorpus]}
+    />
+  );
+  await page
+    .getByRole("button", { name: /Open document/ })
+    .click({ timeout: 20000 });
+  await expect(page.getByTestId("router-location")).toHaveText(
+    "/d/ann/deals/nda-2?creator=bob"
+  );
 });
 
 test("CorpusMapView fills the page where only a minimum height is given", async ({

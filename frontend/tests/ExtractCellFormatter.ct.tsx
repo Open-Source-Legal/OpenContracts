@@ -301,6 +301,45 @@ test.describe("ExtractCellFormatter", () => {
     await component.unmount();
   });
 
+  test("View Sources opens the document of the source", async ({
+    mount,
+    page,
+  }) => {
+    const cell = {
+      id: "test-cell-1",
+      fullSourceList: [
+        {
+          id: "ann-1",
+          document: { id: "doc-1", slug: "nda-2", creator: { slug: "bob" } },
+          corpus: { id: "corpus-1", slug: "deals", creator: { slug: "ann" } },
+        },
+      ],
+    } as any;
+    await mount(
+      <ExtractCellFormatterTestWrapper
+        value="Delaware"
+        cellStatus={{
+          isApproved: false,
+          isRejected: false,
+          isEdited: false,
+          isLoading: false,
+          correctedData: null,
+          originalData: "Delaware",
+        }}
+        isExtractComplete={true}
+        cell={cell}
+      />
+    );
+    await page.getByRole("button", { name: "Cell status actions" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("menuitem", { name: "Approve" })).toBeFocused();
+    await page.getByRole("menuitem", { name: "View Sources" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("router-location")).toHaveText(
+      "/d/ann/deals/nda-2?creator=bob&ann=ann-1"
+    );
+  });
+
   test("Escape key closes popup and returns focus to status dot", async ({
     mount,
     page,

@@ -98,7 +98,7 @@ src/
 | `/c/{user}/{corpus}` | Corpus | `/c/john/legal-contracts` |
 | `/c/{user}/{corpus}/discussions/{threadId}` | Thread | `/c/john/contracts/discussions/Q29udmVyc2F0aW9uVHlwZToxMjM=` |
 | `/d/{user}/{document}` | Document | `/d/jane/my-document` |
-| `/d/{user}/{corpus}/{document}` | Document in Corpus | `/d/john/contracts/2024-deal` |
+| `/d/{user}/{corpus}/{document}?creator={document-creator}` | Document in Corpus | `/d/john/contracts/2024-deal?creator=jane` |
 | `/e/{user}/{extractId}` | Extract | `/e/john/RXh0cmFjdFR5cGU6MTIz` |
 
 ## Detected Crawlers

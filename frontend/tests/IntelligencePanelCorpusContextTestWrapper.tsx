@@ -1,25 +1,17 @@
 import React, { useEffect } from "react";
 import { MockedResponse, MockedProvider } from "@apollo/client/testing";
-import { MemoryRouter, useLocation } from "react-router-dom";
+import { MemoryRouter } from "react-router-dom";
 
 import { IntelligencePanel } from "../src/components/corpuses/CorpusHome/intelligence/IntelligencePanel";
 import { openedCorpus } from "../src/graphql/cache";
 import { CorpusType } from "../src/types/graphql-api";
+import { LocationProbe } from "./utils/LocationProbe";
 
 interface IntelligencePanelCorpusContextTestWrapperProps {
   corpusId: string;
   corpus: CorpusType;
   mocks: MockedResponse[];
 }
-
-const LocationProbe: React.FC = () => {
-  const location = useLocation();
-  return (
-    <div data-testid="router-location" style={{ display: "none" }}>
-      {location.pathname + location.search}
-    </div>
-  );
-};
 
 /** Browser-side harness for corpus-aware collection-index navigation. */
 export const IntelligencePanelCorpusContextTestWrapper: React.FC<

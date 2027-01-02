@@ -6,6 +6,7 @@ import {
   getDocumentVersionUrl,
   navigateToCorpus,
   navigateToDocument,
+  navigateToRelationshipDocument,
   isCanonicalPath,
   parseRoute,
   parseQueryParam,
@@ -18,6 +19,7 @@ import {
   navigateToThreadWithMessage,
   clearThreadSelection,
   getResearchReportUrl,
+  withDocumentCreator,
 } from "../navigationUtils";
 import { CorpusType, DocumentType } from "../../types/graphql-api";
 
@@ -213,6 +215,27 @@ describe("getDocumentUrl()", () => {
   describe("with corpus context", () => {
     it("should generate document in corpus URL", () => {
       expect(getDocumentUrl(mockDocument, mockCorpus)).toBe(
+        "/d/john/my-corpus/my-document?creator=john"
+      );
+    });
+
+    it("should tell documents with the same slug apart", () => {
+      // John's may be the newer one, which the path alone does not open. So his
+      // is named as well, although the corpus is his too.
+      const urls = ["john", "jane"].map((slug) =>
+        getDocumentUrl({ ...mockDocument, creator: { slug } }, mockCorpus, {
+          annotationIds: ["7"],
+          version: 2,
+        })
+      );
+      expect(urls).toEqual([
+        "/d/john/my-corpus/my-document?creator=john&ann=7&v=2",
+        "/d/john/my-corpus/my-document?creator=jane&ann=7&v=2",
+      ]);
+    });
+
+    it("should name no creator when it is not known", () => {
+      expect(getDocumentUrl({ slug: "my-document" }, mockCorpus)).toBe(
         "/d/john/my-corpus/my-document"
       );
     });
@@ -287,6 +310,21 @@ describe("isCanonicalPath()", () => {
     expect(isCanonicalPath("/c/John/Corpus", "/c/john/corpus")).toBe(true);
   });
 
+  it("should tell documents with the same slug apart by their creator", () => {
+    const path = "/d/john/corpus/doc";
+    expect(
+      isCanonicalPath(`${path}?ann=1&creator=jane`, `${path}?creator=jane`)
+    ).toBe(true);
+    expect(
+      isCanonicalPath(`${path}?creator=john`, `${path}?creator=jane`)
+    ).toBe(false);
+    expect(isCanonicalPath(path, `${path}?creator=jane`)).toBe(false);
+    // Slugs of users are case-sensitive, so these are two people.
+    expect(
+      isCanonicalPath(`${path}?creator=Jane`, `${path}?creator=jane`)
+    ).toBe(false);
+  });
+
   it("should return false for different paths", () => {
     expect(isCanonicalPath("/c/john/corpus1", "/c/john/corpus2")).toBe(false);
   });
@@ -354,7 +392,21 @@ describe("navigateToDocument()", () => {
   it("should navigate to document in corpus", () => {
     const mockNavigate = vi.fn();
     navigateToDocument(mockDocument, mockCorpus, mockNavigate);
-    expect(mockNavigate).toHaveBeenCalledWith("/d/john/my-corpus/my-document");
+    expect(mockNavigate).toHaveBeenCalledWith(
+      "/d/john/my-corpus/my-document?creator=john"
+    );
+  });
+
+  it("should navigate between two documents with the same slug", () => {
+    const mockNavigate = vi.fn();
+    const janes = { ...mockDocument, creator: { id: "user-2", slug: "jane" } };
+    const atJanes = "/d/john/my-corpus/my-document?creator=jane&tab=notes";
+    navigateToDocument(janes, mockCorpus, mockNavigate, atJanes);
+    expect(mockNavigate).not.toHaveBeenCalled();
+    navigateToDocument(mockDocument, mockCorpus, mockNavigate, atJanes);
+    expect(mockNavigate).toHaveBeenCalledWith(
+      "/d/john/my-corpus/my-document?creator=john"
+    );
   });
 
   it("should append query params", () => {
@@ -383,6 +435,38 @@ describe("navigateToDocument()", () => {
     const invalidDoc = { ...mockDocument, slug: "" };
     navigateToDocument(invalidDoc as DocumentType, null, mockNavigate);
     expect(mockNavigate).not.toHaveBeenCalled();
+  });
+});
+
+describe("navigateToRelationshipDocument()", () => {
+  const corpus = { id: "corpus-1", slug: "deals", creator: { slug: "ann" } };
+
+  it("should name the creator of the document, never that of the corpus", () => {
+    for (const [creator, url] of [
+      [{ slug: "bob" }, "/d/ann/deals/nda?creator=bob"],
+      [undefined, "/d/ann/deals/nda"],
+      [null, "/d/ann/deals/nda"],
+    ] as const) {
+      const mockNavigate = vi.fn();
+      const document = { id: "doc-1", title: "NDA", slug: "nda", creator };
+      navigateToRelationshipDocument(document, corpus, mockNavigate);
+      expect(mockNavigate).toHaveBeenCalledWith(url);
+    }
+  });
+});
+
+describe("withDocumentCreator()", () => {
+  it.each([
+    ["", "bob", "?creator=bob"],
+    ["?ann=1,2", "bob", "?ann=1%2C2&creator=bob"],
+    ["?creator=ann&v=2", "bob", "?creator=bob&v=2"],
+    ["?creator=ann&v=2", undefined, "?v=2"],
+    ["?creator=ann", null, ""],
+    // Left as it is, so that nothing navigates to where it is already.
+    ["?ann=1,2&creator=bob", "bob", "?ann=1,2&creator=bob"],
+    ["?ann=1,2", undefined, "?ann=1,2"],
+  ])("turns %j for %j into %j", (search, creator, expected) => {
+    expect(withDocumentCreator(search, creator)).toBe(expected);
   });
 });
 
@@ -1128,6 +1212,28 @@ describe("getDocumentVersionUrl()", () => {
         { documentSlug: "contract-v3", versionNumber: 3, isCurrent: true }
       )
     ).toBe("/d/alice/filings/contract-v3?tab=notes");
+  });
+
+  it("names the creator of the version, who can be another person", () => {
+    const version = {
+      documentSlug: "contract-v3",
+      documentCreatorSlug: "bob",
+      versionNumber: 3,
+      isCurrent: false,
+    };
+    for (const search of ["?creator=alice&v=1", "?v=1"]) {
+      const url = getDocumentVersionUrl({ ...corpusDocRoute, search }, version);
+      const [pathname, query] = url.split("?");
+      expect(pathname).toBe("/d/alice/filings/contract-v3");
+      expect(Object.fromEntries(new URLSearchParams(query))).toEqual({
+        creator: "bob",
+        v: "3",
+      });
+    }
+    // Without a corpus the path names the creator.
+    expect(
+      getDocumentVersionUrl({ pathname: "/d/bob/old", search: "" }, version)
+    ).toBe("/d/bob/contract-v3?v=3");
   });
 
   it("leaves a non-document pathname alone — the viewer is an overlay", () => {

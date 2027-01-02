@@ -73,6 +73,18 @@ class ExtractMentionsTests(SimpleTestCase):
         self.assertEqual(mentions[0].type, "document")
         self.assertEqual(mentions[0].slug, "spec-doc")
         self.assertEqual(mentions[0].corpus_slug, "acme-corp")
+        self.assertIsNone(mentions[0].document_creator_slug)
+
+    def test_extracts_the_creator_of_a_document_in_a_corpus(self):
+        """Two documents there can have the same slug."""
+        address = "/d/jdoe/acme-corp/spec-doc"
+        mentions = extract_mentions(
+            f"[a]({address}?creator=jdoe) [b]({address}?creator=asmith&v=2)"
+        )
+        self.assertEqual(
+            [(m.type, m.slug, m.document_creator_slug) for m in mentions],
+            [("document", "spec-doc", "jdoe"), ("document", "spec-doc", "asmith")],
+        )
 
     def test_extracts_standalone_document_mention(self):
         body = "Read [Spec doc](/d/jdoe/spec-doc) closely."

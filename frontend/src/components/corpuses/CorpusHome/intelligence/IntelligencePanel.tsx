@@ -10,6 +10,7 @@ import {
 } from "../../../../assets/configurations/osLegalStyles";
 import { CORPUS_DOCUMENTS_TOC_LIMIT } from "../../../../assets/configurations/constants";
 import {
+  CollectionOverviewDocNode,
   GET_CORPUS_COLLECTION_DOCS,
   GetCorpusCollectionDocsInput,
   GetCorpusCollectionDocsOutput,
@@ -385,7 +386,7 @@ export const IntelligencePanel: React.FC<IntelligencePanelProps> = ({
   const referenceCount = govData?.governanceGraph?.mentionCount ?? 0;
 
   const handleDocumentOpen = useCallback(
-    (doc: { id: string; title: string; slug: string }) => {
+    (doc: CollectionOverviewDocNode) => {
       // The index is corpus-scoped. Keep that context in the document URL so
       // the viewer recognizes the document as already belonging to this corpus.
       if (activeCorpus?.id === corpusId) {
@@ -393,13 +394,13 @@ export const IntelligencePanel: React.FC<IntelligencePanelProps> = ({
           doc,
           activeCorpus,
           navigate,
-          window.location.pathname
+          window.location.pathname + window.location.search
         );
         return;
       }
 
       // CAML embeds can also be rendered outside a loaded corpus route.
-      void navigateToDocumentById(doc.id);
+      void navigateToDocumentById(doc.id, corpusId);
     },
     [activeCorpus, corpusId, navigate, navigateToDocumentById]
   );

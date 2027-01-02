@@ -85,7 +85,9 @@ class TestCamlRewriteUnit(TestCase):
             annot_old_id_to_new_pk={},
         )
 
-        self.assertIn("[the lease](/d/caml-user/my-corpus/lease)", rewritten)
+        self.assertIn(
+            "[the lease](/d/caml-user/my-corpus/lease?creator=caml-user)", rewritten
+        )
         self.assertEqual(stats["documents_resolved"], 1)
         self.assertEqual(stats["documents_unresolved"], 0)
 
@@ -102,7 +104,10 @@ class TestCamlRewriteUnit(TestCase):
             annot_old_id_to_new_pk={"old-42": self.annotation.pk},
         )
 
-        expected_url = f"/d/caml-user/my-corpus/lease?ann={self.annotation.pk}"
+        expected_url = (
+            "/d/caml-user/my-corpus/lease"
+            f"?creator=caml-user&ann={self.annotation.pk}"
+        )
         self.assertIn(f"[this clause]({expected_url})", rewritten)
         self.assertEqual(stats["annotations_resolved"], 1)
 
@@ -118,7 +123,7 @@ class TestCamlRewriteUnit(TestCase):
             annot_old_id_to_new_pk={7: self.annotation.pk},
         )
 
-        self.assertIn(f"?ann={self.annotation.pk})", rewritten)
+        self.assertIn(f"&ann={self.annotation.pk})", rewritten)
         self.assertEqual(stats["annotations_resolved"], 1)
 
     def test_unresolved_document_ref_is_left_unchanged(self):
@@ -165,6 +170,24 @@ class TestCamlRewriteUnit(TestCase):
         self.assertIn("oc-import://annotation/old-99", rewritten)
         self.assertEqual(stats["annotations_unresolved"], 1)
         self.assertEqual(stats["annotations_resolved"], 0)
+
+    def test_a_document_without_an_address_is_left_unchanged(self):
+        """A link with an empty segment would lead nowhere."""
+        Document.objects.filter(pk=self.doc.pk).update(slug="")
+        self.doc.refresh_from_db()
+        content = (
+            "[lease](oc-import://document/lease.pdf) "
+            "[clause](oc-import://annotation/1)"
+        )
+        rewritten, stats = rewrite_oc_import_links(
+            content=content,
+            corpus=self.corpus,
+            doc_filename_to_doc={"lease.pdf": self.doc},
+            annot_old_id_to_new_pk={"1": self.annotation.pk},
+        )
+        self.assertEqual(rewritten, content)
+        self.assertEqual(stats["documents_unresolved"], 1)
+        self.assertEqual(stats["annotations_unresolved"], 1)
 
     def test_non_oc_import_links_are_passthrough(self):
         content = (
@@ -220,8 +243,8 @@ class TestCamlRewriteUnit(TestCase):
             annot_old_id_to_new_pk={"old-42": self.annotation.pk},
         )
 
-        self.assertIn("/d/caml-user/my-corpus/lease)", rewritten)
-        self.assertIn(f"?ann={self.annotation.pk})", rewritten)
+        self.assertIn("/d/caml-user/my-corpus/lease?creator=caml-user)", rewritten)
+        self.assertIn(f"&ann={self.annotation.pk})", rewritten)
         self.assertEqual(stats["documents_resolved"], 1)
         self.assertEqual(stats["annotations_resolved"], 1)
 
@@ -293,7 +316,7 @@ class TestImportMdDescriptionRewriteIntegration(TestCase):
         saved = read_caml_body(head)
 
         self.assertIn("/d/caml-user2/c2/lease2", saved)
-        self.assertIn(f"?ann={self.annot.pk}", saved)
+        self.assertIn(f"&ann={self.annot.pk}", saved)
         self.assertNotIn("oc-import://", saved)
 
     def test_rewrite_skipped_when_maps_omitted(self):

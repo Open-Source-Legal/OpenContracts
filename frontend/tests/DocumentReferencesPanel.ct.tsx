@@ -11,6 +11,7 @@ import { test, expect } from "./utils/coverage";
 import { MockedProvider } from "@apollo/client/testing";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
 import { DocumentReferencesPanel } from "../src/components/knowledge_base/document/DocumentReferencesPanel";
+import { LocationProbe } from "./utils/LocationProbe";
 import { docScreenshot } from "./utils/docScreenshot";
 import {
   GET_CORPUS_REFERENCES_FOR_DOCUMENT,
@@ -141,6 +142,7 @@ test.describe("DocumentReferencesPanel", () => {
           id: "current-law",
           title: "DGCL § 145",
           slug: "dgcl-145-3",
+          creator: { slug: "clerk" },
         },
         targetCorpus: { slug: "dgcl", creator: { slug: "owner" } },
       },
@@ -158,7 +160,7 @@ test.describe("DocumentReferencesPanel", () => {
     );
     await expect(
       page.getByRole("link", { name: "current v3" })
-    ).toHaveAttribute("href", "/d/owner/dgcl/dgcl-145-3");
+    ).toHaveAttribute("href", "/d/owner/dgcl/dgcl-145-3?creator=clerk");
   });
 
   test("routes an external cited version through the app's URL safety gate", async ({
@@ -352,9 +354,9 @@ test.describe("DocumentReferencesPanel", () => {
   }) => {
     // Inbound rows have no link_url — they resolve the source document's slugs
     // via GET_DOCUMENT_BY_ID_FOR_REDIRECT, then navigate to its canonical path.
-    // The redirect query carries no corpus context (DocumentType has no corpus
-    // field — documents relate to corpora via paths), so the resulting path is
-    // the document's standalone canonical path: /d/{creator}/{doc}.
+    // Nothing is mocked for the lookup in the corpus, as for a document that is no
+    // longer there, so the resulting path is the document's standalone canonical
+    // path: /d/{creator}/{doc}.
     const redirectMock = {
       request: {
         query: GET_DOCUMENT_BY_ID_FOR_REDIRECT,
@@ -417,6 +419,55 @@ test.describe("DocumentReferencesPanel", () => {
     ).toBeVisible({ timeout: 10000 });
 
     await component.unmount();
+  });
+
+  test("an inbound row opens a document that only the corpus opens", async ({
+    mount,
+    page,
+  }) => {
+    const inTheCorpus = {
+      request: {
+        query: GET_DOCUMENT_BY_ID_FOR_REDIRECT,
+        variables: { id: OTHER_DOC_ID, corpusId: CORPUS_ID },
+      },
+      result: {
+        data: {
+          document: {
+            id: OTHER_DOC_ID,
+            slug: "amendment-1",
+            title: "Amendment No. 1",
+            creator: { id: "u2", slug: "bob", username: "", email: "" },
+            linkCorpus: {
+              id: CORPUS_ID,
+              slug: "deals",
+              creator: { id: "u1", slug: "ann" },
+            },
+          },
+        },
+      },
+    };
+    await mount(
+      <MemoryRouter initialEntries={["/"]}>
+        <MockedProvider
+          mocks={[
+            makeMock(REFERENCE_ROWS),
+            makeMock(REFERENCE_ROWS),
+            inTheCorpus,
+          ]}
+          addTypename={false}
+        >
+          <DocumentReferencesPanel documentId={DOC_ID} corpusId={CORPUS_ID} />
+        </MockedProvider>
+        <LocationProbe />
+      </MemoryRouter>
+    );
+    await page
+      .getByTestId("references-panel-inbound-row")
+      .filter({ hasText: "Amendment No. 1" })
+      .click();
+    await expect(page.getByTestId("router-location")).toHaveText(
+      "/d/ann/deals/amendment-1?creator=bob"
+    );
   });
 
   test("can reveal historical citations from the empty current view", async ({

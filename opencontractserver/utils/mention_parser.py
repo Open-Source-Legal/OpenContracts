@@ -20,6 +20,7 @@ from django.contrib.auth import get_user_model
 from django.db import transaction
 
 from opencontractserver.shared.services.base import BaseService
+from opencontractserver.utils.frontend_paths import document_creator_in
 
 logger = logging.getLogger(__name__)
 
@@ -27,11 +28,13 @@ User = get_user_model()
 
 
 class DocumentAddress(NamedTuple):
-    """The slugs in a document's URL. The owner is that of the corpus, if there is one."""
+    """The slugs in a document's URL. The owner is that of the corpus, if there is one,
+    and ``creator_slug`` then says whose document it is."""
 
     owner_slug: str
     document_slug: str
     corpus_slug: Optional[str] = None
+    creator_slug: Optional[str] = None
 
 
 def parse_mentions_from_content(markdown_content: str) -> dict[str, Any]:
@@ -42,7 +45,7 @@ def parse_mentions_from_content(markdown_content: str) -> dict[str, Any]:
     - /users/{userSlug} → user
     - /c/{userIdent}/{corpusIdent} → corpus
     - /d/{userIdent}/{docIdent} → document (standalone)
-    - /d/{userIdent}/{corpusIdent}/{docIdent} → document (in corpus)
+    - /d/{userIdent}/{corpusIdent}/{docIdent}?creator={docCreatorIdent} → document (in corpus)
     - /d/...?ann={annotationId} → annotation
     - /agents/{agentSlug} → agent (global)
     - /c/{userIdent}/{corpusIdent}/agents/{agentSlug} → agent (corpus-scoped)
@@ -115,7 +118,12 @@ def parse_mentions_from_content(markdown_content: str) -> dict[str, Any]:
                 if len(parts) < 4:
                     continue
                 address = (
-                    DocumentAddress(parts[2], parts[4], corpus_slug=parts[3])
+                    DocumentAddress(
+                        parts[2],
+                        parts[4],
+                        corpus_slug=parts[3],
+                        creator_slug=document_creator_in(parsed.query),
+                    )
                     if len(parts) >= 5
                     else DocumentAddress(parts[2], parts[3])
                 )
@@ -211,7 +219,7 @@ def link_message_to_resources(
         address = mentioned_ids["documents"][0]
 
         try:
-            document = DocumentAddressService.resolve(author, *address)
+            document = DocumentAddressService.resolve(author, **address._asdict())
             if document is None:
                 logger.warning(f"Document {address} not found or not accessible")
             else:
