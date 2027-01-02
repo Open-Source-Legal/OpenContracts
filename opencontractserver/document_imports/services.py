@@ -383,13 +383,7 @@ def detect_mime_type(file_bytes: bytes, filename: str | None) -> str | None:
 
 
 def check_usage_cap(user) -> None:
-    """
-    Raise :class:`PermissionError` if ``user`` has hit the per-user
-    document cap. Public so transports can run this check before any
-    transport-specific resolution (e.g. ``ingestion_source_id`` lookup
-    in the GraphQL upload mutation) — keeping the cap error visible to
-    capped users even when other inputs are invalid.
-    """
+    """Raise :class:`PermissionError` if ``user`` has hit the per-user document cap."""
     if (
         user.is_usage_capped
         and DocumentService.count_toward_quota(user)

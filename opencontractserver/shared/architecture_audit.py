@@ -773,9 +773,11 @@ def authorization_names(
     tree = ast.parse(source)
     # Local names of the package, of its modules and of the packages that it is in.
     leads: dict[str, str] = {}
+    loaded = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
+                loaded.add(alias.name)
                 top = alias.name.partition(".")[0]
                 if alias.asname or top == _PACKAGE.partition(".")[0]:
                     leads[alias.asname or top] = alias.name if alias.asname else top
@@ -786,20 +788,21 @@ def authorization_names(
             yield inside if "." in inside else f"__init__.{inside}"
         else:
             leads[local] = name
-    used = set()
+            loaded.add(name)
+    used: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute):
             local, _, rest = ast.unparse(node.value).partition(".")
             path = ".".join(filter(None, (leads.get(local, ""), rest, node.attr)))
             inside = passed_on.get(path, path).removeprefix(f"{_PACKAGE}.")
             if path.startswith(f"{_PACKAGE}.") or path in passed_on:
-                used.add(local)
+                used |= {path.rpartition(".")[0], _PACKAGE}
                 if inside.count(".") == 1:
                     yield inside
                 elif "." not in inside and inside not in modules:
                     yield f"__init__.{inside}"
-    for local, name in leads.items():
-        if name.startswith(_PACKAGE) and local not in used:
+    for name in loaded - used:
+        if name.startswith(_PACKAGE):
             yield name.rpartition(".")[2]
 
 

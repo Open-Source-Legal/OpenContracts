@@ -810,7 +810,7 @@ prompt, and everyone who can read the corpus sees its answer.
   extract are left out, also from searches, unless the person who set up the
   action can read them. Messages are posted as the action's own agent, so an
   action without an agent cannot post.
-  (`RunScope` in the same module)
+  (`shared/services/authorization/corpus_actions.py::RunScope`)
 - No run gets the tools in `constants/tools.py::CORPUS_CREATING_TOOLS`.
 - Tools that answer from everything the acting user can see, listed in
   `constants/tools.py::ACTOR_SCOPED_TOOLS`, are left out unless the person who
