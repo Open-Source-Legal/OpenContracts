@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import styled from "styled-components";
 import { OS_LEGAL_COLORS } from "../../../assets/configurations/osLegalStyles";
 import { JsonEditor } from "../../widgets/json/JsonEditor";
@@ -18,11 +18,6 @@ export const CellEditor: React.FC<CellEditorProps> = ({
 }) => {
   const [editedValue, setEditedValue] = useState(value);
 
-  // Sync editedValue when value prop changes
-  useEffect(() => {
-    setEditedValue(value);
-  }, [value]);
-
   const isObject = typeof value === "object" && value !== null;
 
   const handleSave = () => {
@@ -41,7 +36,7 @@ export const CellEditor: React.FC<CellEditorProps> = ({
         <CloseModalButton onClick={onClose}>&times;</CloseModalButton>
         <ModalHeader>Edit Value</ModalHeader>
         {isObject ? (
-          <JsonEditor value={value} onChange={setEditedValue} />
+          <JsonEditor initialValue={value} onChange={setEditedValue} />
         ) : (
           <InputField
             type="text"

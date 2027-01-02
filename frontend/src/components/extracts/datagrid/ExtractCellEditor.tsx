@@ -67,7 +67,7 @@ export const ExtractCellEditor: React.FC<ExtractCellEditorProps> = ({
         }}
       >
         <JsonEditor
-          value={initialValue || (extractIsList ? [] : {})}
+          initialValue={initialValue || (extractIsList ? [] : {})}
           onChange={setValue}
         />
       </ModalBody>

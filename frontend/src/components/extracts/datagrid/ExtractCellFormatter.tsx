@@ -271,7 +271,6 @@ export const ExtractCellFormatter: React.FC<ExtractCellFormatterProps> = ({
   };
 
   const openViewer = () => {
-    setJsonDraft(displayedValue);
     setIsModalOpen(true);
   };
 
@@ -560,9 +559,12 @@ export const ExtractCellFormatter: React.FC<ExtractCellFormatterProps> = ({
             <ModalBody>
               {isModalOpen &&
                 (canEdit ? (
-                  <JsonEditor value={displayedValue} onChange={setJsonDraft} />
+                  <JsonEditor
+                    initialValue={displayedValue}
+                    onChange={setJsonDraft}
+                  />
                 ) : (
-                  <JsonViewer value={displayedValue} />
+                  <JsonViewer value={displayedValue} collapsed={false} />
                 ))}
             </ModalBody>
             <ModalFooter>
@@ -584,7 +586,7 @@ export const ExtractCellFormatter: React.FC<ExtractCellFormatterProps> = ({
             <ModalHeader>Original Value</ModalHeader>
             <ModalBody>
               {typeof value === "object" && value !== null ? (
-                <JsonViewer value={value} />
+                <JsonViewer value={value} collapsed={false} />
               ) : (
                 <div style={{ padding: "20px" }}>{String(value)}</div>
               )}

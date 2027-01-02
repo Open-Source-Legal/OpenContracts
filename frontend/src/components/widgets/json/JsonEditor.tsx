@@ -8,22 +8,26 @@ import { OS_LEGAL_COLORS } from "../../../assets/configurations/osLegalStyles";
 import { parseJsonContainer } from "../../../utils/json";
 
 interface JsonEditorProps {
-  value: object;
+  /** Read once, on mount, so a later change cannot replace what is being typed. */
+  initialValue: object;
   /** Receives the parsed JSON, or undefined while the text is invalid. */
   onChange: (value: object | undefined) => void;
 }
 
 /** Text editor for a JSON object or array, with inline validation. */
-export const JsonEditor: React.FC<JsonEditorProps> = ({ value, onChange }) => {
-  const source = JSON.stringify(value, null, JSON_INDENT_SPACES);
-  const [text, setText] = useState(source);
-
-  // Compare serialized content, so a re-render with an equal value keeps typing.
-  useEffect(() => {
-    setText(source);
-  }, [source]);
-
+export const JsonEditor: React.FC<JsonEditorProps> = ({
+  initialValue,
+  onChange,
+}) => {
+  const [text, setText] = useState(() =>
+    JSON.stringify(initialValue, null, JSON_INDENT_SPACES)
+  );
   const { error } = parseJsonContainer(text);
+
+  // Report the shown text on mount, so what Save sends is what is on screen.
+  useEffect(() => {
+    onChange(parseJsonContainer(text).value);
+  }, []);
 
   return (
     <div>

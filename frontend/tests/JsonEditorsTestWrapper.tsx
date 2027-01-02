@@ -24,9 +24,10 @@ export const CellEditorHarness: React.FC<{ value: object }> = ({ value }) => {
   );
 };
 
-export const ExtractCellEditorHarness: React.FC<{ value: object }> = ({
-  value,
-}) => {
+export const ExtractCellEditorHarness: React.FC<{
+  value: object | "";
+  extractIsList?: boolean;
+}> = ({ value, extractIsList = false }) => {
   const [saved, setSaved] = useState<unknown>(undefined);
   return (
     <>
@@ -36,7 +37,7 @@ export const ExtractCellEditorHarness: React.FC<{ value: object }> = ({
         onRowChange={(row) => setSaved(row.col1)}
         onClose={() => {}}
         schema={{ type: "object" }}
-        extractIsList={false}
+        extractIsList={extractIsList}
       />
       <Saved value={saved} />
     </>

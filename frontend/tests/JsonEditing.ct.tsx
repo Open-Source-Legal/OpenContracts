@@ -98,4 +98,69 @@ test.describe("JSON datacell viewing and editing", () => {
     await expect(page.getByRole("textbox")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Save" })).toHaveCount(0);
   });
+
+  for (const [kind, extractIsList, empty] of [
+    ["object", false, "{}"],
+    ["list", true, "[]"],
+  ] as const) {
+    test(`an empty ${kind} cell saves what the editor shows`, async ({
+      mount,
+      page,
+    }) => {
+      await mount(
+        <ExtractCellEditorHarness value="" extractIsList={extractIsList} />
+      );
+      await page.getByRole("button", { name: "Edit JSON" }).click();
+      await expect(
+        page.getByRole("textbox", { name: "JSON value" })
+      ).toHaveValue(empty);
+
+      await page.getByRole("button", { name: "Save" }).click();
+      await expect(page.getByTestId("saved")).toHaveText(empty);
+    });
+  }
+
+  test("a late response does not replace text being edited", async ({
+    mount,
+    page,
+  }) => {
+    const edits: unknown[] = [];
+    const formatter = (cellValue: object) => (
+      <ExtractCellFormatterTestWrapper
+        value={cellValue}
+        cellStatus={null}
+        isExtractComplete
+        onEdit={(_, data) => edits.push(data)}
+      />
+    );
+    const component = await mount(formatter(value));
+    await page.getByText("View/Edit JSON").click();
+    const editor = page.getByRole("textbox", { name: "JSON value" });
+    await editor.fill(JSON.stringify(edited));
+
+    await component.update(formatter({ party: "Initech" }));
+
+    await expect(editor).toHaveValue(JSON.stringify(edited));
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect.poll(() => edits).toEqual([edited]);
+  });
+
+  test("the read-only viewer shows long and deeply nested values", async ({
+    mount,
+    page,
+  }) => {
+    const clause =
+      "Either party may terminate this agreement on ninety days notice.";
+    await mount(
+      <ExtractCellFormatterTestWrapper
+        value={{ a: { b: { c: clause } } }}
+        cellStatus={null}
+        isExtractComplete
+        readOnly
+      />
+    );
+    await page.getByText("View/Edit JSON").click();
+
+    await expect(page.getByText(clause)).toBeVisible();
+  });
 });
