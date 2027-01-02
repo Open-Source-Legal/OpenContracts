@@ -12,7 +12,8 @@ import { CellStatus } from "../../../types/extract-grid";
 import styled from "styled-components";
 import { JSONSchema7 } from "json-schema";
 import { ExtractCellEditor } from "./ExtractCellEditor";
-import ReactJson from "react-json-view";
+import { JsonEditor } from "../../widgets/json/JsonEditor";
+import { JsonViewer } from "../../widgets/json/JsonViewer";
 import { TruncatedText } from "../../widgets/data-display/TruncatedText";
 import { useReactiveVar } from "@apollo/client";
 import {
@@ -165,6 +166,7 @@ export const ExtractCellFormatter: React.FC<ExtractCellFormatterProps> = ({
   const [isPopupOpen, setIsPopupOpen] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [jsonDraft, setJsonDraft] = useState<object | undefined>(undefined);
   const [isOriginalModalOpen, setIsOriginalModalOpen] = useState(false);
 
   const [viewSourceAnnotations, setViewSourceAnnotations] = useState<
@@ -284,9 +286,11 @@ export const ExtractCellFormatter: React.FC<ExtractCellFormatterProps> = ({
     setIsOriginalModalOpen(false);
   };
 
-  const handleJsonEdit = (edit: any) => {
-    const updatedValue = edit.updated_src;
-    onEdit(cellId, updatedValue);
+  const canEdit = !readOnly;
+
+  const saveJson = () => {
+    onEdit(cellId, jsonDraft);
+    closeModal();
   };
 
   const displayedValue =
@@ -553,36 +557,38 @@ export const ExtractCellFormatter: React.FC<ExtractCellFormatterProps> = ({
             </Modal>
           )}
           <Modal open={isModalOpen} onClose={closeModal}>
-            <ModalHeader>Edit JSON Data</ModalHeader>
+            <ModalHeader>{canEdit ? "Edit" : "View"} JSON Data</ModalHeader>
             <ModalBody>
-              <ReactJson
-                src={displayedValue}
-                onEdit={handleJsonEdit}
-                onAdd={handleJsonEdit}
-                onDelete={handleJsonEdit}
-                theme="rjv-default"
-                style={{ padding: "20px" }}
-                enableClipboard={false}
-                displayDataTypes={false}
-              />
+              {isModalOpen &&
+                (canEdit ? (
+                  <JsonEditor
+                    initialValue={displayedValue}
+                    onChange={setJsonDraft}
+                  />
+                ) : (
+                  <JsonViewer value={displayedValue} collapsed={false} />
+                ))}
             </ModalBody>
             <ModalFooter>
               <Button variant="secondary" onClick={closeModal}>
-                Close
+                {canEdit ? "Cancel" : "Close"}
               </Button>
+              {canEdit && (
+                <Button
+                  variant="primary"
+                  onClick={saveJson}
+                  disabled={jsonDraft === undefined}
+                >
+                  Save
+                </Button>
+              )}
             </ModalFooter>
           </Modal>
           <Modal open={isOriginalModalOpen} onClose={closeOriginalModal}>
             <ModalHeader>Original Value</ModalHeader>
             <ModalBody>
               {typeof value === "object" && value !== null ? (
-                <ReactJson
-                  src={value}
-                  theme="rjv-default"
-                  style={{ padding: "20px" }}
-                  enableClipboard={false}
-                  displayDataTypes={false}
-                />
+                <JsonViewer value={value} collapsed={false} />
               ) : (
                 <div style={{ padding: "20px" }}>{String(value)}</div>
               )}

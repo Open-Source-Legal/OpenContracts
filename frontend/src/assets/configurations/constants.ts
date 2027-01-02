@@ -1165,3 +1165,8 @@ export const BRAND_TAGLINE = "The open-source document backend for legal AI";
 export const BRAND_TITLE = `${BRAND_NAME} — ${BRAND_TAGLINE.charAt(0).toLowerCase()}${BRAND_TAGLINE.slice(1)}`;
 export const BRAND_DESCRIPTION =
   "OpenContracts turns a repository of contracts, filings and statutes into an open citation graph that people and AI agents read, annotate and query over GraphQL, REST and MCP.";
+
+// JSON viewing and editing (extract datacells)
+export const JSON_INDENT_SPACES = 2;
+export const JSON_EDITOR_ROWS = 16;
+export const JSON_VIEWER_COLLAPSE_DEPTH = 2;
