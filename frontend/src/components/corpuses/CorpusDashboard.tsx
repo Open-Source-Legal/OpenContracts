@@ -14,9 +14,9 @@ import {
   GetCorpusStatsInputType,
   GetCorpusStatsOutputType,
 } from "../../graphql/queries";
-import CountUp from "react-countup";
 import { CorpusType } from "../../types/graphql-api";
 import useWindowDimensions from "../hooks/WindowDimensionHook";
+import { CountUp } from "../widgets/data-display/CountUp";
 import { MOBILE_VIEW_BREAKPOINT } from "../../assets/configurations/constants";
 import { OS_LEGAL_COLORS } from "../../assets/configurations/osLegalStyles";
 import styled from "styled-components";
@@ -41,7 +41,7 @@ export const StatisticWithAnimation = ({
       </StatisticIconWrapper>
       <StatisticContent>
         <StatisticValue>
-          <CountUp end={value} duration={1.5} />
+          <CountUp end={value} />
         </StatisticValue>
         <StatisticLabel>{label}</StatisticLabel>
       </StatisticContent>

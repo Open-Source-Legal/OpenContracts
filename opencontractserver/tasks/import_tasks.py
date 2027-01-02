@@ -16,7 +16,6 @@ if TYPE_CHECKING:
     from opencontractserver.users.models import User as UserModel
     from opencontractserver.utils.metadata_file_parser import DocumentMetadata
 
-import filetype
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
@@ -64,6 +63,7 @@ from opencontractserver.utils.importing import (
     prepare_import_labels,
     validate_labels_data,
 )
+from opencontractserver.utils.mime_sniffing import sniff_mime_type
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 from opencontractserver.utils.validate_export import validate_dumb_anchor_sidecar
 from opencontractserver.utils.zip_security import read_zip_member_bounded
@@ -346,15 +346,9 @@ def process_documents_zip(
                         continue
 
                     # Check file type
-                    kind = filetype.guess(file_bytes)
-                    if kind is None:
-                        # Try to detect plaintext using the improved utility
-                        if is_plaintext_content(file_bytes):
-                            kind = "text/plain"
-                        else:
-                            kind = None
-                    else:
-                        kind = kind.mime
+                    kind = sniff_mime_type(file_bytes)
+                    if kind is None and is_plaintext_content(file_bytes):
+                        kind = "text/plain"
 
                     # Convertible files (extension enabled on the
                     # configured file converter) take precedence over the
@@ -1097,13 +1091,9 @@ def _import_zip(
                         continue
 
                     # Validate MIME type
-                    kind = filetype.guess(file_bytes)
-                    if kind is None:
-                        mime_type = (
-                            "text/plain" if is_plaintext_content(file_bytes) else None
-                        )
-                    else:
-                        mime_type = kind.mime
+                    mime_type = sniff_mime_type(file_bytes)
+                    if mime_type is None and is_plaintext_content(file_bytes):
+                        mime_type = "text/plain"
 
                     # Convertible files (extension enabled on the configured
                     # file converter) take precedence over the native

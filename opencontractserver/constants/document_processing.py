@@ -27,8 +27,28 @@ DOCX_MIME_TYPE = (
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 )
 
+# MIME types for PowerPoint (PPTX) and Excel (XLSX) documents.
+PPTX_MIME_TYPE = (
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+)
+XLSX_MIME_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
 # MIME type for PDF documents.
 PDF_MIME_TYPE = "application/pdf"
+
+# MIME type for ZIP archives, and the signatures one can begin with: a member,
+# the end record of an empty archive, and the marker of a spanned one.
+ZIP_MIME_TYPE = "application/zip"
+ZIP_MAGIC_PREFIXES: tuple[bytes, ...] = (
+    b"PK\x03\x04",
+    b"PK\x05\x06",
+    b"PK\x07\x08",
+)
+
+# How much of a file ``utils/mime_sniffing.py::sniff_mime_type`` reads. It is
+# also more than the plaintext check samples (``is_plaintext_content``: 1024),
+# so the header of a streamed upload is judged like the whole file.
+MIME_SNIFF_BYTES = 8192
 
 # ``Document.file_type`` values of a PDF: the MIME type and
 # ``FileTypeEnum.PDF``. The parser accepts both (``pipeline/base/parser.py``).

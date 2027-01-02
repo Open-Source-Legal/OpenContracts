@@ -43,7 +43,6 @@ Twisted[tls,http2]>=26.10.0
 # ------------------------------------------------------------------------------
 djangorestframework==3.18.3  # https://github.com/encode/django-rest-framework
 django-cors-headers==4.9.0  # https://github.com/adamchainz/django-cors-headers
-drf-extra-fields==3.7.0  # https://github.com/Hipo/drf-extra-fields
 
 # Doc Analysis (NLP dependencies, placeholder) - WARNING, these are all in same environment... not ideal.
 # ------------------------------------------------------------------------------
@@ -94,7 +93,6 @@ shapely>=2.2.0  # https://github.com/shapely/shapely - spatial operations for bb
 # Data Processing Tools
 # -------------------------------------------------------------------------------
 opencv-python-headless==5.1.0.95 # https://github.com/opencv/opencv-python (headless: no GUI deps needed for server)
-filetype==1.2.0  # https://github.com/h2non/filetype.py
 
 # Permissioning
 # ------------------------------------------------------------------------------

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { useInView } from "react-cool-inview";
+import { useInView } from "../../../hooks/useInView";
 
 interface FetchMoreOnVisibleProps {
   fetchNextPage?: () => void | any;
@@ -38,7 +38,7 @@ export const FetchMoreOnVisible = ({
     unobserveOnEnter: triggerOnce,
   });
 
-  // react-cool-inview reports element movement, so vertical "up" means the user scrolled down.
+  // The direction is the element's own, so "up" means the user scrolled down.
 
   useEffect(() => {
     if (!inView) return;
