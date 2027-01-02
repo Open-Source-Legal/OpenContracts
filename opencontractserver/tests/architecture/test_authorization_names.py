@@ -1,13 +1,26 @@
-"""Each question about access has one name, and the docs have a table of them."""
+"""Each question about access has one name.
+
+Inside the package the docstring of ``authorization/__init__.py`` has them, and for everybody
+else the table in the guide.
+"""
 
 import ast
 import re
+from importlib import import_module
 
-from opencontractserver.shared.architecture_audit import GRAPHQL_DIR
+from opencontractserver.shared.architecture_audit import (
+    GRAPHQL_DIR,
+    iter_production_modules,
+)
+from opencontractserver.shared.services import BaseService, authorization
+from opencontractserver.shared.services.authorization.explain import load_service_rules
 
 ROOT = GRAPHQL_DIR.parents[1]
 PACKAGE = ROOT / "opencontractserver/shared/services/authorization"
-DOCS = ROOT / "docs/architecture/query_permission_patterns.md"
+GUIDE = ROOT / "docs/permissioning/consolidated_permissioning_guide.md"
+PATTERNS = ROOT / "docs/architecture/query_permission_patterns.md"
+# In ``shared/``: what other services and the generic mutations use.
+OF_NO_APP = {"BaseService", "RecordService", "TreeTraversalService"}
 
 # The modules about any model. The functions of the others are about something, and called
 # after it: ``can_edit_message``.
@@ -73,22 +86,19 @@ def aliases(module, names):
                 )
 
 
-def in_the_table():
-    section = DOCS.read_text(encoding="utf-8").partition(
-        "### Names inside the authorization package"
-    )[2]
-    rows = [line for line in section.partition("\n## ")[0].splitlines() if "|" in line]
-    return {name for row in rows for name in re.findall(r"`(\w+)`", row)} | {"may"}
+def in_the_docstring():
+    questions = (authorization.__doc__ or "").partition("\n* ")[2].partition("\n\n")[0]
+    return set(re.findall(r"``(\w+)``", questions)) | {"may"}
 
 
 def test_each_question_has_one_name():
-    """Use one of these. A new one goes into the table, with the question it answers."""
-    named = in_the_table()
+    """Use one of these. A new one goes into the docstring, with the question it answers."""
+    named = in_the_docstring()
     found = {name for module in GENERAL for name in functions(module)}
     others = set().union(*OTHERS.values())
-    assert not (new := found - named - others), f"Not in {DOCS.name}: {sorted(new)}"
+    assert not (new := found - named - others), f"Not in the docstring: {sorted(new)}"
     assert not (gone := (others | named) - found), f"No such function: {sorted(gone)}"
-    assert not (both := others & named), f"In the table as well: {sorted(both)}"
+    assert not (both := others & named), f"In the docstring as well: {sorted(both)}"
 
 
 def only_passes_on(function, names):
@@ -141,3 +151,61 @@ def test_documents_in_a_corpus_are_five_questions():
     }
     # Where somebody may annotate, and where a search looks.
     assert elsewhere == {"annotations.creation_paths", "retrieval.source_documents"}
+
+
+def test_the_guide_says_which_function_to_call():
+    """Every question that ``BaseService`` answers, and the methods of services named there."""
+    text = GUIDE.read_text(encoding="utf-8")
+    section = text.partition("## Which function do I call?")[2].partition("\n## ")[0]
+    named = set(re.findall(r"`(\w+)[`(]", section))
+    questions = {name for name in vars(BaseService) if not name.startswith("_")}
+    missing = questions - named - {"clamp_pagination", "log_action"}
+    assert not missing, f"Say in {GUIDE.name} what these are for: {sorted(missing)}"
+
+    load_service_rules()
+    services = {each.__name__: each for each in _subclasses(BaseService)}
+    methods = re.findall(r"`(\w+Service)\.(\w+)", section)
+    assert len(methods) > 10
+    gone = [
+        f"{service}.{method}"
+        for service, method in methods
+        if not hasattr(services.get(service), method)
+    ]
+    assert not gone, f"No such method: {gone}"
+
+
+def test_the_catalogue_has_every_service():
+    """And nothing that is gone. ``…Rules`` are part of the service that inherits them."""
+    services = {
+        name: getattr(import_module(".".join(module.parts)), name)
+        for path in iter_production_modules()
+        for name in re.findall(
+            r"^class (\w+Service)\b", path.read_text(encoding="utf-8"), re.M
+        )
+        if (module := path.relative_to(ROOT).with_suffix(""))
+    }
+    rows = re.findall(
+        r"^\| `\w+` \| (.*?) \| (.*) \|$", PATTERNS.read_text(encoding="utf-8"), re.M
+    )
+    listed = {
+        name for named, _ in rows for name in re.findall(r"`(\w+Service)`", named)
+    }
+    unlisted = services.keys() - listed - OF_NO_APP
+    assert not unlisted, f"Add to {PATTERNS.name}: {sorted(unlisted)}"
+    assert not listed - services.keys(), sorted(listed - services.keys())
+    gone = [
+        f"{named}: {method}"
+        for named, methods in rows
+        for method in re.findall(r"`(\w+)`", methods)
+        if not any(
+            hasattr(services.get(name), method)
+            for name in re.findall(r"`(\w+Service)`", named)
+        )
+    ]
+    assert not gone, f"No such method: {gone}"
+
+
+def _subclasses(kind):
+    for each in kind.__subclasses__():
+        yield each
+        yield from _subclasses(each)

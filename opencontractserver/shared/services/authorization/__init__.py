@@ -1,4 +1,25 @@
-"""Shared authorization rules. Domain services choose the operation and own side effects."""
+"""The rules about access. Inside this package, each question has one name.
+
+Others ask ``BaseService`` or the service of an app. What they may import from here is listed
+in ``tests/architecture/test_authorization_boundary.py``. ``policies.py`` says which rule decides
+for a model.
+
+* May they do this, by the whole rule of the model (``policies.py``)? ``visible``, ``allowed``
+  and ``rights`` for many rows, ``can`` for one.
+* Does the row itself give it to them, as author, by a grant or by the public flag
+  (``standard.py``)? ``by_own_rights`` and ``rows_by_own_rights``, ``has_own_rights`` for one.
+* Is it theirs, for what stays with an author (``roles.py``)? ``owned_rows``, ``owns`` for one,
+  and ``own_row`` by ID.
+* Do they run this installation (``roles.py``)? ``site_admin``, and ``administers`` before a
+  write.
+
+``tests/permissioning/test_rights_of_lists.py`` compares lists and checks for every model.
+``may`` is ``can`` for what somebody attempts: it leaves a record of a refusal.
+
+Who may change a row is said once for each model, as a ``Rule`` (``rules.py``): ``where`` is the
+query, and ``allows`` the check of one row. Ask the functions above and not the rule itself. It
+says nothing about READ or a wall around the row.
+"""
 
 from django.db.models import QuerySet
 

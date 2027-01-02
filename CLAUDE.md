@@ -482,7 +482,7 @@ Then use the printed session key directly in curl or Playwright route intercepti
 
 ## Documentation Locations
 
-- **Permissioning**: `docs/permissioning/consolidated_permissioning_guide.md`
+- **Permissioning**: `docs/permissioning/consolidated_permissioning_guide.md` (start with "Which function do I call?")
 - **Object-permission library (Django Walls)**: `docs/permissioning/django_walls.md` (package docs: [Django-Walls README](https://github.com/Open-Source-Legal/Django-Walls#readme))
 - **Ethical walls / information barriers**: `docs/permissioning/ethical_walls.md`
 - **Frontend Routing**: `docs/frontend/routing_system.md`

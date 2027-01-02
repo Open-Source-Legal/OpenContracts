@@ -131,52 +131,22 @@ operations.
 
 ## The `BaseService` entry point
 
-`opencontractserver.shared.services.base.BaseService` is the generic surface
-every per-app service inherits. It centralises the four cross-cutting
-operations that resolvers / tools used to inline against Tier 0:
+`opencontractserver/shared/services/base.py::BaseService` has what every service inherits. The guide
+has [one table](../permissioning/consolidated_permissioning_guide.md#which-function-do-i-call)
+of what to call for which question.
 
-| Method | Use for | Returns |
-|--------|---------|---------|
-| `BaseService.filter_visible(Model, user, **kwargs)` | Listing a model's visible rows. `**kwargs` go to the manager's `visible_to_user(...)`: for documents, the corpus to read in and whether to load the label badges. | `QuerySet` |
-| `BaseService.filter_visible_qs(queryset, user, **kwargs)` | Same intent as `filter_visible`, but starts from an **existing queryset or related manager** — chains the queryset's own `visible_to_user` so the visibility predicate stays in the same `WHERE` expression tree as any prior `.filter(...)` clauses (no correlated `pk__in` subquery). Use this in `DjangoObjectType.get_queryset` overrides and reverse-relation field resolvers. Requires a model whose *queryset* carries `visible_to_user` (`PermissionManager`, `PermissionedTreeQuerySet`, per-app QuerySets); models that keep the bare `BaseVisibilityManager` (`UserExport`, `UserImport`, ...) fail closed with `TypeError` — use `filter_visible(Model, user).filter(pk__in=related.values("pk"))` for those (see `config/graphql/user_types.py::_filter_visible_transfers`). | `QuerySet` |
-| `BaseService.filter_retrievable(Model, user, *, corpus_id=None, document_id=None, history=False)` | The `Annotation` or `Relationship` rows a **search** may return. It finds what the caller can already list in that scope: the corpus view inside a corpus, the cross-corpus listing outside one. Start every retrieval from it and only narrow it. See [Retrieval scope](../permissioning/consolidated_permissioning_guide.md#retrieval-scope). | `QuerySet` |
-| `BaseService.retrieval_documents(user, *, corpus_id=None, document_id=None, history=False)` | The documents those rows come from, for resolving a shared structural hit to one copy. | `QuerySet` |
-| `BaseService.get_or_none(Model, pk, user, permission=None)` | IDOR-safe single-object fetch — returns `None` for both not-found and not-permitted so callers cannot enumerate via differential errors. | Instance \| `None` |
-| `BaseService.is_readable(Model, pk, user)` | Whether `get_or_none` would find the row, for checks that discard it. | `bool` |
-| `BaseService.require_permission(instance, user, permission, *, error_message=None)` | Fail-fast gate on a single object. Returns `""` on grant; a human-readable denial string otherwise — feed it straight into a `ServiceResult` / `ok=False` envelope. ⚠️ Truthy on **denial** (inverse of the legacy `if user_can(...)` idiom — see the in-method docstring). | `str` |
-| `BaseService.user_has(instance, user, permission)` | Boolean yes/no for UI-state fields (`can_edit_summary`, `can_create_labels`, etc.). | `bool` |
+`filter_visible(Model, user, **kwargs)` hands `kwargs` to the manager: for documents, the corpus
+to read in and whether to load the label badges. `filter_visible_qs` keeps the condition in the
+`WHERE` of the query that it is given, so use it in `get_queryset` hooks and for related managers.
+It raises `TypeError` for a model whose queryset has no `visible_to_user`. `allowed(rows, user,
+PermissionTypes.READ)` takes any.
 
-To check many rows, use `BaseService.allowed(rows, user, permission)` (the rows that
-allow it), `BaseService.rights(rows, user)` (everything, for each row) or
-`BaseService.get_all_or_none(Model, pks, user, permission)` (all of them, or `None`).
-They give the answers of `user_has` without a query for each row. GraphQL takes
-`myPermissions` from `rights`, once for each page. Connections and fields that return a
-plain list both make pages (`config/graphql/core/pages.py`).
+A corpus that the caller names and that is missing has to give nothing. Without `corpus_id` the
+question is another one: which documents somebody can read by themselves. Those that they read only
+through a corpus are not among them.
 
-A service that has chosen rows by a rule of its own, such as the annotations of a document
-in a corpus, returns them through `BaseService.checked`. The hook of the
-GraphQL type then does not filter them again by the rule for rows of any corpus.
-
-### Names inside the authorization package
-
-Each question has one name for many rows and one for a loaded row.
-`tests/permissioning/test_rights_of_lists.py` compares the two for every model.
-
-| Question | Many rows | One row |
-|----------|-----------|---------|
-| May they do this? The whole rule of the model (`policies.py`) | `visible`, `allowed`, and `rights` for every action | `can` |
-| Does the row itself give it to them: author, grants, public flag (`standard.py`)? | `by_own_rights`, `rows_by_own_rights` | `has_own_rights` |
-| Is it theirs, for what stays with an author (`roles.py`)? | `owned_rows` | `owns`, and `own_row` by ID |
-| Do they run this installation (`roles.py`)? | | `site_admin`, and `administers` before a write |
-
-`may` is `can` for what somebody attempts: it leaves a record of a refusal, and is behind
-`require_permission` and `user_has`. With `attempt=False` it only asks, and so does `owns`.
-`rights_by_name` is what the API calls some `rights`.
-
-Who may change a row is said once for each model, as a `Rule` (`rules.py`): `notes.CHANGES`,
-`annotation_rights.CHANGES`, `sources.CELL_CHANGES`. `where` is the query, and `allows` the
-check of one row (`tests/architecture/test_policy_register.py`). Ask the functions above and
-not the rule itself: it says nothing about READ or a wall around the row.
+GraphQL takes `myPermissions` from `rights`, once for each page. Connections and fields that
+return a plain list both make pages (`config/graphql/core/pages.py`).
 
 ## Tier-0 primitives (internal foundation)
 
@@ -206,40 +176,56 @@ which gives the arguments. Refused reads are in the audit trail only.
 | App | Service module | Key methods |
 |-----|----------------|-------------|
 | `corpuses` | `services/corpus_service.py` (`CorpusService`) | `get_by_slug` (the one lookup by corpus slug, with an optional creator slug; a corpus slug alone can match several corpora), `delete_corpus`, `set_visibility`, `update_description`, `fork`, `re_embed`, `grant_creator_permissions`. Some also take the ID of the corpus (`…_by_id`) |
-| `corpuses` | `services/corpus_documents.py` (`CorpusDocumentService`) | `get_corpus_documents` (corpus-as-gate), `get_corpus_documents_visible_to_user` (MIN-perm), `get_corpus_document_by_slug` (with an optional creator slug; a document slug alone can match several documents of a corpus), `add_documents_to_corpus`, `remove_documents_from_corpus` (also `…_by_id`) |
-| `corpuses` | `services/corpus_actions.py` (`CorpusActionService`) | `create_action`, `update_action`, `add_template`, `run_action` (on one document), `batch_run_action` |
+| `corpuses` | `services/corpus_documents.py` (`CorpusDocumentService`) | `get_corpus_documents` (corpus-as-gate), `get_corpus_documents_visible_to_user` (MIN-perm), `get_corpus_document_by_slug` (with an optional creator slug; a document slug alone can match several documents of a corpus), `get_corpus_document_by_address`, `can_open` (through any corpus), `add_documents_to_corpus`, `remove_documents_from_corpus` (also `…_by_id`) |
+| `corpuses` | `services/corpus_actions.py` (`CorpusActionService`) | `create_action`, `update_action`, `add_template`, `run_action` (on one document), `batch_run_action`. From `action_rules.py`: `can_manage`, `can_start`, `start_or_refuse`, and what a job may do |
+| `corpuses` | `services/import_destinations.py` (`ImportDestinationService`) | `destinations`, `destination`, `personal_destination`, `annotated_destination` (where somebody may import), `may_still_annotate` (for a job that began) |
+| `corpuses` | `services/visibility.py` (`CorpusVisibilityService`) | `check_publication`, `publish`, `retract`, `label_set_error` |
+| `corpuses` | `services/corpus_category_service.py` (`CorpusCategoryService`) | `create_category`, `update_category`, `delete_category` (only for administrators) |
+| `corpuses` | `services/artifact_service.py` (`ArtifactService`) | `get_by_slug`, `list_for_corpus`, `create`, `update_captions`, `set_image` |
+| `corpuses` | `services/workspace.py` (`WorkspaceService`) | `save_markdown` (into the personal corpus) |
+| `corpuses` | `services/intelligence_setup.py` (`CorpusIntelligenceSetupService`), `services/data_story.py` (`CorpusDataStoryService`) | `status`, `setup`, and `build` |
 | `corpuses` | `services/labels.py` (`CorpusLabelService`) | `list_offered`, `find_or_add` (for people), `ensure` (for imports and agents) |
 | `corpuses` | `services/votes.py` (`CorpusVoteService`) | `vote`, `take_back` |
-| `corpuses` | `services/corpus_groups.py` (`CorpusGroupService`) | `list_visible_groups`, `get_group_by_id`/`get_group_by_ref` (IDOR-safe, pk or slug), `get_group_corpora_visible_to_user` (call-time member-corpus gate for `search_across_corpora`), group CRUD |
-| `corpuses` | `services/folders.py` (`FolderCRUDService`) | `get_visible_folders`, `get_folder_by_id`, `create_folder`, `update_folder`, `move_folder`, `delete_folder` (also `…_by_id`) |
+| `corpuses` | `services/corpus_groups.py` (`CorpusGroupService`) | `list_visible_groups`, `get_group_by_id`/`get_group_by_ref` (IDOR-safe, pk or slug), `get_group_corpora_visible_to_user` (call-time member-corpus gate for searching across corpora), `create_group`, `update_group`, `delete_group` (the last two also as `…_by_id`) |
+| `corpuses` | `services/folders.py` (`FolderCRUDService`) | `get_visible_folders`, `get_folder_by_id`, `create_folder`, `update_folder`, `move_folder`, `delete_folder` (also `…_by_id`). From `folder_rules.py`: `folders_in`, `folder_paths`, `can_access_folder` |
 | `corpuses` | `services/folder_documents.py` (`FolderDocumentService`) | `move_document_to_folder`, `move_documents_to_folder` (also `…_by_id`), `get_document_folder` |
 | `corpuses` | `services/lifecycle.py` (`DocumentLifecycleService`) | `get_deleted_documents`, `soft_delete_document`, `restore_document`, `permanently_delete_document`, `empty_trash`, `empty_corpus`. All but the first two also as `…_by_id` |
-| `corpuses` | `services/paths.py` (`CorpusPathService`) | `DocumentPath` disambiguation internals |
+| `corpuses` | `services/paths.py` (`CorpusPathService`) | the internals of telling document paths apart |
 | `documents` | `document_service.py` (`DocumentService`) | `create_document`, `change_creator`, `check_user_upload_quota`, `validate_file_type`, `retry_processing` |
 | `documents` | `services/ingestion_sources.py` (`IngestionSourceService`) | `create`, `update`, `delete`, `for_upload` (only for whoever made the source) |
+| `documents` | `services/document_records.py` (`DocumentRecordService`) | `change_error` (metadata and summaries) |
+| `documents` | `services/pipeline_settings.py` (`PipelineSettingsService`), `services/ingestion_admin.py` (`IngestionAdminService`) | `for_change`, and `list_documents`, `list_corpus_imports` (only for administrators) |
 | `documents` | `services/actions.py` (`DocumentActionsService`) | `get_document_actions` |
 | `documents` | `services/addresses.py` (`DocumentAddressService`) | `resolve` (the one lookup by the slugs in a document's URL; never look a document up by its slug alone) |
 | `documents` | `services/relationships.py` (`DocumentRelationshipService`) | `get_visible_relationships`, `get_relationships_for_document`, `get_relationship_counts_by_document`, `user_has_permission`, `create`, `update`, `delete`, `delete_all` |
 | `documents` | `services/summaries.py` (`DocumentSummaryService`) | `revise` (the one way to write a summary for a user) |
-| `documents` | `services/versions.py` (`DocumentVersionService`) | `get_version_counts_by_tree`, `get_contributors`, `can_restore`, `restore_to_version` |
-| `annotations` | `services/annotation_service.py` (`AnnotationService`) | `get_document_annotations`, `get_corpus_annotations`, `get_extract_annotation_summary`, `place_for` (where somebody may add one), `create`, `create_link`, `delete` |
+| `documents` | `services/versions.py` (`DocumentVersionService`) | `get_version_counts_by_tree`, `get_contributors`, `can_restore`, `restore_to_version`, `can_replace_document` |
+| `annotations` | `services/annotation_service.py` (`AnnotationService`) | `get_document_annotations`, `get_corpus_annotations`, `get_extract_annotation_summary`, `place_for` (where somebody may add one), `valid_endpoints` (what a relationship may link), `create`, `create_link`, `delete` |
 | `annotations` | `services/geographic_service.py` (`GeographicAnnotationService`) | `create`, and the pins of the maps |
+| `annotations` | `services/version_review.py` (`AnnotationVersionReviewService`) | `propose`, `review`, `carry_version`, `carry_forward`, `drop` (annotations on a new version of their document) |
 | `annotations` | `services/relationship_service.py` (`RelationshipService`) | `get_document_relationships`, `get_relationship_summary`, `create`, `change_ends`, `edit_all`, `delete`, `delete_all` |
-| `annotations` | `services/label_service.py` (`LabelService`) | `require_change`, `delete_labels`, `add_to_set`, `remove_from_set` |
+| `annotations` | `services/label_service.py` (`LabelService`) | `update`, `delete_labels`, `add_to_set`, `remove_from_set`. From `label_rules.py`: `can_use_label`, `can_extend_labels`, `offered_labels`, `find_labels` |
 | `annotations` | `services/note_service.py` (`NoteService`) | `create_note`, `update_note` |
 | `analyzer` | `services/analysis_service.py` (`AnalysisService`) | `check_analysis_permission`, `get_visible_analyses`, `get_analysis_annotations` |
 | `analyzer` | `services/analysis_lifecycle_service.py` (`AnalysisLifecycleService`) | `make_public`, `start_document_analysis`, `delete_analysis` |
-| `extracts` | `services/extract_service.py` (`ExtractService`) | `check_extract_permission`, `get_visible_extracts`, `get_extract_datacells`, `create`, `update`, `iterate`, `add_documents`, `remove_documents`, and the same for schemas and their columns |
+| `extracts` | `services/extract_service.py` (`ExtractService`) | `check_extract_permission`, `get_visible_extracts`, `get_extract_datacells`, `set_up` (a new one, with its schema), `corpus_to_run_in`, `create`, `update`, `iterate`, `add_documents`, `remove_documents`, and the same for schemas and their columns |
 | `extracts` | `services/metadata.py` (`MetadataService`) | `get_corpus_metadata_columns`, `get_document_metadata`, `get_documents_metadata_batch`, `check_metadata_mutation_permission`, `create_column`, `update_column`, `delete_column`, `set_document_value`, `delete_document_value` |
-| `conversations` | `services/conversation_service.py` (`ConversationService`) | `get_threads_for_corpus`, `get_corpus_thread`, `get_messages`, `get_corpus_conversation_counts`, `can_read`, `filter_readers`, `get_message_for_edit`, `moderate`, `start_thread`, `post_message`, `save_to_workspace` |
+| `conversations` | `services/conversation_service.py` (`ConversationService`) | `get_threads_for_corpus`, `get_corpus_thread`, `get_messages`, `get_corpus_conversation_counts`, `can_read`, `filter_readers`, `get_message_for_edit`, `moderate`, `start_thread`, `post_message`, `save_to_workspace`. From `moderation_rules.py`: `can_moderate`, `can_remove`, `can_edit_message`, `postable`, `moderation_history` |
 | `conversations` | `services/moderators.py` (`ModeratorService`) | `appoint`, `dismiss`, `change_permissions` (only for the creator of the corpus) |
+| `conversations` | `services/mentions.py` (`MentionService`) | `corpuses`, `documents` (what can be mentioned) |
 | `conversations` | `services/votes.py` (`DiscussionVoteService`) | `vote_on_message`, `vote_on_thread`, `take_back_from_message`, `take_back_from_thread` |
 | `users` | `services/user_service.py` (`UserService`) | `get_visible_users`, `check_user_visibility` |
 | `users` | `services/exports.py` (`UserExportService`) | `start` |
 | `enrichment` | `services/enrichment_runs.py` (`EnrichmentRunService`) | `start` (references in a corpus, and the crawl), `discover` (for authority administrators) |
+| `enrichment` | `services/corpus_reference_service.py` (`CorpusReferenceService`) | `for_corpus`, `for_document`, `for_user`, `wanted_authorities` |
+| `enrichment` | `services/authority_namespace_service.py` (`AuthorityNamespaceService`), `services/authority_mapping_service.py` (`AuthorityKeyEquivalenceService`) | `visible`, `stats`, `create`, `update`, `delete` (for authority administrators) |
+| `enrichment` | `services/authority_frontier_service.py` (`AuthorityFrontierService`), `services/authority_discovery_service.py` (`AuthorityDiscoveryService`), `services/crawl_authorities_service.py` (`CrawlAuthoritiesService`) | the queue of authorities to fetch, and the jobs that work on it |
+| `enrichment` | `services/authority_pack_service.py` (`AuthorityPackService`), `services/authority_relationship_service.py` (`AuthorityRelationshipService`) | `catalog`, `preflight`, `install`, `activation_status`, and `upsert_for_source`, `load_declarations` for what a pack declares |
+| `enrichment` | `services/authority_source_provider_service.py` (`AuthoritySourceProviderService`), `services/authority_gate_service.py` (`AuthorityGateService`) | `list_providers` (for authority administrators), and `evaluate` (whether a fetched text is what was asked for, and may be used) |
+| `enrichment` | `services/enrichment_service.py` (`EnrichmentService`), `services/governance_graph_service.py` (`GovernanceGraphService`) | `scan` and `apply` (the references of a corpus, in a job), and `build` (their graph) |
 | `research` | `services/research_reports.py` (`ResearchReportService`) | `start_by_id`, `cancel` |
 | `badges` | `services/badge_service.py` (`BadgeService`) | `get_visible_user_badges`, `check_user_badge_visibility`, `create`, `update`, `delete`, `award`, `revoke` |
-| `agents` | `services/agent_configuration_service.py` (`AgentConfigurationService`) | `list_visible_agents`, `search_mentionable_agents`, `get_active_agents_by_slugs`, `get_agent_by_id`, agent CRUD |
+| `agents` | `services/agent_configuration_service.py` (`AgentConfigurationService`) | `list_visible_agents`, `search_mentionable_agents`, `get_active_agents_by_slugs`, `get_agent_by_id`, `create_agent`, `update_agent`, `delete_agent` (the last two also as `…_by_id`) |
 | `agents` | `services/agent_action_result_service.py` (`AgentActionResultService`) | `list_visible_results` |
 | `agents` | `services/corpus_memory_service.py` (`CorpusMemoryService`) | `get_memory`, `edit_memory`, `list_history`, `can_edit_shared`, `switch` |
 | `notifications` | `services/notification_service.py` (`NotificationService`) | `list_for_user`, `get_for_user`, `unread_count`, `mark_read` / `mark_unread` / `mark_all_read`, `delete_for_user` |
@@ -248,28 +234,7 @@ which gives the arguments. Refused reads are in the audit trail only.
 | `worker_uploads` | `services/worker_account_service.py` (`WorkerAccountService`) | `list_visible_accounts`, `create_worker_account`, `set_active` |
 | `worker_uploads` | `services/worker_document_upload_service.py` (`WorkerDocumentUploadService`) | `list_for_corpus` |
 
-## Permission models by object type
-
-| Object | Own Permissions | Inherited From | Pattern |
-|--------|----------------|----------------|---------|
-| Corpus | Object (direct) | — | `read_corpus` via `corpususerobjectpermission` |
-| CorpusGroup | Object (direct) | — | `read_corpusgroup` via `corpusgroupuserobjectpermission`; member corpora additionally gated per-user at read time (`CorpusGroupService.get_group_corpora_visible_to_user`) |
-| Document | Object (direct) | — | `read_document` via `documentuserobjectpermission` |
-| Annotation | None (inherited) | Document + Corpus | Active corpus membership supplies READ. Writes retain both checks. |
-| Relationship | None (inherited) | Document + Corpus | Same as Annotation |
-| Note | Its author | Document + Corpus | Same as Annotation, and its author keeps every right. Visitors see public notes only |
-| Analysis | Hybrid | Own + Corpus | Own object permissions + corpus visibility |
-| Extract | Hybrid | Own + Corpus | Own object permissions + corpus visibility |
-| Conversation (chat) | Object (direct) | — | Never opened by its corpus or document |
-| Conversation (thread) | Object (direct) | Corpus + Document | Also open to whoever can read both |
-
 ## Key patterns
-
-### Document access in a corpus
-
-Use `CorpusDocumentService.get_corpus_documents` or `BaseService.filter_visible(Document, user, corpus_id=pk)` for current corpus members. Both require corpus READ. Omit the context for standalone search. A supplied but missing corpus must deny. Use `get_corpus_documents_visible_to_user` for operations that explicitly require both grants.
-
-[The shared authorization package](../permissioning/consolidated_permissioning_guide.md#where-to-change-a-permission) owns the policy. Use `parent_rights` for inherited permissions, `source_visible` for private results and `BaseService.filter_visible` for an ordinary list. Keep the creator, group, action and public checks out of transports. Write gates and private-source checks are independent of inherited READ.
 
 ### Rules about the rows a row points at
 
@@ -303,12 +268,6 @@ them.
 
 Tests: `opencontractserver/tests/permissioning/test_grant_cache.py`.
 
-### IDOR Protection
-Mutations use `BaseService.get_or_none` with unified error messages to prevent
-object ID enumeration. The helper returns `None` for both not-found and
-not-permitted, so the caller surfaces a single string that does not leak
-which condition failed.
-
 ## Enforcement
 
 CI also runs `test_authorization_consumers.py` against GraphQL, the sockets and all of `opencontractserver/`, services included. It flags direct manager checks, `walls` imports, object permission tables and common inline actor checks. Outside services it also flags rows fetched by their creator, id or slug alone. E001 remains scoped to GraphQL.
@@ -339,18 +298,6 @@ Every `config/graphql/` module is scanned (recursively, including
 subpackages such as `core/`) — `filters.py`
 no longer needs an entry because its only remaining references to forbidden
 identifiers are inside comments (which the AST scanner already ignores).
-
-When you add a new resolver/mutation/MCP tool/REST view that needs
-permission-filtered access, either:
-
-1. Call an existing dedicated service method (preferred when one matches your
-   operation semantically).
-2. Call `BaseService.{get_or_none, filter_visible, filter_visible_qs,
-   require_permission, user_has}` directly for generic "list visible X" /
-   "chain visibility onto an existing queryset" / "fetch X for user" /
-   "gate write on X" / "boolean has-perm-on-X" operations.
-
-Do **not** import Tier-0 identifiers into consumer code.
 
 ## See Also
 
