@@ -639,6 +639,7 @@ _DECISIONS: frozenset[str] = frozenset(
         "require_all_deletable",
         "require_deletable",
         "require_permission",
+        "retrieval_documents",
         "rights",
         "user_can",
         "user_has",
@@ -683,7 +684,9 @@ def access_decisions(source: str):
         where = getattr(functions.get(node), "name", "the module")
         if isinstance(node, ast.Name) and node.id in asked:
             yield node.lineno, where, node.id
-        elif isinstance(node, ast.Attribute) and _decides(node.attr):
+        elif isinstance(node, ast.Attribute) and (
+            _decides(node.attr) or node.attr == _PACKAGE.rpartition(".")[2]
+        ):
             yield node.lineno, where, node.attr
 
 

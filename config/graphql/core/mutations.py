@@ -137,7 +137,6 @@ def _drf_mutation_body(
                 from_global_id(kwargs[lookup_field])[1],
                 serializer,
                 kwargs,
-                serializer_context={"request": info.context},
             )
         else:
             obj = RecordService.create(info.context.user, serializer, kwargs)
