@@ -131,52 +131,18 @@ operations.
 
 ## The `BaseService` entry point
 
-`opencontractserver.shared.services.base.BaseService` is the generic surface
-every per-app service inherits. It centralises the four cross-cutting
-operations that resolvers / tools used to inline against Tier 0:
+`opencontractserver/shared/services/base.py::BaseService` has what every service inherits. The guide
+has [one table](../permissioning/consolidated_permissioning_guide.md#which-function-do-i-call)
+of what to call for which question.
 
-| Method | Use for | Returns |
-|--------|---------|---------|
-| `BaseService.filter_visible(Model, user, **kwargs)` | Listing a model's visible rows. `**kwargs` go to the manager's `visible_to_user(...)`: for documents, the corpus to read in and whether to load the label badges. | `QuerySet` |
-| `BaseService.filter_visible_qs(queryset, user, **kwargs)` | Same intent as `filter_visible`, but starts from an **existing queryset or related manager** — chains the queryset's own `visible_to_user` so the visibility predicate stays in the same `WHERE` expression tree as any prior `.filter(...)` clauses (no correlated `pk__in` subquery). Use this in `DjangoObjectType.get_queryset` overrides and reverse-relation field resolvers. Requires a model whose *queryset* carries `visible_to_user` (`PermissionManager`, `PermissionedTreeQuerySet`, per-app QuerySets); models that keep the bare `BaseVisibilityManager` (`UserExport`, `UserImport`, ...) fail closed with `TypeError` — use `filter_visible(Model, user).filter(pk__in=related.values("pk"))` for those (see `config/graphql/user_types.py::_filter_visible_transfers`). | `QuerySet` |
-| `BaseService.filter_retrievable(Model, user, *, corpus_id=None, document_id=None, history=False)` | The `Annotation` or `Relationship` rows a **search** may return. It finds what the caller can already list in that scope: the corpus view inside a corpus, the cross-corpus listing outside one. Start every retrieval from it and only narrow it. See [Retrieval scope](../permissioning/consolidated_permissioning_guide.md#retrieval-scope). | `QuerySet` |
-| `BaseService.retrieval_documents(user, *, corpus_id=None, document_id=None, history=False)` | The documents those rows come from, for resolving a shared structural hit to one copy. | `QuerySet` |
-| `BaseService.get_or_none(Model, pk, user, permission=None)` | IDOR-safe single-object fetch — returns `None` for both not-found and not-permitted so callers cannot enumerate via differential errors. | Instance \| `None` |
-| `BaseService.is_readable(Model, pk, user)` | Whether `get_or_none` would find the row, for checks that discard it. | `bool` |
-| `BaseService.require_permission(instance, user, permission, *, error_message=None)` | Fail-fast gate on a single object. Returns `""` on grant; a human-readable denial string otherwise — feed it straight into a `ServiceResult` / `ok=False` envelope. ⚠️ Truthy on **denial** (inverse of the legacy `if user_can(...)` idiom — see the in-method docstring). | `str` |
-| `BaseService.user_has(instance, user, permission)` | Boolean yes/no for UI-state fields (`can_edit_summary`, `can_create_labels`, etc.). | `bool` |
+`filter_visible(Model, user, **kwargs)` hands `kwargs` to the manager: for documents, the corpus
+to read in and whether to load the label badges. `filter_visible_qs` keeps the condition in the
+`WHERE` of the query that it is given, so use it in `get_queryset` hooks and for related managers.
+It raises `TypeError` for a model whose queryset has no `visible_to_user`. `allowed(rows, user,
+PermissionTypes.READ)` takes any.
 
-To check many rows, use `BaseService.allowed(rows, user, permission)` (the rows that
-allow it), `BaseService.rights(rows, user)` (everything, for each row) or
-`BaseService.get_all_or_none(Model, pks, user, permission)` (all of them, or `None`).
-They give the answers of `user_has` without a query for each row. GraphQL takes
-`myPermissions` from `rights`, once for each page. Connections and fields that return a
-plain list both make pages (`config/graphql/core/pages.py`).
-
-A service that has chosen rows by a rule of its own, such as the annotations of a document
-in a corpus, returns them through `BaseService.checked`. The hook of the
-GraphQL type then does not filter them again by the rule for rows of any corpus.
-
-### Names inside the authorization package
-
-Each question has one name for many rows and one for a loaded row.
-`tests/permissioning/test_rights_of_lists.py` compares the two for every model.
-
-| Question | Many rows | One row |
-|----------|-----------|---------|
-| May they do this? The whole rule of the model (`policies.py`) | `visible`, `allowed`, and `rights` for every action | `can` |
-| Does the row itself give it to them: author, grants, public flag (`standard.py`)? | `by_own_rights`, `rows_by_own_rights` | `has_own_rights` |
-| Is it theirs, for what stays with an author (`roles.py`)? | `owned_rows` | `owns`, and `own_row` by ID |
-| Do they run this installation (`roles.py`)? | | `site_admin`, and `administers` before a write |
-
-`may` is `can` for what somebody attempts: it leaves a record of a refusal, and is behind
-`require_permission` and `user_has`. With `attempt=False` it only asks, and so does `owns`.
-`rights_by_name` is what the API calls some `rights`.
-
-Who may change a row is said once for each model, as a `Rule` (`rules.py`): `notes.CHANGES`,
-`annotation_rights.CHANGES`, `sources.CELL_CHANGES`. `where` is the query, and `allows` the
-check of one row (`tests/architecture/test_policy_register.py`). Ask the functions above and
-not the rule itself: it says nothing about READ or a wall around the row.
+GraphQL takes `myPermissions` from `rights`, once for each page. Connections and fields that
+return a plain list both make pages (`config/graphql/core/pages.py`).
 
 ## Tier-0 primitives (internal foundation)
 
@@ -248,28 +214,7 @@ which gives the arguments. Refused reads are in the audit trail only.
 | `worker_uploads` | `services/worker_account_service.py` (`WorkerAccountService`) | `list_visible_accounts`, `create_worker_account`, `set_active` |
 | `worker_uploads` | `services/worker_document_upload_service.py` (`WorkerDocumentUploadService`) | `list_for_corpus` |
 
-## Permission models by object type
-
-| Object | Own Permissions | Inherited From | Pattern |
-|--------|----------------|----------------|---------|
-| Corpus | Object (direct) | — | `read_corpus` via `corpususerobjectpermission` |
-| CorpusGroup | Object (direct) | — | `read_corpusgroup` via `corpusgroupuserobjectpermission`; member corpora additionally gated per-user at read time (`CorpusGroupService.get_group_corpora_visible_to_user`) |
-| Document | Object (direct) | — | `read_document` via `documentuserobjectpermission` |
-| Annotation | None (inherited) | Document + Corpus | Active corpus membership supplies READ. Writes retain both checks. |
-| Relationship | None (inherited) | Document + Corpus | Same as Annotation |
-| Note | Its author | Document + Corpus | Same as Annotation, and its author keeps every right. Visitors see public notes only |
-| Analysis | Hybrid | Own + Corpus | Own object permissions + corpus visibility |
-| Extract | Hybrid | Own + Corpus | Own object permissions + corpus visibility |
-| Conversation (chat) | Object (direct) | — | Never opened by its corpus or document |
-| Conversation (thread) | Object (direct) | Corpus + Document | Also open to whoever can read both |
-
 ## Key patterns
-
-### Document access in a corpus
-
-Use `CorpusDocumentService.get_corpus_documents` or `BaseService.filter_visible(Document, user, corpus_id=pk)` for current corpus members. Both require corpus READ. Omit the context for standalone search. A supplied but missing corpus must deny. Use `get_corpus_documents_visible_to_user` for operations that explicitly require both grants.
-
-[The shared authorization package](../permissioning/consolidated_permissioning_guide.md#where-to-change-a-permission) owns the policy. Use `parent_rights` for inherited permissions, `source_visible` for private results and `BaseService.filter_visible` for an ordinary list. Keep the creator, group, action and public checks out of transports. Write gates and private-source checks are independent of inherited READ.
 
 ### Rules about the rows a row points at
 
@@ -303,12 +248,6 @@ them.
 
 Tests: `opencontractserver/tests/permissioning/test_grant_cache.py`.
 
-### IDOR Protection
-Mutations use `BaseService.get_or_none` with unified error messages to prevent
-object ID enumeration. The helper returns `None` for both not-found and
-not-permitted, so the caller surfaces a single string that does not leak
-which condition failed.
-
 ## Enforcement
 
 CI also runs `test_authorization_consumers.py` against GraphQL, the sockets and all of `opencontractserver/`, services included. It flags direct manager checks, `walls` imports, object permission tables and common inline actor checks. Outside services it also flags rows fetched by their creator, id or slug alone. E001 remains scoped to GraphQL.
@@ -339,18 +278,6 @@ Every `config/graphql/` module is scanned (recursively, including
 subpackages such as `core/`) — `filters.py`
 no longer needs an entry because its only remaining references to forbidden
 identifiers are inside comments (which the AST scanner already ignores).
-
-When you add a new resolver/mutation/MCP tool/REST view that needs
-permission-filtered access, either:
-
-1. Call an existing dedicated service method (preferred when one matches your
-   operation semantically).
-2. Call `BaseService.{get_or_none, filter_visible, filter_visible_qs,
-   require_permission, user_has}` directly for generic "list visible X" /
-   "chain visibility onto an existing queryset" / "fetch X for user" /
-   "gate write on X" / "boolean has-perm-on-X" operations.
-
-Do **not** import Tier-0 identifiers into consumer code.
 
 ## See Also
 

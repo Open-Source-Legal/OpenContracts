@@ -44,6 +44,47 @@ may read the document. Such a link works for whoever has it until it expires, al
 access is taken away: see
 [storage](../configuration/choose-storage-backend.md#how-long-a-link-to-a-file-works).
 
+## Which function do I call?
+
+Those without a class are methods of `BaseService`, which every service inherits.
+
+| You want to | Call |
+| --- | --- |
+| List what somebody can read | `filter_visible(Model, user)`, or `filter_visible_qs(rows, user)` to go on from a query |
+| Look one up by its ID | `get_or_none(Model, pk, user)`. `is_readable` if the answer is enough, `find(rows, pk, user)` among some rows |
+| Look it up to change it | `get_or_none(Model, pk, user, action)`, or `get_all_or_none` for a batch |
+| Check a row before a change | `require_permission(row, user, action)`. It returns why not, so it is **true if refused** |
+| Know which of many they may change | `allowed(rows, user, action)` |
+| Show or hide a button | `user_has(row, user, action)`, or `rights(rows, user)` for a page. `rights_by_name` is what the API calls them |
+| Delete | DELETE, and then `require_deletable(row, user)` or `require_all_deletable` about what goes along |
+| Keep something to its author | `owns(user, row, action)`, `own_row(rows, pk, user, action)` by ID, `owned_rows(rows, user, action)` |
+| Keep something to administrators | `administers(user, subject, action)` |
+| Search | `filter_retrievable(Model, user, corpus_id=…)`, and `retrieval_documents` for where the rows are from. See [Retrieval scope](#retrieval-scope) |
+| Show the documents of a corpus | `CorpusDocumentService.get_corpus_documents(user, corpus)`, or `CorpusDocumentService.can_open` for one |
+| Add an annotation or a relationship | `AnnotationService.place_for` says whether and where |
+| Use or add a label | `LabelService.can_use_label`, `LabelService.can_extend_labels` |
+| Write in a conversation, or moderate it | `ConversationService.can_post`, `ConversationService.can_moderate` |
+| Run something in a corpus | `CorpusActionService.can_start`, `AnalysisLifecycleService.runnable_corpus`, `ExtractService.corpus_to_run_in` |
+| Put documents or versions into a corpus | `ImportDestinationService.destination`, `DocumentVersionService.can_replace_document` |
+| Change the metadata or summary of a document | `DocumentRecordService.change_error` |
+| Know why | `manage.py explain_access`, as below |
+
+A missing row and a forbidden one get the same answer. What else an app offers is in the
+[service catalogue](../architecture/query_permission_patterns.md#per-app-service-inventory-tier-1).
+
+**A rule of your own** belongs into a service. `by_own_rights(Model, user)` and
+`has_own_rights(user, row, action)` are what the row itself gives somebody, walls included.
+For anything else, ask for the walls as well (`ethical_walls.py::walled`, `fence`,
+`scope_fence`, or `unwalled` for loaded rows). Tell the audit trail what you turned away:
+`one_of(rows, pk, user, action)` does so for a lookup among the rows of your rule, and
+`refused`, `not_found` and `went_without` are for the rest. `opened` is for a document or corpus that
+somebody asked for and got. A service returns rows that it has chosen by such a rule through
+`checked`, so that GraphQL does not filter them again (`is_checked`, `readable_by`). Let
+`explain_access` know with `other_rules.py::also_decides`.
+
+`is_locked_by_other`, `shared_with`, `shared_beyond` and `published` say something about a row,
+and not what somebody may do.
+
 ## Why does someone have access, or not?
 
 ```bash
@@ -574,10 +615,6 @@ To purge a document in the app, first grant yourself READ and DELETE on its corp
 
 ## Where to change a permission
 
-Start with an app service or `BaseService`
-([service catalogue](../architecture/query_permission_patterns.md)). Lookups give the
-same answer for a missing object and a forbidden one.
-
 Who reads and changes the rows of a model is in the
 [authorization package](../../opencontractserver/shared/services/authorization/). It is
 internal: `BaseService` and the services of the apps ask it, and
@@ -609,9 +646,9 @@ import. What only one kind of object has is in the services of its app: moderati
 | Ethical walls | `ethical_walls.py` |
 | Why someone has access | `explain.py` |
 
-For what stays with the creator, use `BaseService.owned_rows`, because a wall stops the
-creator too and `creator=user` forgets it. `is_creator` only compares IDs. Use it on a row
-that a service has just returned for this user, or add `ethical_walls.py::scope_walled`.
+`roles.py::is_creator` and `site_admin` only compare. Use them on a row that a service has just
+returned for this user, or add `ethical_walls.py::scope_walled`. Before a write, `owns` and
+`administers` also ask for the walls and leave a record.
 
 ### Adding a model
 
