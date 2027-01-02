@@ -487,7 +487,7 @@ class RunCorpusEnrichmentMutationTests(TestCase):
 
         Tested one field at a time (not all four at once) so the assertion does
         not depend on ``CRAWL_BOUND_LIMITS`` iteration order:
-        ``_validate_crawl_bounds`` returns on the FIRST bad field, so a
+        ``_bounds_error`` returns on the FIRST bad field, so a
         reordering of the dict must not silently change which field the test
         happens to catch.
         """
