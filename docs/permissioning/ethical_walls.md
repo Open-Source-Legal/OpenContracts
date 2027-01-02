@@ -438,7 +438,7 @@ an API key of theirs, `api_key` and `api_key_id` say which. Refusals have them t
   `BaseService.get_or_none`, `is_readable` and `find` by themselves, other code with
   `authorization.opened` next to `not_found`.
   `tests/architecture/test_openings_are_recorded.py` finds code that has only one of them.
-- The link to a file of a document counts as well, also in a list (`graphql documents`),
+- The link to a file of a document counts as well, also in a list (`list documents`),
   because the storage that serves the file does not know who asks for it. An icon shows
   nothing and does not count.
 - One person and object leave one entry in `OPENED_ONCE_IN_SECONDS` for each kind of way in.

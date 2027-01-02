@@ -13,9 +13,12 @@ from django.utils import timezone
 from graphql import GraphQLObjectType, get_operation_ast, get_variable_values, parse
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.test import APIClient
+from walls import barriers
+from walls.models import AuditEvent
 
 from config.graphql.automation import OPERATIONS, _check_operation
 from config.graphql.schema import schema
+from opencontractserver.constants.permissioning import OPENED
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.document_imports.models import ChunkedUploadSession
 from opencontractserver.tests.test_document_imports_rest import TXT_BYTES, _make_zip
@@ -135,6 +138,25 @@ class AutomationCredentialTests(TestCase):
         self.assertEqual(result["data"]["corpus"]["title"], self.corpus.title)
         response = self.upload()
         self.assertEqual(response.status_code, 201, response.content)
+
+    @override_settings(WALLS_ENFORCE_WALLS=True, AUDIT_OPENS=True)
+    def test_imports_while_walls_are_enforced(self):
+        """The walls around its person count, and the audit trail names the credential."""
+        self.assertEqual(self.upload().status_code, 201)
+        upload = self.start()
+        self.assertEqual(upload.status_code, 201)
+        upload_id = upload.json()["upload_id"]
+        self.assertEqual(self.part(upload_id).status_code, 200)
+        self.assertEqual(self.complete(upload_id).status_code, 201)
+        self.corpus_query()
+        opened = AuditEvent.objects.filter(action=OPENED, object_pk=self.corpus.pk)
+        self.assertEqual(
+            {event.detail.get("api_key_id") for event in opened},
+            {str(self.credential.pk)},
+        )
+        barriers.screen("Screen", objects=[self.corpus], parties=[self.user])
+        self.assertNotEqual(self.upload().status_code, 201)
+        self.assertNotEqual(self.start().status_code, 201)
 
     def test_same_credential_supports_all_zip_imports_direct_and_chunked(self):
         from django.core.files.uploadedfile import SimpleUploadedFile

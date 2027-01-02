@@ -109,9 +109,13 @@ class OpeningCase(TestCase):
             )
         ]
 
-    def query(self, text: str, by: Any = None, **more: Any) -> list[tuple[str, str]]:
-        """``text`` is a query for ``$corpus`` and ``$document``."""
-        cache.clear()
+    def query(
+        self, text: str, by: Any = None, *, keep: bool = False, **more: Any
+    ) -> list[tuple[str, str]]:
+        """``text`` is a query for ``$corpus`` and ``$document``. With ``keep`` it comes
+        right after the one before."""
+        if not keep:
+            cache.clear()
         given = {**self.variables, **more}
         used = {name: value for name, value in given.items() if f"${name}" in text}
         types = ", ".join(
@@ -199,9 +203,11 @@ class WaysInTests(OpeningCase):
                     f"{{ edges {{ node {{ {fields} }} }} }}",
                     within=self.variables["corpus"],
                 )
-                self.assertEqual(
-                    found, [(row, "graphql documents") for row in expected]
-                )
+                self.assertEqual(found, [(row, "list documents") for row in expected])
+                # It is not that somebody has opened one of them.
+                alone = "document(id: $document, corpusId: $corpus) { id pdfFile }"
+                after = self.query(alone, keep=True)
+                self.assertIn(("document", "graphql document"), after)
 
     def test_a_document_and_its_file_leave_one_entry(self):
         address = {

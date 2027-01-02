@@ -52,7 +52,7 @@ from config.graphql.core.relay import (
     visible_model_queryset,
 )
 from config.graphql.core.scalars import GenericScalar, JSONString
-from config.graphql.custom_resolvers import resolve_doc_annotations, root_field_name
+from config.graphql.custom_resolvers import resolve_doc_annotations, way_to
 from config.graphql.filters import AnnotationFilter
 from config.graphql.optimized_file_resolvers import (
     resolve_icon_optimized,
@@ -170,7 +170,7 @@ def _open_file(link, root, info):
     the document, also in a list."""
     found = link(root, info)
     if found and settings.AUDIT_OPENS:
-        with coming_by("graphql", root_field_name(info)):
+        with coming_by(*way_to(info)):
             opened(info.context.user, Document, root.pk)
     return found
 
