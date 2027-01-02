@@ -193,8 +193,12 @@ class StartingAnExtractTests(RunCase):
             self.own.refresh_from_db()
             self.assertEqual(self.own.error, ExtractService.NOT_RUN)
             mark_extract_complete(self.own.pk)
+            self.own.refresh_from_db()
+            self.assertIsNotNone(self.own.finished)
+            self.assertIsNone(self.own.error)
+            run_extract(self.own.pk, self.admin.pk)  # And one that waited even longer.
+            dispatch.assert_called_once()
         self.own.refresh_from_db()
-        self.assertIsNotNone(self.own.finished)
         self.assertIsNone(self.own.error)
 
 
