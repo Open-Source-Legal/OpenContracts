@@ -3,7 +3,7 @@
 from typing import Any
 
 from opencontractserver.shared.services import BaseService
-from opencontractserver.shared.services.authorization.corpuses import documents_open_in
+from opencontractserver.shared.services.authorization.corpuses import covered_documents
 
 from ._helpers import _db_sync_to_async, reader, require_user
 
@@ -20,7 +20,8 @@ def _revisions(document_id: int, corpus_id: int, user_id: int | None):
     user = reader(user_id)
     if not BaseService.is_readable(Corpus, corpus_id, user):
         raise ValueError(f"Corpus with id={corpus_id} does not exist.")
-    if not documents_open_in(user, corpus_id).filter(pk=document_id).exists():
+    shown = covered_documents(user, corpus_id, own=True)
+    if not shown.filter(pk=document_id).exists():
         raise ValueError(f"Document with id={document_id} does not exist.")
     return DocumentSummaryService.revisions(user, document_id, corpus_id)
 

@@ -28,7 +28,6 @@ from opencontractserver.shared.services.authorization.corpuses import (
     can_replace_document,
 )
 from opencontractserver.shared.services.authorization.other_rules import also_decides
-from opencontractserver.shared.services.authorization.standard import readable_rows
 from opencontractserver.types.enums import PermissionTypes
 
 # What a restored version takes from the version it restores.
@@ -123,7 +122,9 @@ class DocumentVersionService(BaseService):
         introduced_by = {document.pk: document.creator for document in documents}
         paths = (
             cls.introducing_paths()
-            .filter(document__in=introduced_by, corpus__in=readable_rows(Corpus, user))
+            .filter(
+                document__in=introduced_by, corpus__in=cls.filter_visible(Corpus, user)
+            )
             .select_related("creator")
         )
         introduced_by.update((path.document_id, path.creator) for path in paths)

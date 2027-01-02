@@ -15,7 +15,7 @@ from opencontractserver.documents.readiness import (
     request_repair,
 )
 from opencontractserver.shared.services.authorization import not_found, opened
-from opencontractserver.shared.services.authorization.corpuses import covered_paths_of
+from opencontractserver.shared.services.authorization.corpuses import covered_paths
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.worker_uploads.auth import WorkerView
@@ -51,7 +51,8 @@ def corpus_page(request, documents, corpus, *, viewer=None):
 
 class DocumentReadinessView(APIView):
     def _corpus(self, request, document, corpus_id):
-        paths = covered_paths_of(request.user, document).select_related("corpus")
+        paths = covered_paths(request.user).filter(document=document)
+        paths = paths.select_related("corpus")
         if corpus_id is not None:
             path = paths.filter(corpus_id=corpus_id).first()
             if path is None:

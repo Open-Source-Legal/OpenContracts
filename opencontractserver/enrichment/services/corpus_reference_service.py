@@ -16,11 +16,11 @@ from opencontractserver.enrichment import constants as C
 from opencontractserver.shared.QuerySets import is_live
 from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services.authorization.links import (
-    citations,
     citations_by_source,
     citations_of_hidden_targets,
 )
 from opencontractserver.shared.services.base import BaseService
+from opencontractserver.types.enums import PermissionTypes
 
 
 class CorpusReferenceService(BaseService):
@@ -180,7 +180,7 @@ class CorpusReferenceService(BaseService):
     @staticmethod
     def readable(rows, user):
         """Those of ``rows`` that :meth:`for_user` would return, history included."""
-        return citations(rows, user).select_related(
+        return BaseService.allowed(rows, user, PermissionTypes.READ).select_related(
             "source_annotation",
             "target_document",
             "target_corpus",

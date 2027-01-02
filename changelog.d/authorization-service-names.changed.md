@@ -1,3 +1,3 @@
-- **`standard.authorized` accepts EDIT, CRUD and ALL**, like `user_can`. A bundle takes everything that is in it, and asks for READ once.
+- **`standard.by_own_rights` accepts EDIT, CRUD and ALL**, like `user_can`. A bundle takes everything that is in it, and asks for READ once.
 - **`analyses_by_own_rights` and `extracts_by_own_rights`** are the new names of `visible_analyses_for` and `visible_extracts_for` in `opencontractserver/shared/services/authorization/sources.py`, which do not ask about the corpus. Comparisons with the creator in that package use `roles.is_creator`, and `ConversationService.is_private_chat_of` uses `roles.owned_rows`, so a private chat behind an ethical wall is closed to its creator too.
 - **The service-layer check no longer lists `user_has_permission_for_obj`**, which was removed earlier (`opencontractserver/shared/architecture_audit.py::FORBIDDEN_NAMES`).

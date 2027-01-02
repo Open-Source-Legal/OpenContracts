@@ -4,7 +4,7 @@
 
 Shows that a permission-filtered annotation query costs the same whether the
 installation holds a few corpora or tens of thousands. Before
-`authorization/standard.py::readable_rows`, every corpus permission subquery
+`authorization/standard.py::rows_by_own_rights`, every corpus permission subquery
 carried the recursive tree query that `Corpus.objects` adds to order its rows,
 so the cost grew with the size of the corpus table.
 
@@ -95,7 +95,7 @@ so the cost grew with the size of the corpus table.
 ## Expected Results
 
 - The three timings at 50,000 corpora are within noise of those at 5,000.
-- Reference numbers from the change that added `readable_rows`
+- Reference numbers from the change that added `rows_by_own_rights`
   (PostgreSQL 16, 200 documents, 20,000 annotations, top 50 rows):
 
   | Query | 5,000 corpora, before | 5,000, after | 50,000, after |

@@ -82,13 +82,10 @@ class DocumentActionsService(BaseService):
     @staticmethod
     def _analysis_rows(user, document_id, corpus_id):
         from opencontractserver.documents.models import DocumentAnalysisRow
-        from opencontractserver.shared.services.authorization.sources import (
-            analysis_rows,
-        )
 
-        rows = DocumentAnalysisRow.objects.filter(
+        rows = BaseService.filter_visible(DocumentAnalysisRow, user).filter(
             document_id=document_id, analysis__isnull=False
         )
-        return analysis_rows(rows, user, corpus_id=corpus_id).select_related(
-            "analysis", "analysis__analyzer"
-        )
+        if corpus_id is not None:
+            rows = rows.filter(analysis__analyzed_corpus_id=corpus_id)
+        return rows.select_related("analysis", "analysis__analyzer")

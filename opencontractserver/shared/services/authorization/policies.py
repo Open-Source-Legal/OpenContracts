@@ -58,7 +58,7 @@ from .rules import (
     Via,
     Without,
 )
-from .standard import holds, readable
+from .standard import by_own_rights, has_own_rights
 
 
 class Policy(NamedTuple):
@@ -84,7 +84,7 @@ class Policy(NamedTuple):
 
 
 def _standard_rows(rows, user):
-    return rows.filter(readable(rows.model, user))
+    return rows.filter(by_own_rights(rows.model, user))
 
 
 def _is_listed(user, row) -> bool:
@@ -118,7 +118,7 @@ STANDARD = Policy(
     "public flag. A public corpus also shows the labels of its label set.",
     _standard_rows,
     OWN_RIGHTS,
-    read=lambda user, row: holds(user, row, P.READ),
+    read=lambda user, row: has_own_rights(user, row, P.READ),
     own_rights=True,
 )
 
@@ -325,7 +325,7 @@ POLICIES: dict[str, Policy] = {
     "documents.documentpath": Policy(
         "Read with its corpus. Where a document was before also needs the document. "
         "The services that file documents ask for UPDATE on the corpus.",
-        corpuses.filed_documents,
+        lambda rows, user: corpuses.readable_paths(user, own=True, among=rows),
         parents=("corpus", "document"),
     ),
     "documents.documentrelationship": Policy(
@@ -513,7 +513,7 @@ def visible(rows, user):
         return rows.none()
     policy = policy_for(rows.model)
     shown = policy.rows(rows, actor)
-    # ``readable`` leaves out the rows behind a wall by itself.
+    # ``by_own_rights`` leaves out the rows behind a wall by itself.
     return shown if policy is STANDARD else shown.filter(fence(rows.model, actor))
 
 

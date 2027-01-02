@@ -96,7 +96,7 @@ def _resolve_group_document(
     """
     from opencontractserver.corpuses.services import CorpusGroupService
     from opencontractserver.shared.services.authorization.corpuses import (
-        reachable_paths,
+        readable_paths,
     )
 
     user = get_user_or_none(user_id)
@@ -108,7 +108,7 @@ def _resolve_group_document(
 
     visible_corpora = CorpusGroupService.get_group_corpora_visible_to_user(user, group)
     path = (
-        reachable_paths(user)
+        readable_paths(user)
         .filter(corpus__in=visible_corpora, document_id=document_id)
         .select_related("document", "corpus")
         .order_by("corpus_id", "id")

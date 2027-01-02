@@ -34,7 +34,7 @@ from .retrieval import retrievable
 from .roles import site_admin
 from .rules import ADMINISTRATOR, OWN_RIGHTS, EachOf, For, Via, Where
 from .sources import source_visible
-from .standard import holds, readable, readable_rows
+from .standard import by_own_rights, has_own_rights, rows_by_own_rights
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +45,7 @@ def can_manage(user, corpus):
 
 def _by_own_rights(model, user):
     """READ on the action itself and on its corpus."""
-    return readable(model, user) & Q(corpus__in=readable_rows(Corpus, user))
+    return by_own_rights(model, user) & Q(corpus__in=rows_by_own_rights(Corpus, user))
 
 
 def setups_shown(rows, user):
@@ -116,7 +116,7 @@ def can_start(user, action):
 
 
 def _may_start(user, action):
-    return can_manage(user, action.corpus) and holds(user, action, P.READ)
+    return can_manage(user, action.corpus) and has_own_rights(user, action, P.READ)
 
 
 def start_or_refuse(user, action):

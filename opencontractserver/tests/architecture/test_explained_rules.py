@@ -74,7 +74,6 @@ PART_OF_ANOTHER = {
     "policies.py::can": "The policy of the model.",
     "retrieval.py::retrievable": _CONDITION,
     "roles.py::may_do_more": "Compares two accounts.",
-    "standard.py::readable": _CONDITION,
     "standard.py::shared_beyond": "Says who reads along, and not who may.",
     # In the services.
     "agents/services/agent_configuration_service.py::create_agent": _ADMINISTRATORS,

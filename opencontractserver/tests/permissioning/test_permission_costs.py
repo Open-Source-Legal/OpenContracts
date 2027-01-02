@@ -27,11 +27,11 @@ from opencontractserver.shared.services.authorization.actions import (
     VERBS,
     components,
 )
+from opencontractserver.shared.services.authorization.corpuses import can_open
 from opencontractserver.shared.services.authorization.standard import (
-    authorized_rows,
     get_users_permissions_for_obj,
     is_locked_by_other,
-    readable_rows,
+    rows_by_own_rights,
 )
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tests.helpers import execute_as
@@ -82,7 +82,7 @@ class PermissionCostTests(TestCase):
                     self.assertIs(
                         self.fresh(row).user_can(self.member, action), expected
                     )
-        self.assertIn(self.document, readable_rows(Document, self.member))
+        self.assertIn(self.document, rows_by_own_rights(Document, self.member))
 
     def test_a_lookup_loads_the_row_and_nothing_else(self):
         for row in (self.document, self.corpus):
@@ -177,7 +177,7 @@ class SubqueryTests(TestCase):
             name = model._meta.model_name
             for bundle in (P.EDIT, P.CRUD, P.ALL):
                 with self.subTest(model=name, bundle=bundle):
-                    sql = str(authorized_rows(model, self.user, bundle).query)
+                    sql = str(rows_by_own_rights(model, self.user, bundle).query)
                     asked = Counter(
                         verb
                         for verb in VERBS.values()
@@ -373,9 +373,43 @@ class TreeWalkTests(TestCase):
 
     def test_a_subquery_leaves_the_walk_out(self):
         rows = Corpus.objects.visible_to_user(self.owner)
-        for subquery in (rows, rows.values("pk"), readable_rows(Corpus, self.owner)):
+        for subquery in (
+            rows,
+            rows.values("pk"),
+            rows_by_own_rights(Corpus, self.owner),
+        ):
             self.assertNotIn(self.WALK, self.paths(subquery))
         self.assertEqual(list(Corpus.objects.filter(pk__in=rows.none())), [])
+
+    def test_a_link_preview_leaves_the_walk_out(self):
+        Corpus.objects.filter(pk=self.corpus.pk).update(is_public=True)
+        document, *_ = self.corpus.add_document(
+            document=Document.objects.create(title="Lease", creator=self.owner),
+            user=self.owner,
+        )
+        names = {"user": self.owner.slug, "corpus": self.corpus.slug}
+        for preview, more in (
+            ("ogCorpusMetadata", ""),
+            ("ogDocumentInCorpusMetadata", f', documentSlug: "{document.slug}"'),
+        ):
+            query = (
+                "query ($user: String!, $corpus: String!) { found: "
+                f"{preview}(userSlug: $user, corpusSlug: $corpus{more}) {{ title }} }}"
+            )
+            with CaptureQueriesContext(connection) as captured:
+                found = execute_as(AnonymousUser(), query, **names)["found"]
+            self.assertIsNotNone(found)
+            self.assertFalse([q for q in captured if self.WALK in q["sql"]], preview)
+
+    def test_one_document_looks_at_its_own_paths(self):
+        """PostgreSQL reads the whole table of paths if that is only said outside."""
+        document = Document.objects.create(title="Lease", creator=self.owner)
+        with CaptureQueriesContext(connection) as captured:
+            self.assertTrue(can_open(self.owner, document))
+        paths = captured[-1]["sql"].partition('FROM "documents_documentpath"')[2]
+        self.assertIn(
+            f'"document_id" = {document.pk}', paths.partition(' OR "documents_doc')[0]
+        )
 
     def test_the_list_itself_keeps_its_order(self):
         """Dropping the walk in place would also change the caller's own list."""

@@ -14,7 +14,6 @@ from opencontractserver.documents.models import Document
 from opencontractserver.shared.services import BaseService, ServiceResult
 from opencontractserver.shared.services.authorization import went_without
 from opencontractserver.shared.services.authorization.corpuses import readable_paths
-from opencontractserver.shared.services.authorization.sources import analysis_details
 from opencontractserver.types.enums import (
     AnnotationFilterMode,
     ExportType,
@@ -98,7 +97,9 @@ class UserExportService(BaseService):
 
         readable: list[int] = []
         if named := set(analysis_pks):
-            analyses = analysis_details(user, corpus.pk).filter(pk__in=named)
+            analyses = cls.filter_visible(Analysis, user).filter(
+                analyzed_corpus_id=corpus.pk, pk__in=named
+            )
             readable = list(analyses.values_list("pk", flat=True))
             went_without(user, Analysis, named - set(readable))
 

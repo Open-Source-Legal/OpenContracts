@@ -25,7 +25,6 @@ from opencontractserver.shared.services.authorization.discussions import (
     can_remove,
     can_undo,
     changed_by,
-    conversations,
     postable,
     readers,
 )
@@ -573,9 +572,8 @@ class ConversationService(BaseService):
                 if getattr(conversation, field) == value:
                     return ServiceResult.failure(cls.NO_CHANGE)
             # Asked of ``all_objects`` so a removed or restored thread still counts.
-            readable = conversations(
-                Conversation.all_objects.filter(pk=conversation.pk), user
-            ).exists()
+            row = Conversation.all_objects.filter(pk=conversation.pk)
+            readable = cls.allowed(row, user, PermissionTypes.READ).exists()
             getattr(conversation, action)(user, reason or "")
         return ServiceResult.success(conversation if readable else None)
 

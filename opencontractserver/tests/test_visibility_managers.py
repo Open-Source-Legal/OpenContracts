@@ -21,6 +21,9 @@ from walls.shortcuts import assign_perm
 from opencontractserver.annotations.models import Annotation, AnnotationLabel, Note
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
+from opencontractserver.shared.services.authorization.annotation_rights import (
+    parent_rights,
+)
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 # Configure logging to see debug messages
@@ -587,7 +590,7 @@ class NoteVisibilityTest(TestCase):
 
 
 class StructuralAnnotationOptimizerTests(TestCase):
-    """``AnnotationService._compute_effective_permissions`` must
+    """``parent_rights`` must
     handle structural annotations (``corpus_id=None``) by deriving
     perms from the document alone — never reaching for
     ``AnnotationUserObjectPermission`` rows.
@@ -653,11 +656,8 @@ class StructuralAnnotationOptimizerTests(TestCase):
             )
 
     def _compute(self, user, doc):
-        from opencontractserver.annotations.services import AnnotationService
 
-        return AnnotationService._compute_effective_permissions(
-            user=user, document_id=doc.id, corpus_id=None
-        )
+        return parent_rights(user=user, document_id=doc.id, corpus_id=None)
 
     def test_creator_gets_full_perms_on_their_private_doc(self):
         """Owner of a private doc has all perms on its structural annotations."""
@@ -699,7 +699,7 @@ class StructuralAnnotationOptimizerTests(TestCase):
         normal user; the ONLY retained admin data privilege is the
         structural-write break-glass exposed via ``Annotation.objects.user_can``.
 
-        ``_compute_effective_permissions`` has NO superuser branch (scoped
+        ``parent_rights`` has NO superuser branch (scoped
         admin access, 2026-05), so a no-grant superuser:
           - On the PRIVATE doc (not creator, no grant) → denied everything.
           - On the PUBLIC doc → READ only (public), no write perms (not

@@ -2,7 +2,7 @@
 
 A wall around a corpus covers what is in it and what people made about it
 (:func:`register_cascades`). It outlives the corpus (:func:`hand_down`), and goes around
-new versions (:func:`pass_on_walls`) and copies (:func:`copy_walls`).
+new versions and copies (:func:`copy_walls`).
 
 How the rules ask about walls is in ``ethical_walls.py``.
 """
@@ -251,18 +251,15 @@ def _walls_around(rows: Iterable[Model]) -> list[Any]:
     return list(Wall.objects.filter(named).distinct())
 
 
-def pass_on_walls(sources: Iterable[Model], target: Model) -> None:
-    """Put the walls around ``sources`` around ``target``, which takes their place."""
-    for wall in _walls_around(sources):
-        wall.protect(target)
-
-
-def copy_walls(model: type[Model], copies: Mapping[Any, Any]) -> None:
+def copy_walls(
+    model: type[Model], copies: Mapping[Any, Any], *, instead: bool = False
+) -> None:
     """Put the walls around rows of ``model`` around their copies as well.
 
     ``copies`` has the ID of each copy by that of its original, which may be deleted by
     now. A wall that forbids no reading, such as a legal hold, stays where it is: what has
-    to be kept is the original.
+    to be kept is the original. Unless the copy is there ``instead`` of it, like a new
+    version of a document.
     """
     by_key = {str(original): copy for original, copy in copies.items()}
     behind: defaultdict[Any, set[Any]] = defaultdict(set)
@@ -273,5 +270,6 @@ def copy_walls(model: type[Model], copies: Mapping[Any, Any]) -> None:
     for wall, pks in behind.items():
         named = wall.permissions.values_list("codename", flat=True)
         # One around a corpus can name READ of what is in it, such as its documents.
-        if not named or any(name.startswith(f"{VERBS[P.READ]}_") for name in named):
+        reads = any(name.startswith(f"{VERBS[P.READ]}_") for name in named)
+        if instead or not named or reads:
             wall.protect(model._base_manager.filter(pk__in=pks))

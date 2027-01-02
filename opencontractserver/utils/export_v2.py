@@ -247,9 +247,7 @@ def package_corpus_folders(corpus: Corpus, *, user) -> list[CorpusFolderExport]:
 
 
 def _export_paths(corpus, user):
-    return readable_paths(user, corpus.pk) | readable_paths(
-        user, corpus.pk, history=True
-    )
+    return readable_paths(user, corpus.pk, own=True)
 
 
 @dataclass

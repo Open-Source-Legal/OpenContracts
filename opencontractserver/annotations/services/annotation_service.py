@@ -23,30 +23,30 @@ from opencontractserver.constants.annotations import (
     OC_URL_LABEL_DESCRIPTION,
     OC_URL_LABEL_ICON,
 )
-from opencontractserver.shared.QuerySets import is_live
+from opencontractserver.shared.QuerySets import is_live, on_documents
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization.annotation_rights import (
-    corpus_for_request,
-    document_for_request,
     parent_rights,
 )
 from opencontractserver.shared.services.authorization.annotations import (
     corpus_rows,
     creation_parents,
     document_rows,
-    on_documents,
     rows_in_corpus,
 )
 from opencontractserver.shared.services.authorization.checked import checked
-from opencontractserver.shared.services.authorization.corpuses import reachable_paths
+from opencontractserver.shared.services.authorization.corpuses import (
+    covered_documents,
+    readable_paths,
+)
 from opencontractserver.shared.services.authorization.labels import (
     can_ensure_label,
     can_use_label,
 )
+from opencontractserver.shared.services.authorization.parents import row_by_id
 from opencontractserver.shared.services.authorization.sources import (
     extract_annotation_ids,
 )
-from opencontractserver.shared.services.authorization.standard import readable
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
 
@@ -71,10 +71,6 @@ class AnnotationService(BaseService):
     PLACE_NOT_FOUND = (
         "Document or corpus not found, or you do not have permission to annotate it."
     )
-
-    _compute_effective_permissions = staticmethod(parent_rights)
-    _get_document_for_request = staticmethod(document_for_request)
-    _get_corpus_for_request = staticmethod(corpus_for_request)
 
     @classmethod
     def place_for(
@@ -224,16 +220,17 @@ class AnnotationService(BaseService):
         ``(user, document, corpus)`` tuple.
         """
         from opencontractserver.annotations.models import Annotation
+        from opencontractserver.documents.models import Document
 
         # Computed once per request.
-        rights = cls._compute_effective_permissions(user, document_id, corpus_id)
+        rights = parent_rights(user, document_id, corpus_id)
         # No read permission = no annotations
         if not rights.read:
             return Annotation.objects.none()
 
         # Check the document's path into this corpus (version awareness).
         #
-        # The linkage check is NOT optional: ``_compute_effective_permissions``
+        # The linkage check is NOT optional: ``parent_rights``
         # accepts independent document and corpus READ. Those two grants
         # would otherwise read annotations scoped to a corpus the document was
         # never part of. ``check_current_version`` only decides *which* path
@@ -245,12 +242,8 @@ class AnnotationService(BaseService):
                 # Document is deleted, superseded, or never lived in this corpus
                 return Annotation.objects.none()
 
-        # Fetch the document (request-cached so we don't re-fetch the row that ``_compute_effective_permissions`` and
-        # parent resolvers have already loaded). The cached fetcher
-        # ``_get_document_for_request`` uses ``select_related(
-        # "structural_annotation_set")`` so the structural-set branch below
-        # never triggers a follow-up round-trip on FK dereference.
-        document = cls._get_document_for_request(document_id)
+        # The request has looked it up already, with its structural set.
+        document = row_by_id(Document, document_id)
         if document is None:
             return Annotation.objects.none()
 
@@ -477,7 +470,7 @@ class AnnotationService(BaseService):
         the corpus-local copy.
 
         The prefetch is ALSO scoped to documents ``user`` may READ, by themselves
-        or, without a ``corpus_id``, through any corpus (``reachable_paths``). A
+        or, without a ``corpus_id``, through any corpus (``readable_paths``). A
         ``StructuralAnnotationSet`` is content-hash deduplicated and therefore shared across documents
         AND owners, so an unscoped prefetch can surface a private copy owned
         by another user. Filtering here means ``resolve_document`` never has
@@ -501,24 +494,20 @@ class AnnotationService(BaseService):
             carries ``viewed_corpus_id``: the requested corpus, or else one that
             the document is in and ``user`` may read.
         """
-        from opencontractserver.documents.models import Document
         from opencontractserver.shared.Managers import _apply_document_prefetches
 
         viewed_corpus: Value | Subquery
+        # Outside a corpus, or for an explicit document, READ of its own counts as
+        # well. A different corpus never supplies READ inside this one.
         if corpus_id is not None:
             viewed_corpus = Value(corpus_id)
-            covered = cls.filter_visible(Document, user, corpus_id=corpus_id)
+            covered = covered_documents(user, corpus_id, own=document_id is not None)
         else:
-            paths = reachable_paths(user)
-            covered = paths.values("document_id")
+            paths = readable_paths(user)
             of_document = paths.filter(document_id=OuterRef("pk")).order_by("pk")
             viewed_corpus = Subquery(of_document.values("corpus_id")[:1])
-        allowed = Q(pk__in=covered)
-        if corpus_id is None or document_id is not None:
-            # Outside a corpus, or for an explicit document, READ of its own counts
-            # as well. A different corpus never supplies READ inside this one.
-            allowed |= readable(Document, user)
-        documents = _apply_document_prefetches(Document.objects.filter(allowed), user)
+            covered = covered_documents(user, own=True)
+        documents = _apply_document_prefetches(covered, user)
         if document_id is not None:
             wanted = document_id if isinstance(document_id, set) else {document_id}
             documents = documents.filter(pk__in=wanted)
@@ -664,7 +653,7 @@ class AnnotationService(BaseService):
             if row.structural and row.corpus_id is None and row.document_id
         }
         paths = (
-            reachable_paths(user)
+            readable_paths(user)
             .filter(document_id__in=set(documents.values()))
             .select_related("corpus__creator")
             .order_by("-pk")

@@ -8,7 +8,7 @@ from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.types.enums import PermissionTypes as P
 
 from . import ethical_walls
-from .standard import grant_ids, readable, readable_rows
+from .standard import by_own_rights, grant_ids, rows_by_own_rights
 
 
 def _writable(user, model):
@@ -20,7 +20,9 @@ def _writable(user, model):
             for groups in (False, True)
         ]
         works_on |= (ids[0] | ids[1]) & ethical_walls.fence(model, user, action)
-    return without_tree_walk(model.objects.filter(readable(model, user) & works_on))
+    return without_tree_walk(
+        model.objects.filter(by_own_rights(model, user) & works_on)
+    )
 
 
 def mentionable_corpuses(user):
@@ -40,7 +42,7 @@ def mentionable_documents(user):
         return Q(pk__in=paths.filter(corpus__in=corpuses).values("document_id"))
 
     standalone = ~Q(pk__in=paths.values("document_id"))
-    readable_parent = in_corpuses(readable_rows(Corpus, user))
+    readable_parent = in_corpuses(rows_by_own_rights(Corpus, user))
     allowed = (
         Q(pk__in=_writable(user, Document))
         | in_corpuses(_writable(user, Corpus))

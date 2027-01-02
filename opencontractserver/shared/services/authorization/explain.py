@@ -45,7 +45,7 @@ from .imports import import_destinations
 from .labels import can_extend_labels
 from .other_rules import SERVICE_RULES, OtherRule
 from .policies import can, policy_for
-from .standard import is_shown_by_public_corpus, readable_rows
+from .standard import is_shown_by_public_corpus, rows_by_own_rights
 
 
 @dataclass(frozen=True)
@@ -294,7 +294,7 @@ def _own_rights(user, row, action) -> tuple[list[str], bool]:
 def _shown_by_corpuses(user, document) -> list[str]:
     """Corpuses that open ``document`` to ``user``, although READ on it is refused."""
     corpuses = (
-        readable_rows(Corpus, user)
+        rows_by_own_rights(Corpus, user)
         .filter(Exists(covered_paths(user, OuterRef("pk")).filter(document=document)))
         .order_by("pk")
     )

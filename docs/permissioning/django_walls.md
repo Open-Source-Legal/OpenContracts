@@ -27,7 +27,7 @@ An audit of the codebase before the switch found a narrow surface:
 Everything else already bypassed guardian's read API. Visibility and
 single-object checks are composed directly on the permission tables in
 `opencontractserver/shared/services/authorization/standard.py`
-(`grant_ids`, `authorized`, `holds`). Guardian was a schema and a write
+(`grant_ids`, `by_own_rights`, `has_own_rights`). Guardian was a schema and a write
 helper more than a permission engine.
 
 Three things made it worth replacing:
@@ -190,7 +190,7 @@ model. The full table and method are in the package's
 | Objects a user may read (one permission, user and group grants) | 20.8 ms | 3.6 ms |
 | Users and groups holding permissions on an object | 106 queries | 5 |
 
-OpenContracts' own visibility queries (`standard.authorized`) are unchanged.
+OpenContracts' own visibility queries (`standard.by_own_rights`) are unchanged.
 They still combine the public flag, authorship and the two grant tables with
 `OR`, which makes PostgreSQL test every row of the table. Rewriting that
 predicate as one `IN (... UNION ALL ...)`, as Walls now does internally, is a

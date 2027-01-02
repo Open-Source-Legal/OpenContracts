@@ -53,9 +53,9 @@ from opencontractserver.shared.db_utils import CompiledOnce
 from opencontractserver.shared.request_memo import answering, deciding
 from opencontractserver.shared.services.authorization.actions import VERBS
 from opencontractserver.shared.services.authorization.checked import (
+    Person,
     checked,
     is_checked,
-    person,
     readable_by,
 )
 from opencontractserver.shared.services.authorization.policies import POLICIES, can
@@ -390,7 +390,7 @@ class ListedRowsTests(PolicyCase):
             for listed, rows in lists.items():
                 with self.subTest(user=name, listed=listed):
                     if rows.exists():
-                        self.assertEqual(readable_by(rows), person(user))
+                        self.assertEqual(readable_by(rows), Person.of(user))
                     self.assertEqual(
                         BaseService.rights(rows, user, readable=True),
                         BaseService.rights(rows, user),

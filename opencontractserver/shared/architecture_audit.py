@@ -589,7 +589,7 @@ _READABLE_ROWS: frozenset[str] = frozenset(
         "filter_visible_qs",
         "get_corpus_documents",
         "get_corpus_documents_visible_to_user",
-        "readable_rows",
+        "rows_by_own_rights",
         "visible_to_user",
     }
 )

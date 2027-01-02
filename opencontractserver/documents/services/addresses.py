@@ -11,7 +11,6 @@ from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization import opened
 from opencontractserver.shared.services.authorization.corpuses import (
     covered_paths,
-    filed_documents,
     readable_paths,
 )
 
@@ -85,9 +84,8 @@ class DocumentAddressService(BaseService):
             address = (corpus.pk, document_slug)
             return cls.opened_by(user, [address]).get(address)
 
-        paths = filed_documents(
-            DocumentPath.objects.filter(corpus=corpus, is_deleted=False), user
-        ).select_related("document")
+        paths = readable_paths(user, corpus.pk, own=True)
+        paths = paths.filter(is_deleted=False).select_related("document")
         independent = cls.filter_visible(Document, user).filter(
             pk=OuterRef("document_id")
         )

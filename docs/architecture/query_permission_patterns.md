@@ -165,7 +165,7 @@ Each question has one name for many rows and one for a loaded row.
 | Question | Many rows | One row |
 |----------|-----------|---------|
 | May they do this? The whole rule of the model (`policies.py`) | `visible`, `allowed`, and `rights` for every action | `can` |
-| Does the row itself give it to them: author, grants, public flag (`standard.py`)? | `authorized`, `authorized_rows` (`readable`, `readable_rows` for READ) | `holds` |
+| Does the row itself give it to them: author, grants, public flag (`standard.py`)? | `by_own_rights`, `rows_by_own_rights` | `has_own_rights` |
 | Is it theirs, for what stays with an author (`roles.py`)? | `owned_rows` | `owns`, and `own_row` by ID |
 | Do they run this installation (`roles.py`)? | | `site_admin`, and `administers` before a write |
 
@@ -268,13 +268,13 @@ which gives the arguments. Refused reads are in the audit trail only.
 
 Use `CorpusDocumentService.get_corpus_documents` or `BaseService.filter_visible(Document, user, corpus_id=pk)` for current corpus members. Both require corpus READ. Omit the context for standalone search. A supplied but missing corpus must deny. Use `get_corpus_documents_visible_to_user` for operations that explicitly require both grants.
 
-[The shared authorization package](../permissioning/consolidated_permissioning_guide.md#where-to-change-a-permission) owns the policy. Use `parent_rights` for inherited permissions, `source_visible` for private results and `standard.readable` for ordinary queryset predicates. Keep the creator, group, action and public checks out of transports. Write gates and private-source checks are independent of inherited READ.
+[The shared authorization package](../permissioning/consolidated_permissioning_guide.md#where-to-change-a-permission) owns the policy. Use `parent_rights` for inherited permissions, `source_visible` for private results and `BaseService.filter_visible` for an ordinary list. Keep the creator, group, action and public checks out of transports. Write gates and private-source checks are independent of inherited READ.
 
 ### Rules about the rows a row points at
 
-Ask with `Exists(readable_rows(Model, user).filter(pk=OuterRef("…_id")))`, as
+Ask with `Exists(rows_by_own_rights(Model, user).filter(pk=OuterRef("…_id")))`, as
 `authorization/links.py::_readable` does for citations, when queries are about a few rows
-of a large table. `field__in=readable_rows(…)` suits queries that cover much of the table.
+of a large table. `field__in=rows_by_own_rights(…)` suits queries that cover much of the table.
 Do not load the readable ids and put them into the query: it grows with the library
 ([measurements](../test_scripts/citation_access_query_cost.md)).
 

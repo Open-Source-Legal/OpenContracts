@@ -22,13 +22,14 @@ from django.db.models import Exists, OuterRef, Q
 
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.shared.QuerySets import on_documents
 from opencontractserver.shared.request_memo import deciding
 
 from . import ethical_walls
-from .annotations import on_documents, rows_in_corpus
+from .annotations import rows_in_corpus
 from .corpuses import covered_paths, documents_in_corpus
 from .sources import source_visible
-from .standard import readable, readable_rows
+from .standard import by_own_rights, rows_by_own_rights
 
 
 def source_documents(user, *, corpus_id=None, document_id=None, history=False):
@@ -47,7 +48,7 @@ def source_documents(user, *, corpus_id=None, document_id=None, history=False):
     if corpus_id is not None:
         # Corpus READ is the grant. It covers the live members of the corpus.
         return documents_in_corpus(documents, user, corpus_id, include_history=history)
-    documents = documents.filter(readable(Document, user))
+    documents = documents.filter(by_own_rights(Document, user))
     if not history:
         # Trash and supersession change paths independently of Document.is_current.
         # A standalone document has no path history at all.
@@ -105,6 +106,6 @@ def _in_own_corpus(user, documents, history):
             document__structural_annotation_set_id=OuterRef("structural_set_id"),
         )
     )
-    return Q(corpus__in=readable_rows(Corpus, user)) & (
+    return Q(corpus__in=rows_by_own_rights(Corpus, user)) & (
         direct | (Q(document__isnull=True) & shared)
     )

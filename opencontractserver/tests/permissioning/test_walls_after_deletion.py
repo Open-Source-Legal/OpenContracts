@@ -364,6 +364,13 @@ class WallsAroundVersionsTests(EthicalWallCase):
         )
         self.assertNotIn(version, listed)
 
+    def test_a_new_version_has_to_be_kept_like_the_one_before(self):
+        """A hold that leaves READ goes along too."""
+        barriers.hold("Case", [self.document], ["documents.remove_document"])
+        version = self.replace(b"Second draft")
+        self.assertTrue(version.user_can(self.owner, P.READ))
+        self.assertFalse(version.user_can(self.owner, P.DELETE))
+
     def test_a_restored_version_brings_its_wall_back(self):
         """Its content is that of the walled version, whatever came in between."""
         set_permissions_for_obj_to_user(self.conflicted, self.matter, [P.READ])

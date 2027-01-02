@@ -269,7 +269,7 @@ class AnnotationUserCanLeafBranchesTestCase(TestCase):
         """The creator passes every permission code that ``Annotation``
         recognises (READ/CREATE/UPDATE/DELETE/EDIT/COMMENT/CRUD/ALL)
         thanks to the creator short-circuit in
-        ``_compute_effective_permissions``."""
+        ``parent_rights``."""
         for perm in (
             PermissionTypes.READ,
             PermissionTypes.CREATE,
