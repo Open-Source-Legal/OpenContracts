@@ -59,6 +59,11 @@ const nda = (pk: number, creator: string) => ({
 });
 const ndas = [nda(1, "ann"), nda(2, "bob")];
 const [anns, bobs] = ndas;
+/** Two versions of one document, by different people and with different slugs. */
+const leases = [
+  { ...nda(3, "bob"), slug: "lease", title: "First lease" },
+  { ...nda(4, "ann"), slug: "lease-2", title: "Current lease" },
+];
 const corpus = {
   __typename: "CorpusType",
   id: toGlobalId("CorpusType", 1),
@@ -101,16 +106,23 @@ const serverThatNotes = (requests: Record<string, unknown>[]) =>
         const timer = setTimeout(() => {
           if (operationName === "ResolveDocumentInCorpusFull") {
             requests.push(variables);
-            const { documentSlug, documentCreatorSlug } = variables;
+            const { documentSlug, documentCreatorSlug, versionNumber } =
+              variables;
+            // An earlier slug names the document only where a link asks for a version.
+            const named = [
+              ...ndas,
+              ...leases.slice(versionNumber ? 0 : 1),
+            ].find(
+              ({ slug, creator }) =>
+                slug === documentSlug &&
+                [undefined, creator.slug].includes(documentCreatorSlug)
+            );
+            const versions = named && leases.includes(named) ? leases : [named];
             observer.next({
               data: {
                 corpusBySlugs: corpus,
                 documentInCorpusBySlugs:
-                  ndas.find(
-                    ({ slug, creator }) =>
-                      slug === documentSlug &&
-                      [undefined, creator.slug].includes(documentCreatorSlug)
-                  ) ?? null,
+                  (versionNumber ? versions[versionNumber - 1] : named) ?? null,
               },
             });
           } else if (operationName === "ResolveCorpusFull") {
@@ -229,6 +241,24 @@ describe("CentralRouteManager with two documents that share a slug", () => {
     expect(new URLSearchParams(location.search).get("by")).toBe(creator);
     expect(new URLSearchParams(location.search).get("ann")).toBe("7");
   });
+
+  it.each(["?by=ann&v=1&ann=7", "?v=1&ann=7"])(
+    "names the creator of the version that %s leads to",
+    async (search) => {
+      open(`/d/ann/deals/lease-2${search}`);
+      await waitFor(() => expect(location.pathname).toBe("/d/ann/deals/lease"));
+      // The new address is looked up as well, and has to lead to the same version.
+      await waitFor(() => expect(asked).toHaveLength(2));
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+      expect(location.pathname).toBe("/d/ann/deals/lease");
+      expect(Object.fromEntries(new URLSearchParams(location.search))).toEqual({
+        by: "bob",
+        v: "1",
+        ann: "7",
+      });
+      await shows("First lease");
+    }
+  );
 
   it("does not name a creator that a relationship view does not know", () => {
     const visited: string[] = [];

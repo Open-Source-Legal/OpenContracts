@@ -105,6 +105,7 @@ import {
 import {
   parseRoute,
   parseQueryParam,
+  buildCanonicalAddress,
   buildCanonicalPath,
   buildQueryParams,
   requestTracker,
@@ -579,30 +580,17 @@ export function CentralRouteManager() {
               if (idData?.document) {
                 // Redirect to canonical slug URL
                 // Type assertion: redirect query doesn't include analyses field,
-                // but buildCanonicalPath only needs slug and creator.
+                // but buildCanonicalAddress only needs slug and creator.
                 // Corpus context comes from the ROUTE's slug resolution above —
                 // the redirect query itself carries none (DocumentType has no
                 // corpus field; documents relate to corpora via paths).
-                const canonicalPath = buildCanonicalPath(
+                const canonicalAddress = buildCanonicalAddress(
+                  location.search,
                   idData.document as any,
                   (data?.corpusBySlugs as any) ?? undefined
                 );
-                if (canonicalPath) {
-                  // The ID names one document, and its slug alone may not.
-                  const search = new URLSearchParams(location.search);
-                  const creatorSlug = idData.document.creator?.slug;
-                  if (data?.corpusBySlugs && creatorSlug) {
-                    search.set(DOCUMENT_CREATOR_PARAM, creatorSlug);
-                  }
-                  navigate(
-                    createPath({
-                      pathname: canonicalPath,
-                      search: `${search}`,
-                    }),
-                    {
-                      replace: true,
-                    }
-                  );
+                if (canonicalAddress) {
+                  navigate(canonicalAddress, { replace: true });
                   return;
                 }
               }
@@ -1430,7 +1418,10 @@ export function CentralRouteManager() {
           preservingSearch: location.search,
         }
       );
-      navigate(canonicalPath + location.search, { replace: true });
+      navigate(
+        buildCanonicalAddress(location.search, document, corpus, extract),
+        { replace: true }
+      );
     } else {
       routingLogger.debug(
         "[RouteManager] Phase 3: Path already canonical, no redirect"

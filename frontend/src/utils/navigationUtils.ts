@@ -259,6 +259,29 @@ export function buildCanonicalPath(
 }
 
 /**
+ * The canonical path of what a page shows, with the query the page has now.
+ *
+ * A document in a corpus is named by its slug and its creator together, so both are
+ * those of this document. The address that led here can name them as another version
+ * has them.
+ */
+export function buildCanonicalAddress(
+  search: string,
+  document?: DocumentType | null,
+  corpus?: CorpusType | null,
+  extract?: ExtractType | null
+): string {
+  const path = buildCanonicalPath(document, corpus, extract);
+  const route = parseRoute(path);
+  const creatorSlug = document?.creator?.slug;
+  if (!path || route.type !== "document" || !route.corpusIdent || !creatorSlug)
+    return path && path + search;
+  const params = new URLSearchParams(search);
+  params.set(DOCUMENT_CREATOR_PARAM, creatorSlug);
+  return `${path}?${params}`;
+}
+
+/**
  * Builds a query string from multiple parameter arrays
  * Used for preserving state across navigation
  *

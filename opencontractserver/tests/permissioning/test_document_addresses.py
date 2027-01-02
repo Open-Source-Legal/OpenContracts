@@ -413,6 +413,9 @@ class SharedSlugTests(TestCase):
             ("/d/alice/deals/plan-2?by=alice&v=1", plan),
             ("/d/alice/deals/plan?by=bob&v=1", plan),
             ("/d/alice/deals/plan-2?by=alice&v=3", None),
+            (f"/d/alice/deals/plan-2?by=alice&v={'9' * 5000}", None),
+            # Opens the current version, like no number at all.
+            ("/d/alice/deals/plan-2?by=alice&v=0", second),
             ("/d/alice/deals/plan-2?by=alice&v=x", second),
         ):
             with self.subTest(link=link):

@@ -57,6 +57,29 @@ class MentionParserTestCase(TestCase):
         self.assertEqual(result["annotations"], set())
         self.assertEqual(result["users"], set())
 
+    def test_parse_document_address_as_the_web_app_reads_it(self):
+        for query, creator, version in (
+            ("?by=bob&v=2", "bob", 2),
+            ("?by=bob", "bob", None),
+            # The number at the start counts, like for ``parseInt``. Versions start at 1.
+            ("?v=007", None, 7),
+            ("?v=2nd", None, 2),
+            ("?v=0", None, None),
+            ("?v=-1", None, None),
+            ("?v=x", None, None),
+            # The first value counts, also if it is blank.
+            ("?by=bob&by=ann&v=2&v=3", "bob", 2),
+            ("?by=&by=ann&v=&v=3", None, None),
+            ("?ann=&by=bob", "bob", None),
+        ):
+            with self.subTest(query=query):
+                result = parse_mentions_from_content(f"[x](/d/user/deals/nda{query})")
+                self.assertEqual(
+                    result["documents"],
+                    [DocumentAddress("user", "nda", "deals", creator, version)],
+                )
+                self.assertEqual(result["annotations"], set())
+
     def test_parse_annotation_mention(self):
         """Should extract annotation mention from link."""
         markdown = """
