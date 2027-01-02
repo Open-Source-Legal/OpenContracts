@@ -3,6 +3,7 @@
 ``test_refused_reads.py`` is about those who ask for one and cannot read it.
 """
 
+import asyncio
 from collections.abc import Callable
 from typing import Any, ClassVar
 from unittest.mock import patch
@@ -10,6 +11,7 @@ from unittest.mock import patch
 from asgiref.sync import async_to_sync
 from celery import shared_task
 from channels.db import database_sync_to_async
+from channels.generic.websocket import AsyncWebsocketConsumer
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django.core.cache import cache
@@ -20,6 +22,8 @@ from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APIClient
 from walls.models import AuditEvent
 
+from config.websocket.auth_handshake import AuthHandshakeMixin
+from opencontractserver.annotations.models import Annotation
 from opencontractserver.constants.permissioning import OPENED, READ_REFUSED
 from opencontractserver.conversations.models import Conversation
 from opencontractserver.corpuses.models import Corpus
@@ -34,12 +38,16 @@ from opencontractserver.shared.audit_actor import (
 )
 from opencontractserver.shared.refusals import (
     Refusals,
+    _storing,
     stored_afterwards,
+    stored_in_the_background,
     writing,
 )
 from opencontractserver.shared.services import BaseService
 from opencontractserver.tests.helpers import execute_as
+from opencontractserver.tests.websocket_communicator import WebsocketCommunicator
 from opencontractserver.types.enums import PermissionTypes as P
+from opencontractserver.users.models import AutomationCredential
 from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import (
     set_permissions_for_obj_to_user as grant,
@@ -191,7 +199,23 @@ class WaysInTests(OpeningCase):
                     f"{{ edges {{ node {{ {fields} }} }} }}",
                     within=self.variables["corpus"],
                 )
-                self.assertEqual([row for row, _ in found], expected)
+                self.assertEqual(
+                    found, [(row, "graphql documents") for row in expected]
+                )
+
+    def test_a_document_and_its_file_leave_one_entry(self):
+        address = {
+            "owner": self.owner.slug,
+            "slug": self.corpus.slug,
+            "name": self.document.slug,
+        }
+        found = self.query(
+            "mine: documentInCorpusBySlugs(userSlug: $owner, corpusSlug: $slug, "
+            "documentSlug: $name) { id ... on DocumentType { pdfFile } }",
+            **address,
+        )
+        field = "graphql documentInCorpusBySlugs"
+        self.assertEqual(found, [("document", field), ("corpus", field)])
 
     def test_over_rest(self):
         """The whole way through the server, which stores it when the answer is out."""
@@ -256,6 +280,53 @@ class ProgramTests(TransactionTestCase):
             self.trail(), [(self.reader.pk, str(self.corpus.pk), "socket Chat")]
         )
 
+    def test_a_socket_answers_before_it_stores(self):
+        """Also what the check before each message looked up."""
+        order = []
+
+        class Chat(AuthHandshakeMixin, AsyncWebsocketConsumer):
+            async def connect(chat):
+                await chat.accept_with_auth()
+
+            async def _validate_resource_permissions(chat, user):
+                return await database_sync_to_async(self.look)() is not None
+
+            async def receive(chat, text_data=None, bytes_data=None):
+                order.append("answer")
+
+        store = openings.Openings.store
+
+        def note(kept):
+            if kept:
+                order.append("store")
+            store(kept)
+
+        async def talk():
+            chat = WebsocketCommunicator(Chat.as_asgi(), "/")
+            chat.scope["user"] = self.reader
+            await chat.connect()
+            await chat.send_to(text_data="{}")
+            await chat.disconnect()
+
+        with patch.object(openings.Openings, "store", note):
+            async_to_sync(talk)()
+        self.assertEqual(order[:2], ["answer", "store"])
+        self.assertEqual(
+            self.trail(), [(self.reader.pk, str(self.corpus.pk), "socket Chat")]
+        )
+
+    def test_work_that_outlives_its_request(self):
+        async def call():
+            with acting_as(self.reader), coming_by("mcp", "list_documents"):
+                async with stored_in_the_background():
+                    await database_sync_to_async(self.look)()
+            await asyncio.gather(*_storing)
+
+        async_to_sync(call)()
+        self.assertEqual(
+            self.trail(), [(self.reader.pk, str(self.corpus.pk), "mcp list_documents")]
+        )
+
     def test_a_task_opens_for_whoever_queued_it(self):
         @shared_task(name="look-at-a-corpus")
         def task():
@@ -291,6 +362,55 @@ class WhatCountsTests(OpeningCase):
                 )
                 event = AuditEvent.objects.get()
                 self.assertEqual((event.actor, event.action), (person, action))
+
+    def test_an_id_is_recorded_as_the_database_has_it(self):
+        for before, after in (("00", ""), (" +", "\n"), ("0" * 300, "")):
+            pk = f"{before}{self.corpus.pk}{after}"
+            with self.subTest(pk[:9]):
+                cache.clear()
+
+                def look():
+                    BaseService.get_or_none(Document, self.document.pk, self.owner)
+                    self.assertTrue(BaseService.is_readable(Corpus, pk, self.owner))
+
+                self.assertEqual(
+                    self.opened(look, self.owner), [("document", ""), ("corpus", "")]
+                )
+                self.assertEqual(self.opened(look, self.owner), [])
+
+    def test_an_id_with_zeros_in_bulk_annotations(self):
+        Annotation.objects.create(
+            raw_text="Rent",
+            corpus=self.corpus,
+            document=self.document,
+            creator=self.owner,
+        )
+        found = self.query(
+            "bulkDocAnnotationsInCorpus(corpusId: $corpus, documentId: $document)"
+            " { id }",
+            corpus=to_global_id("CorpusType", f"00{self.corpus.pk}"),
+        )
+        self.assertEqual({row for row, _ in found}, {"corpus", "document"})
+
+    def test_what_an_api_key_opens(self):
+        """Its entries say which key it was, also right after its person was there."""
+        key = AutomationCredential.objects.create(user=self.reader, name="Nightly")
+        program = User.objects.get(pk=self.reader.pk)
+        program.automation_credential = key
+        self.assertEqual(self.opened(self.look), [("corpus", "")])
+        self.assertEqual(self.opened(self.look, program), [("corpus", "")])
+        event = AuditEvent.objects.get(action=OPENED)
+        self.assertEqual(event.actor, self.reader)
+        self.assertEqual(
+            event.detail, {"api_key_id": str(key.pk), "api_key": "Nightly"}
+        )
+        with self.subTest("and what it is refused"):
+            hidden = Corpus.objects.create(title="Theirs", creator=self.owner)
+            self.opened(
+                lambda: BaseService.get_or_none(Corpus, hidden.pk, program), program
+            )
+            event = AuditEvent.objects.get(action=READ_REFUSED)
+            self.assertEqual(event.detail["api_key"], "Nightly")
 
     def test_one_entry_an_hour_for_each_way_in(self):
         for via, expected in (

@@ -86,6 +86,16 @@ def upload_token() -> Any:
     return token if hasattr(token, "audit_detail") else None
 
 
+def credential() -> Any:
+    """What let the person in, if it was not a login: the token of a worker, or an
+    ``AutomationCredential``. Tasks are not told about either."""
+    source = _source.get()
+    if isinstance(source, _Sender):
+        return None
+    key = getattr(getattr(source, "user", None), "automation_credential", None)
+    return upload_token() or key
+
+
 @contextmanager
 def naming_the_actor() -> Iterator[None]:
     """Around every write of a grant. ``walls.audit.actor`` in a script comes first."""

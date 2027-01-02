@@ -81,6 +81,19 @@ def _selection_set_iter(
                 yield from _selection_set_iter(fragment, fragments)
 
 
+def root_field_name(info) -> str:
+    """The query or mutation whose answer this field is a part of. Not its alias."""
+    raw = getattr(info, "_raw_info", info)
+    root = raw.path
+    while root.prev is not None:
+        root = root.prev
+    return next(
+        field.name.value
+        for field in _selection_set_iter(raw.operation, raw.fragments)
+        if (field.alias or field.name).value == root.key
+    )
+
+
 def _connection_node_fields(info):
     """Yield selections under edges.node, including aliases and fragments."""
     fragments = getattr(info, "fragments", {}) or {}

@@ -49,7 +49,7 @@ from opencontractserver.constants.permissioning import (
     READ_REFUSED_ONCE_IN_SECONDS,
     WRITE_REFUSED,
 )
-from opencontractserver.shared.audit_actor import acting_id, upload_token, way_in
+from opencontractserver.shared.audit_actor import acting_id, credential, way_in
 from opencontractserver.shared.audit_news import forget_news, is_news, news_key
 from opencontractserver.shared.db_utils import in_event_loop, without_tree_walk
 from opencontractserver.shared.openings import Opening, Openings, is_recorded
@@ -97,7 +97,7 @@ class Refusals:
         self.sought_to_write: list[_Sought] = []
         self.sought_to_read: list[_Sought] = []
         self.via: dict[_Refusal, str] = {}
-        # The token of a worker, which tells who of those that share its account it was.
+        # What they came with, if not with a login (``audit_actor.credential``).
         self.tokens: dict[_Refusal, Any] = {}
         # How many rows the name could mean, if it was not one.
         self.one_of: dict[_Refusal, int] = {}
@@ -293,7 +293,7 @@ def record(user_id: Any, model: type[Model], pk: Any, permission: str) -> None:
     refusal = _Refusal(user_id, model, pk, permission)
     with _notes_on(user_id, settings.AUDIT_REFUSED_WRITES) as notes:
         notes.known[refusal] = None
-        notes.came_by(refusal, way_in(), upload_token())
+        notes.came_by(refusal, way_in(), credential())
 
 
 def record_attempt(
@@ -309,7 +309,7 @@ def record_attempt(
     refusal = _Refusal(user_id, model, pk, permission)
     with _notes_on(user_id, settings.AUDIT_REFUSED_WRITES) as notes:
         notes.attempts[refusal].append(among)
-        notes.came_by(refusal, way_in(), upload_token())
+        notes.came_by(refusal, way_in(), credential())
         if in_any_case:
             notes.in_any_case.add(refusal)
 
@@ -333,7 +333,7 @@ def record_unseen(
             if key is None:
                 continue
             refusal = _Refusal(user_id, model, key, permission)
-            notes.came_by(refusal, way_in() if via is None else via, upload_token())
+            notes.came_by(refusal, way_in() if via is None else via, credential())
             if among is None:
                 notes.unfound[refusal] = None
             else:
@@ -414,7 +414,7 @@ def none_of(user_id: Any, rows: QuerySet, permission: str) -> None:
     ``rows`` are all that the name can mean, whoever may read them.
     """
     write = _write.get()
-    sought = _Sought(user_id, rows, permission, way_in(), upload_token())
+    sought = _Sought(user_id, rows, permission, way_in(), credential())
     if write is not None:
         write.sought.append(sought)
     else:
@@ -429,7 +429,9 @@ def opened(user_id: Any, model: type[Model], pk: Any) -> None:
     """
     if not settings.AUDIT_OPENS or not is_recorded(model) or not _is_asking(user_id):
         return
-    opening = Opening(user_id, model, pk, way_in(), upload_token())
+    if (pk := as_key(model, pk)) is None:
+        return
+    opening = Opening(user_id, model, pk, way_in(), credential())
     if (write := _write.get()) is not None:
         write.opened.append(opening)
     else:
@@ -446,7 +448,7 @@ def _record_unread(refusal: _Refusal, via: str) -> None:
     if _is_asking(refusal.user_id):
         with _notes_on(refusal.user_id, settings.AUDIT_REFUSED_READS) as notes:
             notes.unread[refusal] = None
-            notes.came_by(refusal, via, upload_token())
+            notes.came_by(refusal, via, credential())
 
 
 def _record_sought(sought: _Sought) -> None:

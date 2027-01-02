@@ -33,6 +33,7 @@ import uuid
 from typing import Annotated, Any, cast
 
 import strawberry
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
 from graphql import GraphQLError
@@ -51,7 +52,7 @@ from config.graphql.core.relay import (
     visible_model_queryset,
 )
 from config.graphql.core.scalars import GenericScalar, JSONString
-from config.graphql.custom_resolvers import resolve_doc_annotations
+from config.graphql.custom_resolvers import resolve_doc_annotations, root_field_name
 from config.graphql.filters import AnnotationFilter
 from config.graphql.optimized_file_resolvers import (
     resolve_icon_optimized,
@@ -78,6 +79,7 @@ from opencontractserver.documents.services import (
     DocumentSummaryService,
     DocumentVersionService,
 )
+from opencontractserver.shared.audit_actor import coming_by
 from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services.authorization import opened
 from opencontractserver.shared.services.authorization.checked import is_checked
@@ -167,8 +169,9 @@ def _open_file(link, root, info):
     the storage that serves the file does not know who they are. So it counts as opening
     the document, also in a list."""
     found = link(root, info)
-    if found:
-        opened(info.context.user, Document, root.pk)
+    if found and settings.AUDIT_OPENS:
+        with coming_by("graphql", root_field_name(info)):
+            opened(info.context.user, Document, root.pk)
     return found
 
 

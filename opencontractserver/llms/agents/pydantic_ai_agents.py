@@ -125,6 +125,7 @@ from opencontractserver.llms.tools.tool_factory import (
 from opencontractserver.llms.vector_stores.pydantic_ai_vector_stores import (
     PydanticAIAnnotationVectorStore,
 )
+from opencontractserver.shared.services.authorization import opened
 from opencontractserver.shared.services.authorization.corpus_actions import RunScope
 from opencontractserver.utils.embeddings import aget_embedder
 from opencontractserver.utils.llm import is_anthropic_model
@@ -3404,6 +3405,7 @@ class PydanticAICorpusAgent(PydanticAICoreAgent):
                     timeline=[],
                 ).model_dump()
 
+            opened(config.user_id, Document, target_document.pk)
             # Set by resume_with_approval() after a person approved a call of the
             # sub-agent.  It is NOT a function parameter, because the model fills
             # those in.  An approval is used once: the name goes when the call starts.

@@ -429,19 +429,22 @@ may not change, the line is there even if no such row exists.
 With `AUDIT_OPENS=true` an entry `opened` says who opened which document or corpus, when,
 and in `via` by which way: `graphql corpusBySlugs`, `mcp get_document_text`,
 `agent ask_document`, `socket …`, `task …` or `http GET /api/…`. It is off by default,
-because the table then grows with use and says what people work on.
+because the table then grows with use and says what people work on. If a program came with
+an API key of theirs, `api_key` and `api_key_id` say which. Refusals have them too.
 
 - Somebody opens what they ask for by its ID or address and can read. So each lookup leaves
   one of two entries, `opened` or `read_refused`, and both come from the same places:
   `BaseService.get_or_none`, `is_readable` and `find` by themselves, other code with
   `authorization.opened` next to `not_found`.
   `tests/architecture/test_openings_are_recorded.py` finds code that has only one of them.
-- The link to a file of a document counts as well, also in a list, because the storage that
-  serves the file does not know who asks for it. An icon shows nothing and does not count.
+- The link to a file of a document counts as well, also in a list (`graphql documents`),
+  because the storage that serves the file does not know who asks for it. An icon shows
+  nothing and does not count.
 - One person and object leave one entry in `OPENED_ONCE_IN_SECONDS` for each kind of way in.
   A page looks the same document up many times.
 - Entries are stored when the answer is out, like refusals, and take no query before
   (`shared/openings.py`). If the server stops in between, they are lost.
+- It counts when the row is looked up. A socket or query can still end for another reason.
 - A mutation counts if it succeeds and looked the row up by READ. A run of an extract or
   analyzer opens documents for whoever started it.
 - **Not recorded:** what a list or a search shows of a document, apart from links to files;

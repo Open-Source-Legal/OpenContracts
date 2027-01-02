@@ -36,7 +36,7 @@ class Opening(NamedTuple):
     model: type[Model]
     pk: Any
     via: str
-    token: Any  # Of a worker, as in ``Refusals.tokens``.
+    token: Any  # As in ``Refusals.tokens``.
 
     @property
     def key(self) -> str:
