@@ -13,6 +13,8 @@
 - Some GraphQL mutations looked a row up, or asked about it, before they called the service
   that changes it. One call does both now: `ExtractService.set_up`,
   `AgentConfigurationService.update_agent_by_id`, `CorpusGroupService.update_group_by_id`,
-  `LabelService.update`, `CorpusActionService.run_action` and `import_document_for_user`
-  (`lineage_kwargs["ingestion_source_pk"]`). Their answers are the same.
+  `LabelService.update`, `CorpusActionService.run_action` and `delete_action`, and
+  `import_document_for_user` (`lineage_kwargs["ingestion_source_pk"]`). Their answers
+  are the same, except that an upload whose content is no base64 says so before it looks at the
+  usage cap and the source.
 - `BaseService.none_of(rows, user)` is `BaseService.not_found(user, rows)`.

@@ -18,6 +18,7 @@ from opencontractserver.corpuses.services.action_rules import CorpusActionRules
 from opencontractserver.shared.services.authorization.corpuses import active_paths
 from opencontractserver.shared.services.authorization.other_rules import also_decides
 from opencontractserver.shared.services.conventions import ServiceResult
+from opencontractserver.shared.services.records import RecordService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
@@ -426,15 +427,15 @@ class CorpusActionService(CorpusActionRules):
         return ServiceResult.success(action)
 
     @classmethod
-    def for_deletion(cls, user: User, action_pk: Any) -> ServiceResult[CorpusAction]:
-        """The action, for whoever may delete it. ``CHANGES`` in
+    def delete_action(cls, user: User, action_pk: Any) -> ServiceResult[None]:
+        """Delete an action, for whoever may. ``CHANGES`` in
         ``authorization/corpus_actions.py`` says who that is."""
         from opencontractserver.corpuses.models import CorpusAction
 
-        action = cls.get_or_none(CorpusAction, action_pk, user, PermissionTypes.DELETE)
-        if action is None:
+        if not cls.get_or_none(CorpusAction, action_pk, user, PermissionTypes.DELETE):
             return ServiceResult.failure(cls._NOT_FOUND_MESSAGE)
-        return ServiceResult.success(action)
+        RecordService.delete(user, CorpusAction, action_pk)
+        return ServiceResult.success(None)
 
     @classmethod
     def run_action(

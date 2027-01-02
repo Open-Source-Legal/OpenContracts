@@ -110,6 +110,16 @@ def require_management(actor, *, lock=False):
     return actor
 
 
+# Whoever runs the command on the server. A request names the person, and ``None`` is
+# refused like a visitor.
+OPERATOR = object()
+
+
+def _acting(actor):
+    """The person, asked about under a lock. ``None`` stands for the ``OPERATOR``."""
+    return None if actor is OPERATOR else require_management(actor, lock=True)
+
+
 def management_scopes(actor):
     require_management(actor)
     return [
@@ -216,9 +226,9 @@ def mint_for_user(actor, *, user_id, all_corpuses, corpus_ids, expires_days, **k
 
 
 @transaction.atomic
-def mint(*, user, name, scopes, corpus_ids, expires_at=None, actor=None):
+def mint(*, user, name, scopes, corpus_ids, expires_at=None, actor=OPERATOR):
+    actor = _acting(actor)
     if actor is not None:
-        actor = require_management(actor, lock=True)
         if user.pk != actor.pk:
             raise PermissionDenied(DENIED)
         user = actor
@@ -310,9 +320,8 @@ def _credential(rows, credential_id, actor):
 
 
 @transaction.atomic
-def rotate(credential_id, *, actor=None):
-    if actor is not None:
-        actor = require_management(actor, lock=True)
+def rotate(credential_id, *, actor=OPERATOR):
+    actor = _acting(actor)
     queryset = AutomationCredential.objects.select_for_update(
         of=("self",)
     ).select_related("user")
@@ -335,9 +344,8 @@ def rotate(credential_id, *, actor=None):
 
 
 @transaction.atomic
-def revoke(credential_id, *, actor=None):
-    if actor is not None:
-        actor = require_management(actor, lock=True)
+def revoke(credential_id, *, actor=OPERATOR):
+    actor = _acting(actor)
     queryset = AutomationCredential.objects.select_for_update()
     if actor is not None and not site_admin(actor):
         queryset = queryset.filter(user_id=actor.pk)

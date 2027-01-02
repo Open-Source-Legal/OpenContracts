@@ -1270,18 +1270,16 @@ def m_delete_corpus_action(
     ] = strawberry.UNSET,
 ) -> DeleteCorpusAction | None:
     require_authenticated(info)
-    found = CorpusActionService.for_deletion(info.context.user, from_global_id(id)[1])
-    if not found.ok:
-        return DeleteCorpusAction(ok=False, message=found.error)
-    kwargs = strip_unset({"id": id})
-    return drf_deletion(
-        payload_cls=DeleteCorpusAction,
-        model=CorpusAction,
-        lookup_field="id",
-        root=None,
-        info=info,
-        kwargs=kwargs,
-    )
+
+    # @graphql_ratelimit on an inner ``mutate`` — see _mutate_SetCorpusVisibility.
+    @graphql_ratelimit(rate=RateLimits.WRITE_LIGHT)
+    def mutate(root, info):
+        result = CorpusActionService.delete_action(
+            info.context.user, from_global_id(id)[1]
+        )
+        return DeleteCorpusAction(ok=result.ok, message=result.error or "Success!")
+
+    return mutate(None, info)
 
 
 def _mutate_RunCorpusAction(
