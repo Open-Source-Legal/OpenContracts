@@ -22,9 +22,9 @@ left out, without a hint that they exist.
   to it, so it takes someone who works on it.
 - A document that you can READ only through its corpus is offered in the threads and
   chats of that corpus, not elsewhere: outside the corpus the link would not open.
-- The server names the corpus that a link leads through (`DocumentType.linkCorpus`). It
-  names none if the slug of the document means an older one there. Such a document is
-  offered only to people with READ on it, because no other link opens it.
+- The server names the corpus that a link leads through (`DocumentType.linkCorpus`). The
+  link names the creator of the document too (`?by=`), because others in the corpus can
+  have a document with the same slug.
 - Superusers follow the same rules. [Ethical walls](ethical_walls.md) apply to all kinds
   but people.
 - Visitors get nothing, except that the query for notes gives them public ones.
@@ -66,7 +66,9 @@ what the reader cannot READ:
   names its document.
 - Something hidden and something that does not exist look the same: no entry, no error.
 - A slug is unique per creator only, so the creator in the link decides which corpus or
-  document is meant. In a link through a corpus that is the creator of the corpus.
+  document is meant. In a link through a corpus that is the creator of the corpus, and
+  `?by=` names the creator of the document. The entry for a reader has `?by=` only where
+  that reader would get another document without it, so it is no hint at a hidden one.
 
 Following a link to something you cannot open gives the usual "not found".
 

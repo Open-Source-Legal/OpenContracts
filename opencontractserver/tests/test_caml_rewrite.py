@@ -85,7 +85,9 @@ class TestCamlRewriteUnit(TestCase):
             annot_old_id_to_new_pk={},
         )
 
-        self.assertIn("[the lease](/d/caml-user/my-corpus/lease)", rewritten)
+        self.assertIn(
+            "[the lease](/d/caml-user/my-corpus/lease?by=caml-user)", rewritten
+        )
         self.assertEqual(stats["documents_resolved"], 1)
         self.assertEqual(stats["documents_unresolved"], 0)
 
@@ -102,7 +104,9 @@ class TestCamlRewriteUnit(TestCase):
             annot_old_id_to_new_pk={"old-42": self.annotation.pk},
         )
 
-        expected_url = f"/d/caml-user/my-corpus/lease?ann={self.annotation.pk}"
+        expected_url = (
+            f"/d/caml-user/my-corpus/lease?by=caml-user&ann={self.annotation.pk}"
+        )
         self.assertIn(f"[this clause]({expected_url})", rewritten)
         self.assertEqual(stats["annotations_resolved"], 1)
 
@@ -118,7 +122,7 @@ class TestCamlRewriteUnit(TestCase):
             annot_old_id_to_new_pk={7: self.annotation.pk},
         )
 
-        self.assertIn(f"?ann={self.annotation.pk})", rewritten)
+        self.assertIn(f"&ann={self.annotation.pk})", rewritten)
         self.assertEqual(stats["annotations_resolved"], 1)
 
     def test_unresolved_document_ref_is_left_unchanged(self):
@@ -220,8 +224,8 @@ class TestCamlRewriteUnit(TestCase):
             annot_old_id_to_new_pk={"old-42": self.annotation.pk},
         )
 
-        self.assertIn("/d/caml-user/my-corpus/lease)", rewritten)
-        self.assertIn(f"?ann={self.annotation.pk})", rewritten)
+        self.assertIn("/d/caml-user/my-corpus/lease?by=caml-user)", rewritten)
+        self.assertIn(f"&ann={self.annotation.pk})", rewritten)
         self.assertEqual(stats["documents_resolved"], 1)
         self.assertEqual(stats["annotations_resolved"], 1)
 
@@ -293,7 +297,7 @@ class TestImportMdDescriptionRewriteIntegration(TestCase):
         saved = read_caml_body(head)
 
         self.assertIn("/d/caml-user2/c2/lease2", saved)
-        self.assertIn(f"?ann={self.annot.pk}", saved)
+        self.assertIn(f"&ann={self.annot.pk}", saved)
         self.assertNotIn("oc-import://", saved)
 
     def test_rewrite_skipped_when_maps_omitted(self):

@@ -19,6 +19,32 @@ import type {
 } from "./types";
 
 /**
+ * GraphQL query for a document in a corpus. It mentions the creator only if the link
+ * names them, so that other links keep working with a backend that lacks the argument.
+ */
+const documentInCorpusQuery = (namesCreator: boolean) => `
+    query OGDocumentInCorpus($userSlug: String!, $corpusSlug: String!, $documentSlug: String!${
+      namesCreator ? ", $documentCreatorSlug: String" : ""
+    }) {
+      ogDocumentInCorpusMetadata(
+        userSlug: $userSlug
+        corpusSlug: $corpusSlug
+        documentSlug: $documentSlug${
+          namesCreator ? "\n        documentCreatorSlug: $documentCreatorSlug" : ""
+        }
+      ) {
+        title
+        description
+        iconUrl
+        corpusTitle
+        corpusDescription
+        creatorName
+        isPublic
+      }
+    }
+  `;
+
+/**
  * GraphQL query definitions for each entity type
  */
 const QUERIES: Record<EntityType, string> = {
@@ -48,23 +74,7 @@ const QUERIES: Record<EntityType, string> = {
     }
   `,
 
-  document_in_corpus: `
-    query OGDocumentInCorpus($userSlug: String!, $corpusSlug: String!, $documentSlug: String!) {
-      ogDocumentInCorpusMetadata(
-        userSlug: $userSlug
-        corpusSlug: $corpusSlug
-        documentSlug: $documentSlug
-      ) {
-        title
-        description
-        iconUrl
-        corpusTitle
-        corpusDescription
-        creatorName
-        isPublic
-      }
-    }
-  `,
+  document_in_corpus: documentInCorpusQuery(false),
 
   thread: `
     query OGThread($userSlug: String!, $corpusSlug: String!, $threadId: String!) {
@@ -100,6 +110,8 @@ function buildVariables(route: ParsedRoute): Record<string, string> {
   if (route.userSlug) vars.userSlug = route.userSlug;
   if (route.corpusSlug) vars.corpusSlug = route.corpusSlug;
   if (route.documentSlug) vars.documentSlug = route.documentSlug;
+  if (route.documentCreatorSlug)
+    vars.documentCreatorSlug = route.documentCreatorSlug;
   if (route.extractId) vars.extractId = route.extractId;
   if (route.threadId) vars.threadId = route.threadId;
 
@@ -117,7 +129,9 @@ export async function fetchOGMetadata(
   route: ParsedRoute,
   env: Env
 ): Promise<OGMetadata | null> {
-  const query = QUERIES[route.type];
+  const query = route.documentCreatorSlug
+    ? documentInCorpusQuery(true)
+    : QUERIES[route.type];
   if (!query) {
     console.error(`No query defined for entity type: ${route.type}`);
     return null;

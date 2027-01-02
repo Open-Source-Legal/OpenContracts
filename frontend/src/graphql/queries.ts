@@ -321,7 +321,7 @@ export const GET_DOCUMENTS_FOR_LIST = gql`
 // Collection Overview — the editorial documents index on the corpus-home
 // "At a glance". Selects only what that index renders: the LLM one-line
 // ``description`` (set by the Document Description Updater action), ``pageCount``
-// for the honest size signal, and ``slug`` for click-through. Deliberately
+// for the honest size signal, and the slugs for click-through. Deliberately
 // omits the heavy per-row resolvers (versionCount / user_can / signed URLs) the
 // kitchen-sink GET_DOCUMENTS pays for. ``documents(inCorpusWithId)`` already
 // excludes the corpus's Readme.CAML article, so the count matches the real
@@ -333,6 +333,7 @@ export interface CollectionOverviewDocNode {
   description?: string | null;
   pageCount?: number | null;
   fileType?: string | null;
+  creator?: { id: string; slug?: string | null } | null;
 }
 
 export interface GetCorpusCollectionDocsInput {
@@ -368,6 +369,10 @@ export const GET_CORPUS_COLLECTION_DOCS = gql`
           description
           pageCount
           fileType
+          creator {
+            id
+            slug
+          }
         }
       }
     }
@@ -572,26 +577,6 @@ export const GET_DOC_RELATIONSHIPS_FOR_DOC = gql`
 `;
 
 // ---------------- Slug resolution ----------------
-export const DOCUMENT_IN_CORPUS_BY_SLUGS = gql`
-  query (
-    $userSlug: String!
-    $corpusSlug: String!
-    $documentSlug: String!
-    $versionNumber: Int
-  ) {
-    documentInCorpusBySlugs(
-      userSlug: $userSlug
-      corpusSlug: $corpusSlug
-      documentSlug: $documentSlug
-      versionNumber: $versionNumber
-    ) {
-      id
-      slug
-      title
-    }
-  }
-`;
-
 // Enhanced queries that fetch full data in single request
 export const RESOLVE_CORPUS_BY_SLUGS_FULL = gql`
   query ResolveCorpusFull($userSlug: String!, $corpusSlug: String!) {
@@ -654,6 +639,7 @@ export const RESOLVE_DOCUMENT_IN_CORPUS_BY_SLUGS_FULL = gql`
     $corpusSlug: String!
     $documentSlug: String!
     $versionNumber: Int
+    $documentCreatorSlug: String
   ) {
     corpusBySlugs(userSlug: $userSlug, corpusSlug: $corpusSlug) {
       id
@@ -677,6 +663,7 @@ export const RESOLVE_DOCUMENT_IN_CORPUS_BY_SLUGS_FULL = gql`
       corpusSlug: $corpusSlug
       documentSlug: $documentSlug
       versionNumber: $versionNumber
+      documentCreatorSlug: $documentCreatorSlug
     ) {
       id
       slug
@@ -1172,6 +1159,7 @@ export interface CorpusReferenceRow {
     id: string;
     title?: string | null;
     slug?: string | null;
+    creator?: { slug?: string | null } | null;
   } | null;
   targetCorpus?: {
     slug?: string | null;
@@ -1220,6 +1208,10 @@ export const GET_CORPUS_REFERENCES_FOR_DOCUMENT = gql`
             id
             title
             slug
+            creator {
+              id
+              slug
+            }
           }
           targetCorpus {
             slug
@@ -7285,8 +7277,8 @@ export const GET_DOCUMENT_RELATIONSHIPS = gql`
 
 // Lightweight query for TOC - gets all documents in a corpus with minimal fields.
 // Intentionally omits `icon` (the TOC renders an icon derived from `fileType`
-// on the frontend) and `creator` (unused). Dropping these avoids one file-URL
-// resolver call per document plus an extra join on every page load.
+// on the frontend), which avoids one file-URL resolver call per document.
+// The links need the slug of the `creator` too.
 export interface GetCorpusDocumentsForTocInput {
   corpusId: string;
   first?: number;
@@ -7299,6 +7291,7 @@ export interface CorpusDocumentForToc {
   description: string | null;
   slug: string;
   fileType: string | null;
+  creator?: { id: string; slug?: string | null } | null;
 }
 
 export interface GetCorpusDocumentsForTocOutput {
@@ -7334,6 +7327,10 @@ export const GET_CORPUS_DOCUMENTS_FOR_TOC = gql`
           description
           slug
           fileType
+          creator {
+            id
+            slug
+          }
         }
       }
       totalCount

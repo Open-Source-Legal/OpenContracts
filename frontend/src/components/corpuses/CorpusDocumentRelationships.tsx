@@ -350,13 +350,18 @@ export const CorpusDocumentRelationships: React.FC<
 
   // Handle document navigation - uses shared utility for type safety
   const handleDocumentClick = useCallback(
-    (doc: { id: string; title: string; slug?: string }) => {
+    (doc: {
+      id: string;
+      title: string;
+      slug?: string;
+      creator?: { slug?: string | null } | null;
+    }) => {
       const corpus = openedCorpus();
       navigateToRelationshipDocument(
         doc,
         corpus,
         navigate,
-        window.location.pathname
+        window.location.pathname + window.location.search
       );
     },
     [navigate]

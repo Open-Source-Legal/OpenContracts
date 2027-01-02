@@ -154,7 +154,7 @@ def q_og_document_metadata(
 
 @graphql_ratelimit(key="ip", rate="60/m", group="og_metadata")
 def _resolve_Query_og_document_in_corpus_metadata(
-    root, info, user_slug, corpus_slug, document_slug
+    root, info, user_slug, corpus_slug, document_slug, document_creator_slug=None
 ):
     """Public OG metadata for document in corpus context - no auth required."""
     from django.contrib.auth import get_user_model
@@ -165,11 +165,15 @@ def _resolve_Query_og_document_in_corpus_metadata(
         corpus = _published(Corpus).get(creator=user, slug=corpus_slug)
         # A document in a public corpus is readable there while it is itself
         # private. The ``is_public=True`` filter keeps it out of previews.
+        creator = (
+            {"creator__slug": document_creator_slug} if document_creator_slug else {}
+        )
         document = (
             CorpusDocumentService.get_corpus_documents(
                 user=AnonymousUser(), corpus=corpus
             )
-            .filter(slug=document_slug, is_public=True)
+            .filter(slug=document_slug, is_public=True, **creator)
+            .order_by("pk")
             .first()
         )
         if not document:
@@ -202,6 +206,13 @@ def q_og_document_in_corpus_metadata(
     document_slug: Annotated[
         str, strawberry.argument(name="documentSlug")
     ] = strawberry.UNSET,
+    document_creator_slug: Annotated[
+        str | None,
+        strawberry.argument(
+            name="documentCreatorSlug",
+            description="Slug of the creator of the document, not of the corpus. Document slugs are unique per creator only. When omitted, a slug that several documents of the corpus share means the oldest of them.",
+        ),
+    ] = strawberry.UNSET,
 ) -> None | (
     Annotated[
         OGDocumentMetadataType, strawberry.lazy("config.graphql.og_metadata_types")
@@ -212,6 +223,7 @@ def q_og_document_in_corpus_metadata(
             "user_slug": user_slug,
             "corpus_slug": corpus_slug,
             "document_slug": document_slug,
+            "document_creator_slug": document_creator_slug,
         }
     )
     return _resolve_Query_og_document_in_corpus_metadata(None, info, **kwargs)

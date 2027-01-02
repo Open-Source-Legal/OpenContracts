@@ -1,6 +1,7 @@
 /**
  * Test wrapper for CorpusDocumentCards in a corpus with an article and an
- * ordinary document that has the same title.
+ * ordinary document that has the same title, or with two documents that have
+ * the same slug because different people added them.
  *
  * Shows where the app navigated to, and whether the article editor was opened.
  */
@@ -31,11 +32,16 @@ const CORPUS = {
   creator: { id: "user-1", slug: "owner" },
 } as CorpusType;
 
-const cardOf = (id: string, slug: string) => ({
+const cardOf = (
+  id: string,
+  slug: string,
+  title = "Readme.CAML",
+  creator = "owner"
+) => ({
   node: {
     id,
     slug,
-    title: "Readme.CAML",
+    title,
     description: slug,
     backendLock: false,
     processingStatus: "COMPLETED",
@@ -45,7 +51,7 @@ const cardOf = (id: string, slug: string) => ({
     icon: null,
     isPublic: false,
     myPermissions: [],
-    creator: { id: "user-1", slug: "owner", __typename: "UserType" },
+    creator: { id: creator, slug: creator, __typename: "UserType" },
     is_selected: false,
     is_open: false,
     hasVersionHistory: false,
@@ -59,7 +65,7 @@ const cardOf = (id: string, slug: string) => ({
   __typename: "DocumentTypeEdge",
 });
 
-const documentsMock: MockedResponse = {
+const documentsMock = (cards: ReturnType<typeof cardOf>[]): MockedResponse => ({
   request: {
     query: GET_DOCUMENTS,
     variables: {
@@ -74,11 +80,7 @@ const documentsMock: MockedResponse = {
   result: {
     data: {
       documents: {
-        // The ordinary one is older, so a lookup by title would find it first.
-        edges: [
-          cardOf("doc-other", "other-matter"),
-          cardOf("doc-article", "article"),
-        ],
+        edges: cards,
         pageInfo: {
           hasNextPage: false,
           hasPreviousPage: false,
@@ -86,25 +88,46 @@ const documentsMock: MockedResponse = {
           endCursor: null,
           __typename: "PageInfo",
         },
-        totalCount: 2,
+        totalCount: cards.length,
         __typename: "DocumentTypeConnection",
       },
     },
   },
-};
+});
+
+// The ordinary one is older, so a lookup by title would find it first.
+const SAME_TITLE = [
+  cardOf("doc-other", "other-matter"),
+  cardOf("doc-article", "article"),
+];
+const SAME_SLUG = [
+  cardOf("doc-older", "nda", "NDA of the owner"),
+  cardOf("doc-newer", "nda", "NDA of a member", "member"),
+];
 
 const foldersMock: MockedResponse = {
   request: { query: GET_CORPUS_FOLDERS, variables: { corpusId: CORPUS.id } },
   result: { data: { corpusFolders: [] } },
 };
 
-const Location = () => <p data-testid="location">{useLocation().pathname}</p>;
+const Location = () => {
+  const { pathname, search } = useLocation();
+  return (
+    <>
+      <p data-testid="location">{pathname}</p>
+      <p data-testid="query">{search}</p>
+    </>
+  );
+};
 
 export const CorpusDocumentCardsArticleTestWrapper = ({
   hasArticle = true,
+  sameSlug = false,
 }: {
   hasArticle?: boolean;
+  sameSlug?: boolean;
 }) => {
+  const documents = documentsMock(sameSlug ? SAME_SLUG : SAME_TITLE);
   const [editorOpened, setEditorOpened] = React.useState(false);
   // As in FolderDocumentBrowser: a click is not a drag.
   const sensors = useSensors(
@@ -121,7 +144,7 @@ export const CorpusDocumentCardsArticleTestWrapper = ({
     <Provider>
       <MemoryRouter initialEntries={["/c/owner/leases"]}>
         <MockedProvider
-          mocks={[articleMock, documentsMock, documentsMock, foldersMock]}
+          mocks={[articleMock, documents, documents, foldersMock]}
           cache={new InMemoryCache()}
           addTypename
         >

@@ -12,12 +12,13 @@ from opencontractserver.conversations.models import (
     ConversationTypeChoices,
 )
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.documents.models import Document
+from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.documents.services import DocumentAddressService
 from opencontractserver.tests.helpers import execute_as
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import User
 from opencontractserver.utils.ids import to_global_id
+from opencontractserver.utils.mention_parser import parse_mentions_from_content
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 POST = """
@@ -29,6 +30,21 @@ POST = """
 """
 RESOURCES = """
     query ($id: ID!) { chatMessage(id: $id) { mentionedResources { type title url link } } }
+"""
+OPEN = """
+    query ($slug: String = "plan", $version: Int, $by: String) {
+        documentInCorpusBySlugs(
+            userSlug: "alice", corpusSlug: "deals", documentSlug: $slug
+            versionNumber: $version, documentCreatorSlug: $by
+        ) { title }
+    }
+"""
+MENTION = """
+    query ($corpus: ID!) {
+        searchDocumentsForMention(textSearch: "plan", corpusId: $corpus) {
+            edges { node { title linkCorpus(corpusId: $corpus) { slug } } }
+        }
+    }
 """
 
 
@@ -184,12 +200,9 @@ class SharedSlugTests(TestCase):
             self.shown_to(self.reader)
             self.assertEqual(list(self.links.values()), list(expected))
             for title, url in expected:
-                *_, owner, slug = url.split("/")
+                [address] = parse_mentions_from_content(f"[x]({url})")["documents"]
                 opened = DocumentAddressService.resolve(
-                    self.reader,
-                    "alice" if owner == "deals" else owner,
-                    slug,
-                    "deals" if owner == "deals" else None,
+                    self.reader, **address._asdict()
                 )
                 assert opened is not None
                 self.assertEqual(opened.title, title)
@@ -197,7 +210,7 @@ class SharedSlugTests(TestCase):
         check(
             ("alice's plan", in_corpus),
             ("alice's plan", in_corpus),
-            ("bob's plan", "/d/bob/plan"),
+            ("bob's plan", f"{in_corpus}?by=bob"),
         )
         corpus.remove_document(document=older, user=self.alice)
         Document.objects.filter(pk=older.pk).update(is_public=True)
@@ -205,6 +218,136 @@ class SharedSlugTests(TestCase):
             ("bob's plan", in_corpus),
             ("alice's plan", "/d/alice/plan"),
             ("bob's plan", in_corpus),
+        )
+
+    def share_a_slug(self):
+        """``alice`` and ``bob`` each have a "plan" in the corpus of ``alice``."""
+        corpus = self.corpuses[self.alice]
+        plans = [
+            self.add(corpus, user, f"{user.slug}'s plan", slug="plan")
+            for user in (self.alice, self.bob)
+        ]
+        # They can be read through the corpus only.
+        Document.objects.filter(pk__in=[p.pk for p in plans]).update(is_public=False)
+        return plans
+
+    def opened_by_query(self, user, **names):
+        found = execute_as(user, OPEN, **names)["documentInCorpusBySlugs"]
+        return found and found["title"]
+
+    def test_the_route_opens_the_document_of_the_creator_it_names(self):
+        self.share_a_slug()
+        for user in (self.alice, self.bob, self.reader):
+            for creator, title in (
+                ("alice", "alice's plan"),
+                ("bob", "bob's plan"),
+                # Links from before name nobody, and open what they always did.
+                (None, "alice's plan"),
+                ("", "alice's plan"),
+                ("reader", None),
+                ("nobody", None),
+            ):
+                with self.subTest(user=user.slug, creator=creator):
+                    self.assertEqual(self.opened_by_query(user, by=creator), title)
+
+    def test_the_route_opens_an_earlier_version_of_the_document_it_names(self):
+        older, newer = self.share_a_slug()
+        for plan in (older, newer):
+            set_permissions_for_obj_to_user(self.reader, plan, [P.READ])
+        for creator, title in (("alice", "alice's plan"), ("bob", "bob's plan")):
+            with self.subTest(creator=creator):
+                self.assertEqual(
+                    self.opened_by_query(self.reader, by=creator, version=1), title
+                )
+                self.assertIsNone(
+                    self.opened_by_query(self.reader, by=creator, version=2)
+                )
+
+    def test_either_creator_names_a_document_whose_versions_differ_in_theirs(self):
+        """New versions keep the creator of the first one, but older rows may not."""
+        corpus = self.corpuses[self.alice]
+        first = self.add(corpus, self.bob, "first", slug="draft")
+        second = Document.objects.create(
+            title="second",
+            slug="draft-2",
+            creator=self.alice,
+            version_tree_id=first.version_tree_id,
+            is_current=False,
+        )
+        first.path_records.update(is_current=False)
+        DocumentPath.objects.create(
+            document=second,
+            corpus=corpus,
+            creator=self.alice,
+            path="/second",
+            version_number=2,
+            parent=first.path_records.get(),
+        )
+        set_permissions_for_obj_to_user(self.reader, first, [P.READ])
+        for creator in ("alice", "bob"):
+            for slug, version, title in (
+                ("draft-2", None, "second"),
+                ("draft-2", 1, "first"),
+                ("draft", 1, "first"),
+                ("draft", 2, "second"),
+            ):
+                with self.subTest(creator=creator, slug=slug, version=version):
+                    self.assertEqual(
+                        self.opened_by_query(
+                            self.reader, by=creator, slug=slug, version=version
+                        ),
+                        title,
+                    )
+        # Another document of that creator with the slug comes before.
+        other = self.add(corpus, self.bob, "other", slug="draft-2")
+        self.assertEqual(
+            self.opened_by_query(self.reader, by="bob", slug="draft-2"), other.title
+        )
+
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_naming_the_creator_does_not_reveal_a_document_behind_a_wall(self):
+        older, newer = self.share_a_slug()
+        barriers.screen("Conflict", [self.reader], [older])
+        self.assertIsNone(self.opened_by_query(self.reader, by="alice"))
+        self.assertEqual(self.opened_by_query(self.reader, by=None), newer.title)
+        # A link made for this reader does not hint that somebody else has the slug.
+        corpus = self.corpuses[self.alice]
+        paths = {
+            user: DocumentAddressService.paths_in(user, [(corpus, newer)])
+            for user in (self.reader, self.bob)
+        }
+        self.assertEqual(
+            {user.slug: list(found.values()) for user, found in paths.items()},
+            {"reader": ["/d/alice/deals/plan"], "bob": ["/d/alice/deals/plan?by=bob"]},
+        )
+
+    def test_a_message_links_to_the_document_of_the_creator_it_names(self):
+        older, newer = self.share_a_slug()
+        in_corpus = "/d/alice/deals/plan"
+        for address, document, url in (
+            (f"{in_corpus}?by=bob", newer, f"{in_corpus}?by=bob"),
+            (f"{in_corpus}?by=alice", older, in_corpus),
+            (in_corpus, older, in_corpus),
+        ):
+            with self.subTest(address):
+                self.assertEqual(self.linked_by(self.alice, address), document)
+                self.assertEqual(self.shown_to(self.reader), [(document.title, url)])
+        self.assertIsNone(self.linked_by(self.alice, f"{in_corpus}?by=nobody"))
+        self.assertEqual(self.shown_to(self.reader), [])
+
+    def test_every_document_of_a_corpus_can_be_mentioned_by_who_works_on_it(self):
+        """``alice`` has no grant on the plan of ``bob``, which was left out for them."""
+        older, newer = self.share_a_slug()
+        corpus = self.corpuses[self.alice]
+        found = execute_as(
+            self.alice, MENTION, corpus=to_global_id("CorpusType", corpus.pk)
+        )
+        self.assertEqual(
+            sorted(
+                (edge["node"]["title"], edge["node"]["linkCorpus"]["slug"])
+                for edge in found["searchDocumentsForMention"]["edges"]
+            ),
+            [(older.title, "deals"), (newer.title, "deals")],
         )
 
     def test_a_document_is_named_to_those_who_read_it_through_the_corpus(self):

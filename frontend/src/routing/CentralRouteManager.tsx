@@ -21,7 +21,10 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import { useReactiveVar } from "@apollo/client";
-import { NOT_FOUND_PATH } from "../assets/configurations/constants";
+import {
+  DOCUMENT_CREATOR_PARAM,
+  NOT_FOUND_PATH,
+} from "../assets/configurations/constants";
 import { arraysEqualOrdered } from "../utils/arrayUtils";
 import {
   openedCorpus,
@@ -305,6 +308,9 @@ export function CentralRouteManager() {
   // Extract version param as stable value for Phase 1 dependency.
   // Changing ?v= must trigger re-resolution to load the correct document version.
   const urlVersionParam = searchParams.get("v");
+  // So must changing whose document it is: the path can be the same for both.
+  const urlDocumentCreator = searchParams.get(DOCUMENT_CREATOR_PARAM);
+  const documentQuery = `v=${urlVersionParam ?? ""}&by=${urlDocumentCreator ?? ""}`;
 
   useEffect(() => {
     // Apollo lazy queries retain their last result across store clears.
@@ -320,10 +326,9 @@ export function CentralRouteManager() {
     const currentPath = location.pathname;
     const route = parseRoute(currentPath);
 
-    // Re-resolve the same URL for a new viewer, as well as version changes.
-    const pathKey = `${authSessionEpoch}:${currentPath}?v=${
-      urlVersionParam ?? ""
-    }`;
+    // Re-resolve the same URL for a new viewer, and for another version or
+    // another document with the same slug.
+    const pathKey = `${authSessionEpoch}:${currentPath}?${documentQuery}`;
 
     // Browse routes - no entity fetch needed
     if (route.type === "browse" || route.type === "unknown") {
@@ -451,7 +456,7 @@ export function CentralRouteManager() {
         route.labelsetIdent,
         route.userSlug,
         route.researchSlug
-      )}?v=${urlVersionParam ?? ""}`;
+      )}?${documentQuery}`;
       currentRequest.current = requestKey;
       // False if it comes too late for its session, or its page has been left.
       const takeAnswer = () => {
@@ -505,6 +510,9 @@ export function CentralRouteManager() {
                 corpusSlug: route.corpusIdent,
                 documentSlug: route.documentIdent,
                 ...(versionNumber != null && { versionNumber }),
+                ...(urlDocumentCreator && {
+                  documentCreatorSlug: urlDocumentCreator,
+                }),
               },
               ...authQueryOptions("resolveDocumentInCorpus"),
             });
@@ -580,7 +588,21 @@ export function CentralRouteManager() {
                   (data?.corpusBySlugs as any) ?? undefined
                 );
                 if (canonicalPath) {
-                  navigate(canonicalPath + location.search, { replace: true });
+                  // The ID names one document, and its slug alone may not.
+                  const search = new URLSearchParams(location.search);
+                  const creatorSlug = idData.document.creator?.slug;
+                  if (data?.corpusBySlugs && creatorSlug) {
+                    search.set(DOCUMENT_CREATOR_PARAM, creatorSlug);
+                  }
+                  navigate(
+                    createPath({
+                      pathname: canonicalPath,
+                      search: `${search}`,
+                    }),
+                    {
+                      replace: true,
+                    }
+                  );
                   return;
                 }
               }
@@ -1081,6 +1103,7 @@ export function CentralRouteManager() {
   }, [
     location.pathname,
     urlVersionParam,
+    urlDocumentCreator,
     authStatus,
     authInitComplete,
     authSessionEpoch,
@@ -1514,6 +1537,8 @@ export function CentralRouteManager() {
     );
 
     const queryString = buildQueryParams({
+      // Part of the address, like the path, so no reactive var holds it.
+      documentCreator: currentUrlParams.get(DOCUMENT_CREATOR_PARAM),
       annotationIds: annIds,
       analysisIds,
       extractIds,

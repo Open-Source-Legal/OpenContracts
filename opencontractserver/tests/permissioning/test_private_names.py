@@ -165,7 +165,7 @@ class PrivateCorpusNameTests(NamesTestCase):
             raw_text="Rent is due",
             page=1,
         )
-        inside = f"/d/owner/{self.corpus.slug}/{self.document.slug}"
+        inside = f"/d/owner/{self.corpus.slug}/{self.document.slug}?by=owner"
         alone = f"/d/owner/{self.document.slug}"
         for user, url in ((self.owner, inside), (self.colleague, alone)):
             grant(self.colleague, self.document, [P.READ])
@@ -176,7 +176,7 @@ class PrivateCorpusNameTests(NamesTestCase):
                 )
         self.assertEqual(
             create_markdown_link("annotation", annotation.pk, self.owner.pk),
-            f"[Rent is due]({inside}?ann={annotation.pk})",
+            f"[Rent is due]({inside}&ann={annotation.pk})",
         )
 
     def test_a_standalone_structural_annotation_keeps_its_scope(self):
@@ -191,13 +191,22 @@ class PrivateCorpusNameTests(NamesTestCase):
             f"[Heading](/d/owner/{self.document.slug}?ann={annotation.pk})",
         )
 
-    def test_an_annotation_link_cannot_name_another_document_with_the_same_slug(self):
+    def test_an_annotation_link_names_its_document_where_others_share_the_slug(self):
         other = self.file(self.corpus, "Another lease", self.colleague)
         Document.objects.filter(pk=other.pk).update(slug=self.document.slug)
         annotation = Annotation.objects.create(
             document=other, corpus=self.corpus, creator=self.owner, raw_text="Lease"
         )
-        with self.assertRaisesMessage(ValueError, "cannot be linked in its corpus"):
+        address = f"/d/owner/{self.corpus.slug}/{self.document.slug}"
+        self.assertEqual(
+            create_markdown_link("annotation", annotation.pk, self.owner.pk),
+            f"[Lease]({address}?by=colleague&ann={annotation.pk})",
+        )
+        barriers.screen("Conflict", [self.owner], [other])
+        with (
+            override_settings(WALLS_ENFORCE_WALLS=True),
+            self.assertRaisesMessage(ValueError, "does not exist"),
+        ):
             create_markdown_link("annotation", annotation.pk, self.owner.pk)
 
     def test_a_document_with_an_empty_slug_cannot_be_linked(self):
@@ -206,12 +215,12 @@ class PrivateCorpusNameTests(NamesTestCase):
             create_markdown_link("document", self.document.pk, self.owner.pk)
 
     def test_a_link_uses_the_address_of_the_corpus(self):
-        """Its owner comes first in the path, whoever wrote the document."""
+        """Its owner comes first in the path, and who wrote the document in the query."""
         document = self.file(self.corpus, "Memo", self.colleague)
         grant(self.owner, document, [P.READ])
         self.assertEqual(
             create_markdown_link("document", document.pk, self.owner.pk),
-            f"[Memo](/d/owner/{self.corpus.slug}/{document.slug})",
+            f"[Memo](/d/owner/{self.corpus.slug}/{document.slug}?by=colleague)",
         )
 
     def test_a_hidden_row_and_a_missing_one_cannot_be_linked(self):

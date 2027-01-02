@@ -72,11 +72,11 @@ describe("buildMentionLink", () => {
   );
 
   it.each([
-    ["document", "Lease", "/d/partner/acme-v-beta/lease"],
+    ["document", "Lease", "/d/partner/acme-v-beta/lease?by=associate"],
     [
       "annotation",
       '"Rent is due" (Clause)',
-      "/d/partner/acme-v-beta/lease?ann=ann-1&structural=true",
+      "/d/partner/acme-v-beta/lease?by=associate&ann=ann-1&structural=true",
     ],
     ["agent", "@agent:helper", "/c/corpus-acme/acme-v-beta/agents/helper"],
   ] as const)(
@@ -192,6 +192,21 @@ describe("the way a mention leads", () => {
     for (const rest of ["?v=2", "?thread=5&message=9", "?ann=1,2", "#page-3"]) {
       const href = `/d/associate/lease${rest}`;
       expect(follow(href, [{ ...document, link: href }])).toBe(inCorpus + rest);
+    }
+  });
+
+  it("names the creator of the document where the server does", () => {
+    const named = `${inCorpus}?by=associate`;
+    for (const [written, url, rest, leadsTo] of [
+      [named, named, "", named],
+      [named, named, "&v=2#page-3", `${named}&v=2#page-3`],
+      // The server leaves them out where the slug alone is enough.
+      [named, inCorpus, "", inCorpus],
+      [named, inCorpus, "&v=2", `${inCorpus}?v=2`],
+      ["/d/associate/lease", named, "?v=2", `${named}&v=2`],
+    ]) {
+      const href = written + rest;
+      expect(follow(href, [{ ...document, url, link: href }])).toBe(leadsTo);
     }
   });
 

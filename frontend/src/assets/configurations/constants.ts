@@ -1145,6 +1145,13 @@ export const LOGIN_PATH = "/login";
 /** Where CentralRouteManager sends visitors from a page that it cannot find. */
 export const NOT_FOUND_PATH = "/404";
 
+/**
+ * Names the creator of the document in `/d/{owner}/{corpus}/{document}?by={creator}`.
+ * Document slugs are unique per creator only, and several people can add documents to
+ * a corpus. Same as `DOCUMENT_CREATOR_PARAM` in `opencontractserver/constants/links.py`.
+ */
+export const DOCUMENT_CREATOR_PARAM = "by";
+
 /** The `message` a mutation returns when it did everything asked; anything
  * else on an `ok` result reports a partial outcome worth showing. */
 export const MUTATION_SUCCESS_MESSAGE = "Success";

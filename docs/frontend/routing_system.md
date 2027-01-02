@@ -247,6 +247,29 @@ When `?v=N` is present in the URL:
 
 Without `?v=`, the current (latest) version is displayed.
 
+**Document Creator Parameter:**
+
+| Parameter | Purpose                                       | Values             | Default | Set By                 |
+| --------- | --------------------------------------------- | ------------------ | ------- | ---------------------- |
+| `?by=`    | Name the creator of a document in a corpus    | Slug of the creator | omit   | The link, kept by Phase 4 |
+
+Document slugs are unique per creator only, and everyone who can write to a corpus can
+add documents to it. So `/d/ann/deals/nda` can fit several documents: `ann` is the
+creator of the corpus. `?by=bob` says which one is meant.
+
+- `getDocumentUrl` always adds it to links into a corpus, because the app cannot tell
+  whether a slug is shared. The ID redirect of Phase 1 adds it too. Pass
+  `documentCreator: null` if you do not know who created the document there.
+- **Phase 1** passes it as `documentCreatorSlug` to `documentInCorpusBySlugs`. Changing
+  it loads the other document, although the path stays the same.
+- It is part of the address, so no reactive var holds it. **Phase 4** copies it from
+  the URL.
+- Without it, a shared slug opens the oldest document, as links always did. A creator
+  who has no such document there gives "not found", never another document.
+
+On the server, `opencontractserver/documents/services/addresses.py::DocumentAddressService`
+resolves it, and `opencontractserver/utils/frontend_paths.py` writes it.
+
 **Visualization Parameters (Document Viewer):**
 
 | Parameter         | Purpose                          | Values                      | Default      | Set By     |
@@ -876,7 +899,7 @@ getCorpusUrl({ id: "1", slug: "" }) // Missing slug
 **getDocumentUrl()** - Generate document URL
 ```typescript
 getDocumentUrl(document, corpus)
-// Returns: "/d/john/corpus/doc"
+// Returns: "/d/john/corpus/doc?by=jane", where jane created the document
 
 getDocumentUrl(document, null)
 // Returns: "/d/jane/standalone-doc"
@@ -886,7 +909,7 @@ getDocumentUrl(document, corpus, {
   analysisIds: ["2"],
   extractIds: ["3"]
 })
-// Returns: "/d/john/corpus/doc?ann=1&analysis=2&extract=3"
+// Returns: "/d/john/corpus/doc?by=jane&ann=1&analysis=2&extract=3"
 ```
 
 **getExtractUrl()** - Generate extract URL
@@ -913,8 +936,9 @@ navigateToCorpus(corpus, navigate, currentPath, { analysisIds: ["123"] })
 
 **navigateToDocument()** - Smart document navigation
 ```typescript
-navigateToDocument(document, corpus, navigate, currentPath)
-// Only navigates if not already there
+navigateToDocument(document, corpus, navigate, pathname + search)
+// Only navigates if not already there. The query counts, because ?by= can tell
+// two documents with the same path apart
 // Pushes to browser history (not replace) so back button works
 
 navigateToDocument(document, corpus, navigate, currentPath, {

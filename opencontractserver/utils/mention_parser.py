@@ -19,6 +19,7 @@ from urllib.parse import parse_qs, urlparse
 from django.contrib.auth import get_user_model
 from django.db import transaction
 
+from opencontractserver.constants.links import DOCUMENT_CREATOR_PARAM
 from opencontractserver.shared.services.base import BaseService
 
 logger = logging.getLogger(__name__)
@@ -32,6 +33,7 @@ class DocumentAddress(NamedTuple):
     owner_slug: str
     document_slug: str
     corpus_slug: Optional[str] = None
+    creator_slug: Optional[str] = None  # Of the document, if the link names them.
 
 
 def parse_mentions_from_content(markdown_content: str) -> dict[str, Any]:
@@ -42,7 +44,8 @@ def parse_mentions_from_content(markdown_content: str) -> dict[str, Any]:
     - /users/{userSlug} → user
     - /c/{userIdent}/{corpusIdent} → corpus
     - /d/{userIdent}/{docIdent} → document (standalone)
-    - /d/{userIdent}/{corpusIdent}/{docIdent} → document (in corpus)
+    - /d/{userIdent}/{corpusIdent}/{docIdent} → document (in corpus), which
+      ?by={userSlug} can name the creator of
     - /d/...?ann={annotationId} → annotation
     - /agents/{agentSlug} → agent (global)
     - /c/{userIdent}/{corpusIdent}/agents/{agentSlug} → agent (corpus-scoped)
@@ -114,8 +117,14 @@ def parse_mentions_from_content(markdown_content: str) -> dict[str, Any]:
                 parts = path.split("/")
                 if len(parts) < 4:
                     continue
+                creator = query_params.get(DOCUMENT_CREATOR_PARAM)
                 address = (
-                    DocumentAddress(parts[2], parts[4], corpus_slug=parts[3])
+                    DocumentAddress(
+                        parts[2],
+                        parts[4],
+                        corpus_slug=parts[3],
+                        creator_slug=creator[0] if creator else None,
+                    )
                     if len(parts) >= 5
                     else DocumentAddress(parts[2], parts[3])
                 )
@@ -211,7 +220,7 @@ def link_message_to_resources(
         address = mentioned_ids["documents"][0]
 
         try:
-            document = DocumentAddressService.resolve(author, *address)
+            document = DocumentAddressService.resolve(author, **address._asdict())
             if document is None:
                 logger.warning(f"Document {address} not found or not accessible")
             else:

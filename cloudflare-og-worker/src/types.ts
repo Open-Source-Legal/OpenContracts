@@ -32,6 +32,8 @@ export interface ParsedRoute {
   userSlug: string;
   corpusSlug?: string;
   documentSlug?: string;
+  /** Creator of a document in a corpus, where others can have the same slug. */
+  documentCreatorSlug?: string;
   extractId?: string;
   threadId?: string;
 }

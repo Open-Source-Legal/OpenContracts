@@ -1,6 +1,10 @@
-import { MENTION_PREVIEW_LENGTH } from "../assets/configurations/constants";
+import {
+  DOCUMENT_CREATOR_PARAM,
+  MENTION_PREVIEW_LENGTH,
+} from "../assets/configurations/constants";
 import type { UnifiedMentionResource } from "../components/threads/hooks/useUnifiedMentionSearch";
 import type { MentionedResourceType } from "../types/graphql-api";
+import { buildQueryParams } from "./navigationUtils";
 import { sanitizeForMention } from "./textSanitization";
 
 export interface MentionLink {
@@ -59,7 +63,7 @@ export function buildMentionLink(
       const labelText = label?.text ?? "Annotation";
       return {
         label: `${annotationPreview(rawText, labelText)} (${labelText})`,
-        href: `${address}?ann=${resource.id}&structural=true`,
+        href: withQuery(address, `ann=${resource.id}&structural=true`),
       };
     }
 
@@ -93,13 +97,26 @@ export function mentionDestination(
   const document =
     resource?.type === "annotation" ? resource.document : resource;
   if (!document?.url || !href.startsWith("/d/")) return href;
-  // The query names a version, an annotation or a thread.
-  return document.url + href.slice(href.split(/[?#]/)[0].length);
+  // The query names a version, an annotation or a thread. It can also name the
+  // creator of the document, but the server has done that where it is needed.
+  const [, search = "", hash = ""] =
+    href.match(/^[^?#]*\??([^#]*)(#.*)?$/) ?? [];
+  const kept = search
+    .split("&")
+    .filter((param) => param && !param.startsWith(`${DOCUMENT_CREATOR_PARAM}=`))
+    .join("&");
+  return withQuery(document.url, kept) + hash;
+}
+
+function withQuery(address: string, query: string): string {
+  if (!query) return address;
+  return `${address}${address.includes("?") ? "&" : "?"}${query}`;
 }
 
 function documentAddress(document: AddressPart, corpus?: AddressPart): string {
   return corpus
-    ? `/d/${corpus.creator.slug}/${corpus.slug}/${document.slug}`
+    ? `/d/${corpus.creator.slug}/${corpus.slug}/${document.slug}` +
+        buildQueryParams({ documentCreator: document.creator.slug })
     : `/d/${document.creator.slug}/${document.slug}`;
 }
 

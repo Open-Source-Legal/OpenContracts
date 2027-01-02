@@ -439,6 +439,41 @@ class OGDocumentInCorpusMetadataTestCase(TestCase):
         self.assertIsNone(result.get("errors"))
         self.assertIsNone(result["data"]["ogDocumentInCorpusMetadata"])
 
+    def test_the_preview_is_of_the_document_whose_creator_the_link_names(self):
+        """Two people added documents to the corpus, and both got the same slug."""
+        writer = User.objects.create_user(username="og-writer", slug="og-writer")
+        other, _, _ = self.public_corpus.add_document(
+            document=Document.objects.create(title="Other Doc", creator=writer),
+            user=writer,
+        )
+        Document.objects.filter(pk=other.pk).update(slug=self.public_doc.slug)
+        for creator_slug, title in (
+            ("og-writer", "Other Doc"),
+            (self.user.slug, "Public Doc in Corpus"),
+            (None, "Public Doc in Corpus"),
+            ("nobody", None),
+        ):
+            result = self.client.execute(
+                """
+                query ($user: String!, $corpus: String!, $slug: String!, $by: String) {
+                    ogDocumentInCorpusMetadata(
+                        userSlug: $user, corpusSlug: $corpus, documentSlug: $slug
+                        documentCreatorSlug: $by
+                    ) { title }
+                }
+                """,
+                variables={
+                    "user": self.user.slug,
+                    "corpus": self.public_corpus.slug,
+                    "slug": self.public_doc.slug,
+                    "by": creator_slug,
+                },
+            )
+            with self.subTest(creator_slug=creator_slug):
+                self.assertIsNone(result.get("errors"))
+                preview = result["data"]["ogDocumentInCorpusMetadata"]
+                self.assertEqual(preview and preview["title"], title)
+
 
 class OGThreadMetadataTestCase(TestCase):
     """Tests for ogThreadMetadata GraphQL query."""

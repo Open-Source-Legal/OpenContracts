@@ -1315,7 +1315,7 @@ class DocumentType(Node):
 
     @strawberry.field(
         name="linkCorpus",
-        description="The corpus that a link to this document leads through: corpusId, or without it any that the viewer may read. Null where the slug of the document means another one.",
+        description="The corpus that a link to this document leads through: corpusId, or without it any that the viewer may read. The link has to name the creator of the document (?by=), because others in the corpus can share its slug.",
     )
     def link_corpus(
         self,

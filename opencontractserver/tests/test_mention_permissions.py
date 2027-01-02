@@ -539,16 +539,14 @@ class DocumentMentionPermissionTestCase(TestCase):
         )
         self.assertEqual(self._offered(creator, corpus), [])
 
-    def test_the_menu_leaves_out_what_no_link_opens(self):
-        """The corpus opens the older document, and the newer one is private."""
+    def test_the_menu_offers_every_document_whose_slug_is_shared(self):
+        """A link can name the creator, so it opens the newer one in the corpus too."""
         editor = User.objects.create_user(username="corpus_editor")
         corpus = Corpus.objects.create(title="Deal", creator=self.owner)
         set_permissions_for_obj_to_user(
             editor, corpus, [PermissionTypes.READ, PermissionTypes.UPDATE]
         )
         older, newer = self._share_a_slug(corpus)
-        self.assertEqual(self._offered(editor, corpus), [older.title])
-        set_permissions_for_obj_to_user(editor, newer, [PermissionTypes.READ])
         self.assertCountEqual(self._offered(editor, corpus), [older.title, newer.title])
 
     def _share_a_slug(self, corpus):
@@ -570,7 +568,7 @@ class DocumentMentionPermissionTestCase(TestCase):
         return documents
 
     def test_the_menu_names_the_corpus_that_a_link_leads_through(self):
-        """A slug is unique per creator. In a corpus it means the older document."""
+        """Also for the newer of two documents that share a slug."""
         corpus = Corpus.objects.create(title="Deal", creator=self.owner)
         older, newer = self._share_a_slug(corpus)
 
@@ -593,7 +591,7 @@ class DocumentMentionPermissionTestCase(TestCase):
                     ]
                     for edge in data["searchDocumentsForMention"]["edges"]
                 }
-                self.assertIsNone(named[newer.pk])
+                self.assertEqual(named[newer.pk], {"title": "Deal"})
                 if scope:
                     self.assertEqual(named[older.pk], {"title": "Deal"})
                 # One query looks for the corpuses of the whole menu.

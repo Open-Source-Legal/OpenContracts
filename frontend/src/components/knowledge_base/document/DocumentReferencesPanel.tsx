@@ -24,6 +24,7 @@ import {
 } from "../../../graphql/queries";
 import { useNavigateToDocumentById } from "../../../hooks/useNavigateToDocumentById";
 import { formatCanonicalLawKey } from "../../../utils/formatters";
+import { buildQueryParams } from "../../../utils/navigationUtils";
 import { openSafeUrl } from "../../annotator/utils/urlAnnotation";
 
 /**
@@ -273,7 +274,8 @@ function ReferenceVersionLinks({
   const corpus = reference.targetCorpus || reference.corpus;
   const currentUrl =
     target?.slug && corpus?.slug && corpus.creator?.slug
-      ? `/d/${corpus.creator.slug}/${corpus.slug}/${target.slug}`
+      ? `/d/${corpus.creator.slug}/${corpus.slug}/${target.slug}` +
+        buildQueryParams({ documentCreator: target.creator?.slug })
       : null;
   const citedUrl = reference.sourceAnnotation?.linkUrl;
   return (

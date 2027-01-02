@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import parse_qs, urlparse
 
+from opencontractserver.constants.links import DOCUMENT_CREATOR_PARAM
 from opencontractserver.utils.ids import primary_key
 
 # Runtime guard: ``_LEGACY_CORPUS_RE`` below uses a possessive quantifier
@@ -64,6 +65,8 @@ class ExtractedMention:
     # The creator in the URL of a corpus or document: of the corpus, if the URL
     # names one. A slug is unique per creator only. Text patterns leave it out.
     owner_slug: str | None = None
+    # The creator of a document in a corpus, if the URL names them (``?by=``).
+    creator_slug: str | None = None
     url: str = ""
     label: str = ""
 
@@ -124,13 +127,14 @@ def _classify_url(url: str, label: str) -> ExtractedMention | None:
             type="document", slug=parts[2], owner_slug=parts[1], url=url, label=label
         )
 
-    # /d/{creator-slug}/{corpus-slug}/{doc-slug}  (doc-in-corpus)
+    # /d/{creator-slug}/{corpus-slug}/{doc-slug}[?by={doc-creator}]  (doc-in-corpus)
     if len(parts) == 4 and parts[0] == "d":
         return ExtractedMention(
             type="document",
             slug=parts[3],
             corpus_slug=parts[2],
             owner_slug=parts[1],
+            creator_slug=parse_qs(parsed.query).get(DOCUMENT_CREATOR_PARAM, [None])[0],
             url=url,
             label=label,
         )

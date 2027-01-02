@@ -53,7 +53,7 @@ class MentionParserTestCase(TestCase):
         [@document:doc-slug](/d/user/doc-slug)
         """
         result = parse_mentions_from_content(markdown)
-        self.assertEqual(result["documents"], [("user", "doc-slug", None)])
+        self.assertEqual(result["documents"], [DocumentAddress("user", "doc-slug")])
         self.assertEqual(result["annotations"], set())
         self.assertEqual(result["users"], set())
 
@@ -105,7 +105,7 @@ class MentionParserTestCase(TestCase):
         """
         result = parse_mentions_from_content(markdown)
         self.assertEqual(result["users"], {"john-doe"})
-        self.assertEqual(result["documents"], [("user", "doc", None)])
+        self.assertEqual(result["documents"], [DocumentAddress("user", "doc")])
         self.assertEqual(result["annotations"], {"3"})
         self.assertEqual(result["corpuses"], {"corpus"})
 
@@ -118,7 +118,7 @@ class MentionParserTestCase(TestCase):
         """
         result = parse_mentions_from_content(markdown)
         self.assertEqual(
-            result["documents"], [("user", "doc-slug", None)]
+            result["documents"], [DocumentAddress("user", "doc-slug")]
         )  # Only one slug
 
     def test_parse_mention_with_incomplete_path(self):
@@ -482,7 +482,7 @@ class AgentMentionParserTestCase(TestCase):
         result = parse_mentions_from_content(markdown)
         self.assertEqual(result["users"], {"john-doe"})
         self.assertEqual(result["agents"], {"helper-bot"})
-        self.assertEqual(result["documents"], [("user", "doc", None)])
+        self.assertEqual(result["documents"], [DocumentAddress("user", "doc")])
 
     def test_empty_content_has_empty_agents(self):
         """Empty content should have empty agents set."""

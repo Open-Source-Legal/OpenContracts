@@ -3,6 +3,7 @@
  * Only supports new explicit route patterns with /c/, /d/, and /e/ prefixes
  */
 
+import { DOCUMENT_CREATOR_PARAM } from "../assets/configurations/constants";
 import {
   CorpusType,
   DocumentType,
@@ -43,6 +44,9 @@ interface ParsedRoute {
  * Query parameter interface for URL construction
  */
 export interface QueryParams {
+  // Slug of the creator of a document in a corpus. `getDocumentUrl` fills it in;
+  // `null` keeps it out.
+  documentCreator?: string | null;
   annotationIds?: string[];
   analysisIds?: string[];
   extractIds?: string[];
@@ -265,6 +269,11 @@ export function buildCanonicalPath(
 export function buildQueryParams(params: QueryParams): string {
   const searchParams = new URLSearchParams();
 
+  // Which document the path is about
+  if (params.documentCreator) {
+    searchParams.set(DOCUMENT_CREATOR_PARAM, params.documentCreator);
+  }
+
   // Selection state
   if (params.annotationIds?.length) {
     searchParams.set("ann", params.annotationIds.join(","));
@@ -395,6 +404,10 @@ export function getCorpusUrl(
  * Builds the URL for a document
  * Always uses slug-based URL with /d/ prefix
  *
+ * In a corpus, the URL also names the creator of the document (`?by=`). Others there
+ * can have a document with the same slug, and nothing in `document` tells whether
+ * they do. Without the creator, the URL opens the oldest of them.
+ *
  * @param document - Document object with slug and creator
  * @param corpus - Optional corpus for context (generates 3-segment URL)
  * @param queryParams - Optional query parameters for URL-driven state
@@ -424,6 +437,7 @@ export function getDocumentUrl(
   queryParams?: QueryParams
 ): string {
   let basePath: string;
+  let params = queryParams;
 
   // If we have corpus context and all slugs, use the full URL
   if (
@@ -433,6 +447,7 @@ export function getDocumentUrl(
     document?.creator?.slug
   ) {
     basePath = `/d/${corpus.creator.slug}/${corpus.slug}/${document.slug}`;
+    params = { documentCreator: document.creator.slug, ...queryParams };
   }
   // Standalone document URL
   else if (document?.slug && document.creator?.slug) {
@@ -448,7 +463,7 @@ export function getDocumentUrl(
     return "#"; // Return a safe fallback that won't navigate
   }
 
-  const query = queryParams ? buildQueryParams(queryParams) : "";
+  const query = params ? buildQueryParams(params) : "";
   return basePath + query;
 }
 
@@ -489,6 +504,9 @@ export function getResearchReportUrl(
 /**
  * Checks if the current path matches the canonical path
  * Prevents unnecessary redirects
+ *
+ * Query params do not count, except for the one that says whose document it is: two
+ * documents of a corpus can have the same path.
  */
 export function isCanonicalPath(
   currentPath: string,
@@ -499,8 +517,13 @@ export function isCanonicalPath(
     const withoutQuery = path.split("?")[0];
     return withoutQuery.replace(/\/$/, "").toLowerCase();
   };
+  const documentCreator = (path: string) =>
+    new URLSearchParams(path.split("?")[1]).get(DOCUMENT_CREATOR_PARAM);
 
-  return normalize(currentPath) === normalize(canonicalPath);
+  return (
+    normalize(currentPath) === normalize(canonicalPath) &&
+    documentCreator(currentPath) === documentCreator(canonicalPath)
+  );
 }
 
 /**
@@ -544,7 +567,7 @@ export function navigateToCorpus(
  * @param document - Document to navigate to
  * @param corpus - Optional corpus for context (creates 3-segment URL)
  * @param navigate - React Router navigate function
- * @param currentPath - Current path to check if already at destination
+ * @param currentPath - Current path and query, to check if already at destination
  * @param queryParams - Optional query parameters to preserve in URL
  */
 export function navigateToDocument(
@@ -1052,7 +1075,7 @@ interface RelationshipDocumentInfo {
  * @param document - Document info from relationship query
  * @param corpus - Corpus to use for context (with creator slug info)
  * @param navigate - React Router navigate function
- * @param currentPath - Current pathname for dedup check
+ * @param currentPath - Current path and query for dedup check
  */
 export function navigateToRelationshipDocument(
   document: RelationshipDocumentInfo,
@@ -1074,6 +1097,7 @@ export function navigateToRelationshipDocument(
   // If document has its own creator, use that; otherwise inherit from corpus
   // Convert null to undefined for type compatibility
   // Note: navigateToDocument only uses creator.slug for URL building
+  // An inherited creator is a guess, so the URL does not name them
   const docForNav: Parameters<typeof navigateToDocument>[0] = {
     id: document.id,
     slug: document.slug ?? undefined,
@@ -1097,7 +1121,9 @@ export function navigateToRelationshipDocument(
     corpusForNav,
     navigate,
     currentPath,
-    queryParams
+    document.creator?.slug
+      ? queryParams
+      : { ...queryParams, documentCreator: null }
   );
 }
 

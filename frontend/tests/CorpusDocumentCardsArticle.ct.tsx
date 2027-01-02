@@ -27,6 +27,25 @@ test.describe("CorpusDocumentCards - article", () => {
     await expect(page.getByText("Article editor opened")).toHaveCount(0);
   });
 
+  test("opens the document that was clicked, whoever else has its slug", async ({
+    mount,
+    page,
+  }) => {
+    await mount(
+      <CorpusDocumentCardsArticleTestWrapper hasArticle={false} sameSlug />
+    );
+    for (const [title, creator] of [
+      ["NDA of a member", "member"],
+      ["NDA of the owner", "owner"],
+    ]) {
+      await page.getByText(title).click();
+      await expect(page.getByTestId("location")).toHaveText(
+        "/d/owner/leases/nda"
+      );
+      await expect(page.getByTestId("query")).toHaveText(`?by=${creator}`);
+    }
+  });
+
   test("offers to create an article beside such a document", async ({
     mount,
     page,

@@ -61,6 +61,27 @@ describe("parseRoute", () => {
     });
   });
 
+  describe("documents that share a slug in a corpus", () => {
+    const parse = (link: string) => {
+      const url = new URL(link, "https://contracts.example.com");
+      return parseRoute(url.pathname, url.searchParams);
+    };
+
+    it("takes the creator of the document from the query", () => {
+      const route = parse("/d/ann/deals/nda?by=bob&ann=7");
+      expect(route?.documentCreatorSlug).toBe("bob");
+      expect(buildCanonicalUrl(route!, "https://contracts.example.com")).toBe(
+        "https://contracts.example.com/d/ann/deals/nda?by=bob"
+      );
+    });
+
+    it("ignores it where the path names the creator, or there is none", () => {
+      for (const link of ["/d/bob/nda?by=ann", "/c/ann/deals?by=bob", "/d/ann/deals/nda"]) {
+        expect(parse(link)).not.toHaveProperty("documentCreatorSlug");
+      }
+    });
+  });
+
   describe("thread routes", () => {
     it("parses /c/{userSlug}/{corpusSlug}/discussions/{threadId}", () => {
       const result = parseRoute("/c/john/legal-contracts/discussions/123");

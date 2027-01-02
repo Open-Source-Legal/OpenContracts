@@ -174,35 +174,48 @@ def resolve_mentions_for_user(
             agents_by_slug.setdefault(a.slug, []).append(a)
 
     # Documents by the corpus in their link, and the way to the others.
-    addresses = {
-        (corpus.pk, m.slug)
+    corpus_by_address = {
+        (corpus.pk, m.slug, m.creator_slug): corpus
         for m in mentions
         if m.type == "document"
         and m.slug
         and (corpus := corpus_of_mention(m, m.corpus_slug))
     }
-    documents_by_address = (
-        DocumentAddressService.opened_by(user, addresses) if addresses else {}
-    )
+    documents_by_address = DocumentAddressService.opened_by(user, corpus_by_address)
 
     def standalone(mention: ExtractedMention) -> Any:
         return owned(documents_by_slug.get(mention.slug or "", []), mention.owner_slug)
 
-    corpus_by_document = DocumentAddressService.corpuses_leading_to(
-        user,
+    elsewhere = list(
         filter(
             None,
             (
                 *(standalone(m) for m in mentions if not m.corpus_slug),
                 *(a.document for a in annotation_by_id.values()),
             ),
-        ),
+        )
+    )
+    corpus_by_document = DocumentAddressService.corpuses_leading_to(user, elsewhere)
+
+    path_by_filing = DocumentAddressService.paths_in(
+        user,
+        [
+            *(
+                (corpus_by_address[address], document)
+                for address, document in documents_by_address.items()
+            ),
+            *(
+                (corpus, document)
+                for document in elsewhere
+                if (corpus := corpus_by_document.get(document.pk))
+            ),
+        ],
     )
 
-    def document_url(document: Any, corpus: Any) -> str:
+    def document_url(document: Any, corpus: Any) -> str | None:
         if corpus is None:
             return f"/d/{document.creator.slug}/{document.slug}"
-        return f"/d/{corpus.creator.slug}/{corpus.slug}/{document.slug}"
+        return path_by_filing[corpus.pk, document.pk]
 
     # ------------------------------------------------------------------
     # 3. Build the resolved list using only dict lookups.
@@ -234,7 +247,7 @@ def resolve_mentions_for_user(
                 if mention.corpus_slug:
                     corpus = corpus_of_mention(mention, mention.corpus_slug)
                     document = corpus and documents_by_address.get(
-                        (corpus.pk, mention.slug)
+                        (corpus.pk, mention.slug, mention.creator_slug)
                     )
                 else:
                     document = standalone(mention)

@@ -217,7 +217,7 @@ which gives the arguments. Refused reads are in the audit trail only.
 | `documents` | `document_service.py` (`DocumentService`) | `create_document`, `change_creator`, `check_user_upload_quota`, `validate_file_type`, `retry_processing` |
 | `documents` | `services/ingestion_sources.py` (`IngestionSourceService`) | `create`, `update`, `delete`, `for_upload` (only for whoever made the source) |
 | `documents` | `services/actions.py` (`DocumentActionsService`) | `get_document_actions` |
-| `documents` | `services/addresses.py` (`DocumentAddressService`) | `resolve` (the one lookup by the slugs in a document's URL; never look a document up by its slug alone) |
+| `documents` | `services/addresses.py` (`DocumentAddressService`) | `resolve` (the one lookup by the slugs in a document's URL; never look a document up by its slug alone), `paths_in` (the link that opens a document in a corpus for one user) |
 | `documents` | `services/relationships.py` (`DocumentRelationshipService`) | `get_visible_relationships`, `get_relationships_for_document`, `get_relationship_counts_by_document`, `user_has_permission`, `create`, `update`, `delete`, `delete_all` |
 | `documents` | `services/summaries.py` (`DocumentSummaryService`) | `revise` (the one way to write a summary for a user) |
 | `documents` | `services/versions.py` (`DocumentVersionService`) | `get_version_counts_by_tree`, `get_contributors`, `can_restore`, `restore_to_version` |

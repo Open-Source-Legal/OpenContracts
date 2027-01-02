@@ -39,6 +39,7 @@ Deep-linking in OpenContracts allows users to share URLs that restore the comple
 /c/{userSlug}/{corpusSlug}/discussions/{threadId}    # Full-page thread
 /d/{userSlug}/{documentSlug}                         # Standalone document
 /d/{userSlug}/{corpusSlug}/{documentSlug}            # Document in corpus context
+/d/{userSlug}/{corpusSlug}/{documentSlug}?by={slug}  # The one that this person created
 /e/{userSlug}/{extractId}                            # Extract page
 ```
 
