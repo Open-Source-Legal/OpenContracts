@@ -25,6 +25,7 @@ from opencontractserver.corpuses.models import (
     CorpusAction,
     CorpusActionTrigger,
 )
+from opencontractserver.corpuses.services.corpus_actions import CorpusActionService
 from opencontractserver.corpuses.services.intelligence_setup import (
     CorpusIntelligenceSetupService,
 )
@@ -44,9 +45,6 @@ from opencontractserver.llms.tools.core_tools.extracts_and_analyzers import (
     start_analysis,
 )
 from opencontractserver.shared.decorators import doc_analyzer_task
-from opencontractserver.shared.services.authorization.corpus_actions import (
-    triggered_actions,
-)
 from opencontractserver.tasks.corpus_tasks import process_corpus_action
 from opencontractserver.tasks.extract_orchestrator_tasks import run_extract
 from opencontractserver.tests.helpers import execute_as
@@ -239,7 +237,9 @@ class StartAnalysisTests(RunCase):
         )
 
         def triggered():
-            return list(triggered_actions(self.corpus.pk, action.trigger))
+            return list(
+                CorpusActionService.triggered_actions(self.corpus.pk, action.trigger)
+            )
 
         def switch(**fields):
             action_id = to_global_id("CorpusActionType", action.pk)
@@ -249,7 +249,7 @@ class StartAnalysisTests(RunCase):
         self.assertEqual(triggered(), [action])
         Analyzer.objects.filter(pk=self.analyzer.pk).update(disabled=True)
         with self.assertLogs(
-            "opencontractserver.shared.services.authorization.corpus_actions", "INFO"
+            "opencontractserver.corpuses.services.action_rules", "INFO"
         ) as logs:
             self.assertEqual(triggered(), [])
         self.assertIn(f"CorpusAction {action.pk} skipped", logs.output[0])

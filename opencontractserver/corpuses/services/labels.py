@@ -7,15 +7,9 @@ from typing import Any, NamedTuple
 from django.db import transaction
 
 from opencontractserver.annotations.models import AnnotationLabel, LabelSet
+from opencontractserver.annotations.services.label_service import LabelService
 from opencontractserver.constants.annotations import BUILT_IN_LABELS
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.shared.services.authorization.labels import (
-    can_extend_labels,
-    can_use_label,
-    find_labels,
-    offered_labels,
-    unavailable_labels,
-)
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import LabelType, PermissionTypes
@@ -54,10 +48,10 @@ class CorpusLabelService(BaseService):
             return ServiceResult.failure(cls.CORPUS_NOT_FOUND)
         can_add = cls.user_has(
             corpus, user, PermissionTypes.UPDATE
-        ) and can_extend_labels(user, corpus, attempt=False)
+        ) and LabelService.can_extend_labels(user, corpus, attempt=False)
         if corpus.label_set is None:
             return ServiceResult.success(OfferedLabels(None, can_add))
-        labels = offered_labels(user, corpus)
+        labels = LabelService.offered_labels(user, corpus)
         if label_type:
             labels = labels.filter(label_type=label_type)
         return ServiceResult.success(OfferedLabels(list(labels), can_add))
@@ -101,7 +95,7 @@ class CorpusLabelService(BaseService):
         before = corpus.label_set
         labels: list[AnnotationLabel] = []
         if before is not None:
-            offered = offered_labels(user, corpus)
+            offered = LabelService.offered_labels(user, corpus)
             labels = list(offered.filter(text__icontains=text, label_type=label_type))
         adding = new_label is not None and not labels
         if adding:
@@ -113,7 +107,7 @@ class CorpusLabelService(BaseService):
                 ).exists()
             )
             # Asked first, because it leaves the record of a refusal.
-            if not can_extend_labels(user, corpus) or taken:
+            if not LabelService.can_extend_labels(user, corpus) or taken:
                 return ServiceResult.failure(
                     "Label set not found or permission denied."
                 )
@@ -146,7 +140,7 @@ class CorpusLabelService(BaseService):
     def can_use(cls, user, corpus: Corpus | None, label_pk: Any) -> bool:
         """Whether ``user`` may put this label on something in ``corpus``: one that they can
         read, or one of its label set."""
-        return can_use_label(user, corpus, label_pk)
+        return LabelService.can_use_label(user, corpus, label_pk)
 
     @classmethod
     def ensure(
@@ -164,13 +158,13 @@ class CorpusLabelService(BaseService):
         ]
         needed = {pair for group in wanted for pair in group.values()}
         with transaction.atomic():
-            known = find_labels(corpus, needed)
+            known = LabelService.find_labels(corpus, needed)
             if needed - set(known):
                 # Decide about the label set that the new labels go to. Another
                 # request may have given the corpus a different one by now.
                 Corpus.objects.select_for_update().get(pk=corpus.pk)
                 corpus.refresh_from_db(fields=["label_set"])
-                known = find_labels(corpus, needed)
+                known = LabelService.find_labels(corpus, needed)
             missing = needed - set(known)
             cls.require_right_to_add(user, corpus, needed)
             if missing:
@@ -184,7 +178,7 @@ class CorpusLabelService(BaseService):
                         if (kind, text) not in known
                     },
                 )
-                known = find_labels(corpus, needed)
+                known = LabelService.find_labels(corpus, needed)
         return [{name: known[pair] for name, pair in names.items()} for names in wanted]
 
     @classmethod
@@ -195,7 +189,7 @@ class CorpusLabelService(BaseService):
         always have their labels.
         """
         needed = {pair for pair in labels if pair[1] not in BUILT_IN_LABELS}
-        unavailable = unavailable_labels(user, corpus, needed)
+        unavailable = LabelService.unavailable_labels(user, corpus, needed)
         if unavailable:
             raise ValueError(
                 f"The label set of corpus {corpus.pk} does not have these labels, and "

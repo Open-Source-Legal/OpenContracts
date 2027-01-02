@@ -4,6 +4,7 @@ from collections.abc import Iterable
 from typing import Any, Optional
 from uuid import uuid4
 
+from django.contrib.auth.models import AnonymousUser
 from django.db import transaction
 from django.db.models import Exists, F, OuterRef, Q, QuerySet
 from django.utils import timezone
@@ -12,23 +13,14 @@ from opencontractserver.corpuses.models import Corpus, CorpusAction
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.shared.db_utils import hold_row, lock_current
 from opencontractserver.shared.services import BaseService
-from opencontractserver.shared.services.authorization import (
-    one_of,
-    refused,
-    went_without,
-)
 from opencontractserver.shared.services.authorization.corpuses import (
     covered_documents,
 )
 from opencontractserver.shared.services.authorization.deletion import (
     column_reaches_beyond,
 )
+from opencontractserver.shared.services.authorization.ethical_walls import fence
 from opencontractserver.shared.services.authorization.other_rules import also_decides
-from opencontractserver.shared.services.authorization.roles import own_row, owns
-from opencontractserver.shared.services.authorization.sources import (
-    editable_columns,
-    editable_fieldsets,
-)
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.celery_tasks import get_extract_task_by_name
@@ -51,11 +43,46 @@ class ExtractService(BaseService):
         "Fieldset not found or you do not have permission to update it."
     )
 
+    @classmethod
+    def editable_fieldsets(cls, user):
+        """Extraction schemas that ``user`` may change. A corpus manages its metadata schema."""
+        return Fieldset.objects.filter(
+            cls.by_own_rights(Fieldset, user, PermissionTypes.UPDATE),
+            corpus__isnull=True,
+        )
+
+    @classmethod
+    def editable_columns(cls, user):
+        """The columns of those schemas."""
+        return Column.objects.filter(
+            fence(Column, user, PermissionTypes.UPDATE),
+            fieldset__in=cls.editable_fieldsets(user),
+        )
+
+    @classmethod
+    def previewed_extracts(cls):
+        """Public extracts of public corpuses. A link preview names them.
+
+        That is all of an extract that somebody sees without signing in.
+        """
+        visitor = AnonymousUser()
+        return Extract.objects.filter(
+            cls.by_own_rights(Extract, visitor),
+            corpus__in=cls.filter_visible(Corpus, visitor),
+        )
+
+    @classmethod
+    def extract_annotation_ids(cls, user, extract_id, document_id):
+        """What the cells of an extract quote from a document, for whoever sees the cells."""
+        cells = Datacell.objects.filter(extract_id=extract_id, document_id=document_id)
+        shown = cls.allowed(cells, user, PermissionTypes.READ)
+        return shown.values_list("sources__id", flat=True)
+
     @staticmethod
     def editable_fieldset(user, fieldset_id) -> "Fieldset | None":
         """An extraction schema that the user may change."""
-        return one_of(
-            editable_fieldsets(user),
+        return BaseService.one_of(
+            ExtractService.editable_fieldsets(user),
             fieldset_id,
             user,
             PermissionTypes.UPDATE,
@@ -65,8 +92,8 @@ class ExtractService(BaseService):
     @staticmethod
     def editable_column(user, column_id) -> "Column":
         """A column of such a schema. Raises ``Column.DoesNotExist``."""
-        return one_of(
-            editable_columns(user),
+        return BaseService.one_of(
+            ExtractService.editable_columns(user),
             column_id,
             user,
             PermissionTypes.UPDATE,
@@ -179,7 +206,7 @@ class ExtractService(BaseService):
         # Metadata values belong to no extract. They are set through their corpus.
         cells = Datacell.objects.filter(extract__isnull=False)
         update = PermissionTypes.UPDATE
-        return one_of(
+        return cls.one_of(
             cls.allowed(cells, user, update),
             datacell_id,
             user,
@@ -217,7 +244,7 @@ class ExtractService(BaseService):
         go with it. All of them stay the same until then. ``among`` is for ``refused``.
         """
         update = PermissionTypes.UPDATE
-        found = one_of(cls._editable(user), extract_id, user, update, among=among)
+        found = cls.one_of(cls._editable(user), extract_id, user, update, among=among)
         if found is None:
             return None
         try:
@@ -298,12 +325,12 @@ class ExtractService(BaseService):
         """An extract takes READ on the document itself, also from readers of its corpus."""
         from opencontractserver.documents.models import Document
 
-        went_without(user, Document, document_pks)
+        BaseService.went_without(user, Document, document_pks)
         corpus = () if extract.corpus_id is None else (extract.corpus_id,)
         covered = covered_documents(user, *corpus)
         if action == PermissionTypes.UPDATE:  # What is not in it cannot be taken out.
             covered = covered.filter(pk__in=extract.documents.values("pk"))
-        went_without(user, Document, document_pks, action, among=covered)
+        BaseService.went_without(user, Document, document_pks, action, among=covered)
 
     @classmethod
     def add_upload(cls, user, extract_pk, document) -> None:
@@ -407,7 +434,7 @@ class ExtractService(BaseService):
         ``run_extract`` asks again.
         """
         corpuses = cls.allowed(Corpus.objects.all(), user, PermissionTypes.UPDATE)
-        return one_of(
+        return cls.one_of(
             cls._editable(user).filter(
                 Q(corpus__isnull=True) | Q(corpus__in=corpuses),
                 fieldset__in=cls.filter_visible(Fieldset, user),
@@ -433,9 +460,45 @@ class ExtractService(BaseService):
         if fieldset is None:
             return None
         if fieldset.corpus_id and fieldset.corpus_id != (corpus and corpus.pk):
-            went_without(user, Fieldset, [fieldset_id])
+            cls.went_without(user, Fieldset, [fieldset_id])
             return None
         return fieldset
+
+    @classmethod
+    def set_up(
+        cls,
+        user,
+        *,
+        name: str,
+        corpus_id: Any = None,
+        fieldset_id: Any = None,
+        fieldset_name: str | None = None,
+        fieldset_description: str | None = None,
+    ) -> "ServiceResult[Extract]":
+        """A new extract of ``user`` that does not run yet, in a corpus or on its own, with
+        a schema that is there or an empty one of its own."""
+        corpus = None
+        if corpus_id is not None:
+            corpus = cls.corpus_to_run_in(user, corpus_id)
+            if corpus is None:
+                return ServiceResult.failure(
+                    "You don't have permission to create an extract for this corpus."
+                )
+        if fieldset_id is not None:
+            fieldset = cls.schema_for(user, fieldset_id, corpus)
+            if fieldset is None:
+                return ServiceResult.failure(cls.SCHEMA_REFUSED)
+        else:
+            if fieldset_name is None:
+                fieldset_name = f"{name} Fieldset"
+            if fieldset_description is None:
+                fieldset_description = f"Autogenerated {fieldset_name}"
+            fieldset = cls.create_fieldset(
+                user, name=fieldset_name, description=fieldset_description
+            )
+        return ServiceResult.success(
+            cls.create(user, name=name, corpus=corpus, fieldset=fieldset)
+        )
 
     @classmethod
     def create(
@@ -515,7 +578,7 @@ class ExtractService(BaseService):
             if cls.corpus_to_run_in(user, source.corpus_id) is None:
                 source = None
         if source is None:
-            went_without(user, Extract, [source_pk])
+            cls.went_without(user, Extract, [source_pk])
             return ServiceResult.failure(
                 "Source extract not found or you don't have permission to read it."
             )
@@ -694,14 +757,16 @@ class ExtractService(BaseService):
         with transaction.atomic():
             # The lock keeps an extract from adding a value after the check.
             columns = Column.objects.select_for_update(of=("self",))
-            columns = columns.filter(fieldset__in=editable_fieldsets(user))
-            column = own_row(
+            columns = columns.filter(
+                fieldset__in=ExtractService.editable_fieldsets(user)
+            )
+            column = cls.own_row(
                 columns, column_pk, user, delete, among=cls._schema_columns()
             )
             if column is None:
                 return ServiceResult.failure("Column not found or access denied.")
             if column_reaches_beyond(user, column):
-                refused(user, column, delete)
+                cls.refused(user, column, delete)
                 return ServiceResult.failure(
                     "This column has values in an extract that you cannot delete."
                 )
@@ -852,8 +917,10 @@ also_decides(
 
 def _deletes_column(user, column) -> bool:
     return (
-        owns(user, column, PermissionTypes.DELETE, attempt=False)
-        and editable_fieldsets(user).filter(pk=column.fieldset_id).exists()
+        ExtractService.owns(user, column, PermissionTypes.DELETE, attempt=False)
+        and ExtractService.editable_fieldsets(user)
+        .filter(pk=column.fieldset_id)
+        .exists()
         and not column_reaches_beyond(user, column)
         and not ExtractService.require_deletable(column, user)
     )

@@ -154,7 +154,7 @@ They give the answers of `user_has` without a query for each row. GraphQL takes
 plain list both make pages (`config/graphql/core/pages.py`).
 
 A service that has chosen rows by a rule of its own, such as the annotations of a document
-in a corpus, returns them through `authorization/checked.py::checked`. The hook of the
+in a corpus, returns them through `BaseService.checked`. The hook of the
 GraphQL type then does not filter them again by the rule for rows of any corpus.
 
 ### Names inside the authorization package
@@ -171,6 +171,7 @@ Each question has one name for many rows and one for a loaded row.
 
 `may` is `can` for what somebody attempts: it leaves a record of a refusal, and is behind
 `require_permission` and `user_has`. With `attempt=False` it only asks, and so does `owns`.
+`rights_by_name` is what the API calls some `rights`.
 
 Who may change a row is said once for each model, as a `Rule` (`rules.py`): `notes.CHANGES`,
 `annotation_rights.CHANGES`, `sources.CELL_CHANGES`. `where` is the query, and `allows` the

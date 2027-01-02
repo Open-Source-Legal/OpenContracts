@@ -6,7 +6,6 @@ from typing import Any
 
 from opencontractserver.documents.models import PipelineSettings
 from opencontractserver.shared.services import BaseService
-from opencontractserver.shared.services.authorization.roles import administers
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
 
@@ -20,6 +19,6 @@ class PipelineSettingsService(BaseService):
 
         ``to`` says in the answer what was refused: "update component secrets".
         """
-        if not administers(user, PipelineSettings, action):
+        if not cls.administers(user, PipelineSettings, action):
             return ServiceResult.failure(f"Only superusers can {to}.")
         return ServiceResult.success(PipelineSettings.get_instance())

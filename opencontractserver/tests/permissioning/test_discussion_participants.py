@@ -25,9 +25,6 @@ from opencontractserver.documents.models import Document
 from opencontractserver.llms.agents.core_agents import FinalEvent
 from opencontractserver.mcp.tools import list_threads
 from opencontractserver.notifications.models import Notification
-from opencontractserver.shared.services.authorization.discussions import (
-    moderation_history,
-)
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tasks.agent_tasks import generate_agent_response
 from opencontractserver.tests.helpers import execute_as
@@ -165,7 +162,9 @@ class ChatOwnershipTests(DiscussionCase):
         thread = self.discussion(self.member, "thread")
         for conversation in (self.chat, thread):
             conversation.lock(self.member, "Done")
-        listed = moderation_history(ModerationAction.objects.all(), self.owner)
+        listed = ConversationService.moderation_history(
+            ModerationAction.objects.all(), self.owner
+        )
         self.assertEqual(
             set(listed.values_list("conversation_id", flat=True)), {thread.pk}
         )

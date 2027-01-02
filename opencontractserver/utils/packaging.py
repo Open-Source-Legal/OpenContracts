@@ -227,12 +227,14 @@ def unpack_corpus_from_export(
                 v2_fields["allow_comments"] = v2_data["allow_comments"]
 
         if corpus_id is not None:
-            from opencontractserver.shared.services.authorization.imports import (
-                import_destination,
+            from opencontractserver.corpuses.services.import_destinations import (
+                ImportDestinationService,
             )
 
             actor = User.objects.get(pk=user) if isinstance(user, int) else user
-            corpus = import_destination(actor, corpus_id, annotated=True)
+            corpus = ImportDestinationService.destination(
+                actor, corpus_id, annotated=True
+            )
             # Its documents are embedded already. reEmbedCorpus changes that.
             if corpus.has_documents():
                 v2_fields.pop("preferred_embedder", None)

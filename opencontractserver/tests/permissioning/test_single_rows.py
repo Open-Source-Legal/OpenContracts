@@ -53,7 +53,6 @@ from opencontractserver.llms.tools.core_tools import (
     get_document_summary_versions,
     search_corpus_documents,
 )
-from opencontractserver.shared.services.authorization.corpuses import folder_paths
 from opencontractserver.shared.services.authorization.deletion import cascade_of
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tasks.fork_tasks import fork_corpus
@@ -305,7 +304,8 @@ class FolderTests(RowCase):
     def test_a_path_ends_where_folders_are_in_each_other(self):
         rows = [(1, 2, "A"), (2, 1, "B"), (3, 1, "C"), (4, 4, "D"), (5, None, "E")]
         self.assertEqual(
-            folder_paths(rows), {1: "B/A", 2: "B", 3: "B/A/C", 4: "D", 5: "E"}
+            FolderCRUDService.folder_paths(rows),
+            {1: "B/A", 2: "B", 3: "B/A/C", 4: "D", 5: "E"},
         )
         self.file_in(self.inner)
         CorpusFolder.objects.filter(pk=self.outer.pk).update(parent=self.inner)

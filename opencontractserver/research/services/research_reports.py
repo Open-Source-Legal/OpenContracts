@@ -53,7 +53,6 @@ from opencontractserver.research.constants import (
 )
 from opencontractserver.research.models import ResearchReport
 from opencontractserver.shared.services.authorization.other_rules import also_decides
-from opencontractserver.shared.services.authorization.roles import own_row, owns
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import JobStatus, PermissionTypes
@@ -1381,7 +1380,7 @@ class ResearchReportService(BaseService):
         """``request_cancel`` for a report of ``user``, also when they can no longer read
         it. Then the result is ``None`` instead of the report."""
         own = ResearchReport.objects.all()
-        report = own_row(own, report_pk, user, PermissionTypes.UPDATE)
+        report = cls.own_row(own, report_pk, user, PermissionTypes.UPDATE)
         if report is None:
             return ServiceResult.failure(cls.NOT_FOUND)
         cls.request_cancel(user, report)
@@ -1390,7 +1389,7 @@ class ResearchReportService(BaseService):
     @classmethod
     def request_cancel(cls, user: Any, report: ResearchReport) -> None:
         """Flip ``cancel_requested``. The running loop polls and exits."""
-        if not owns(user, report, PermissionTypes.UPDATE):
+        if not cls.owns(user, report, PermissionTypes.UPDATE):
             raise PermissionError("Only the creator can cancel a research report.")
         if report.is_terminal:
             return
@@ -2434,5 +2433,5 @@ also_decides(
     "research.ResearchReport",
     "cancel it",
     "research/services/research_reports.py::cancel",
-    lambda user, report: owns(user, report, PermissionTypes.UPDATE),
+    lambda user, report: BaseService.owns(user, report, PermissionTypes.UPDATE),
 )

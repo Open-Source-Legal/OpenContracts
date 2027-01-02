@@ -62,6 +62,7 @@ from opencontractserver.documents.models import (
     PendingCorpusImport,
 )
 from opencontractserver.documents.services import IngestionAdminService
+from opencontractserver.documents.services.versions import DocumentVersionService
 from opencontractserver.extracts.models import Column, Datacell, Fieldset
 from opencontractserver.extracts.services import MetadataService
 from opencontractserver.llms.tools.core_tools.corpus_branding import (
@@ -77,13 +78,7 @@ from opencontractserver.llms.tools.core_tools.notes import (
 )
 from opencontractserver.llms.tools.pydantic_ai_tools import _check_user_permissions
 from opencontractserver.mcp.tools import search_corpus
-from opencontractserver.shared.services.authorization.corpuses import (
-    active_paths,
-    can_replace_document,
-)
-from opencontractserver.shared.services.authorization.discussions import (
-    moderation_history,
-)
+from opencontractserver.shared.services.authorization.corpuses import active_paths
 from opencontractserver.tasks.export_tasks_v2 import build_corpus_v2_zip
 from opencontractserver.tests.helpers import execute_as
 from opencontractserver.tests.permissioning.test_ethical_walls import (
@@ -332,10 +327,12 @@ class CorpusMembershipTests(SurfaceCase):
 
     def test_the_first_uploader_cannot_replace_the_document(self):
         path = active_paths(self.matter.pk).get(document=self.document)
-        self.assertTrue(can_replace_document(self.owner, path))
+        self.assertTrue(DocumentVersionService.can_replace_document(self.owner, path))
         self.wall.add_parties(self.owner)
-        self.assertFalse(can_replace_document(self.owner, path))
-        self.assertTrue(can_replace_document(self.colleague, path))
+        self.assertFalse(DocumentVersionService.can_replace_document(self.owner, path))
+        self.assertTrue(
+            DocumentVersionService.can_replace_document(self.colleague, path)
+        )
 
 
 @enforced
@@ -573,7 +570,9 @@ class ModerationTests(EthicalWallCase):
                 thread.can_moderate(user, "lock"),
                 self.matter.user_can_moderate(user),
                 action.user_can(user, P.READ),
-                moderation_history(ModerationAction.objects.all(), user)
+                ConversationService.moderation_history(
+                    ModerationAction.objects.all(), user
+                )
                 .filter(pk=action.pk)
                 .exists(),
             )

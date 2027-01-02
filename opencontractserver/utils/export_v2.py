@@ -29,18 +29,13 @@ from django.db.models import Q
 
 from opencontractserver.annotations.compact_json import compact_annotation_json
 from opencontractserver.annotations.models import Relationship
+from opencontractserver.annotations.services.annotation_service import AnnotationService
 from opencontractserver.corpuses.models import Corpus, CorpusFolder
+from opencontractserver.corpuses.services.corpus_actions import CorpusActionService
+from opencontractserver.corpuses.services.folders import FolderCRUDService
 from opencontractserver.documents.models import Document, IngestionSource
 from opencontractserver.extracts.models import Column, Datacell
-from opencontractserver.shared.services.authorization.annotations import export_rows
-from opencontractserver.shared.services.authorization.corpus_actions import (
-    setups_shown,
-)
-from opencontractserver.shared.services.authorization.corpuses import (
-    folder_paths,
-    folders_in,
-    readable_paths,
-)
+from opencontractserver.shared.services.authorization.corpuses import readable_paths
 from opencontractserver.shared.services.authorization.ethical_walls import fence
 from opencontractserver.shared.services.authorization.sources import unwalled_cells
 from opencontractserver.shared.services.base import BaseService
@@ -194,7 +189,9 @@ def _exported_folders(corpus, user) -> tuple[list[CorpusFolder], dict[int, str]]
     gets another name there. Those that are at the top of the corpus keep theirs.
     """
     # Depth-first. ID order would put a folder that was moved under a newer one before it.
-    folders = list(folders_in(user, corpus.pk).order_by("tree_ordering"))
+    folders = list(
+        FolderCRUDService.folders_in(user, corpus.pk).order_by("tree_ordering")
+    )
     readable = {folder.pk for folder in folders}
     top = [folder for folder in folders if folder.parent_id not in readable]
     top.sort(key=lambda folder: folder.parent_id is not None)
@@ -207,7 +204,9 @@ def _exported_folders(corpus, user) -> tuple[list[CorpusFolder], dict[int, str]]
             suffix = f" ({number})"
             folder.name = name[: longest - len(suffix)] + suffix
         seen.add(folder.name)
-    return folders, folder_paths((row.pk, row.parent_id, row.name) for row in folders)
+    return folders, FolderCRUDService.folder_paths(
+        (row.pk, row.parent_id, row.name) for row in folders
+    )
 
 
 def package_corpus_folders(corpus: Corpus, *, user) -> list[CorpusFolderExport]:
@@ -409,7 +408,9 @@ def package_relationships(
 ) -> list[OpenContractsRelationshipPythonType]:
     """Include only visible relationships whose endpoints are in this archive."""
     rows = (
-        export_rows(Relationship, user, corpus.pk, analysis_ids, annotation_filter_mode)
+        AnnotationService.export_rows(
+            Relationship, user, corpus.pk, analysis_ids, annotation_filter_mode
+        )
         .select_related("relationship_label")
         .prefetch_related("source_annotations", "target_annotations")
     )
@@ -692,7 +693,6 @@ def package_action_trail(
     from opencontractserver.analyzer.models import Analyzer
     from opencontractserver.conversations.models import ChatMessage, Conversation
     from opencontractserver.corpuses.models import CorpusAction, CorpusActionExecution
-    from opencontractserver.corpuses.services import CorpusActionService
     from opencontractserver.documents.models import Document
     from opencontractserver.extracts.models import Fieldset
 
@@ -700,7 +700,9 @@ def package_action_trail(
     # and diagnostics. Require access to the linked resources as well.
     actions = []
     # An editor sees an action to delete it. Its instructions take READ on the action.
-    visible_actions = setups_shown(CorpusAction.objects.all(), user).filter(
+    visible_actions = CorpusActionService.setups_shown(
+        CorpusAction.objects.all(), user
+    ).filter(
         Q(fieldset__isnull=True)
         | Q(fieldset__in=BaseService.filter_visible(Fieldset, user)),
         Q(analyzer__isnull=True)

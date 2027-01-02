@@ -16,8 +16,7 @@ from django.utils.module_loading import module_has_submodule
 from walls import barriers
 
 import opencontractserver
-from opencontractserver.conversations.models import ChatMessage, Conversation
-from opencontractserver.corpuses.models import Corpus, CorpusAction, CorpusFolder
+from opencontractserver.corpuses.models import Corpus, CorpusFolder
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.grant_cache import grant_table
 from opencontractserver.shared.refusals import only_asking
@@ -29,20 +28,8 @@ from opencontractserver.types.enums import PermissionTypes as P
 
 from .actions import ALL, CRUD, VERBS, components
 from .annotations import creation_paths
-from .corpus_actions import can_manage, can_start
-from .corpuses import (
-    can_change_memory,
-    can_open,
-    can_read_memory,
-    can_replace_document,
-    can_view_moderators,
-    covered_paths,
-    document_record_error,
-)
+from .corpuses import covered_paths
 from .deletion import reaching_a_hold
-from .discussions import can_edit_message, can_moderate, can_remove, postable
-from .imports import import_destinations
-from .labels import can_extend_labels
 from .other_rules import SERVICE_RULES, OtherRule
 from .policies import can, policy_for
 from .standard import is_shown_by_public_corpus, rows_by_own_rights
@@ -74,25 +61,6 @@ class Explanation:
         return "\n".join(self.lines())
 
 
-def _replaces(user, document) -> bool:
-    """In one of its corpuses. That takes UPDATE there as well."""
-    paths = DocumentPath.objects.live(document=document).select_related("corpus")
-    return any(
-        can(user, path.corpus, P.UPDATE)
-        and can_replace_document(user, path, attempt=False)
-        for path in paths
-    )
-
-
-def _keeps_records(user, document) -> bool:
-    """In one of its corpuses. That is its metadata and its summary."""
-    paths = DocumentPath.objects.live(document=document)
-    return any(
-        not document_record_error(user, path.corpus_id, document.pk, P.UPDATE)
-        for path in paths
-    )
-
-
 def _annotates(user, document) -> bool:
     """In one of its corpuses."""
     paths = DocumentPath.objects.live(document=document)
@@ -102,80 +70,9 @@ def _annotates(user, document) -> bool:
     )
 
 
-def _reads_memory(user, corpus) -> bool:
-    return can(user, corpus, P.READ) and can_read_memory(user, corpus)
-
-
-def _extends(user, corpus) -> bool:
-    return can_extend_labels(user, corpus, attempt=False)
-
-
-def _starts(user, action) -> bool:
-    return not action.disabled and can_start(user, action)
-
-
-def _imports(user, corpus) -> bool:
-    return import_destinations(user).filter(pk=corpus.pk).exists()
-
-
-def _imports_annotated(user, corpus) -> bool:
-    corpuses = import_destinations(user, annotated=True)
-    return corpuses.filter(pk=corpus.pk).exists()
-
-
-def _writes_in(user, thread) -> bool:
-    return postable(Conversation.objects.filter(pk=thread.pk), user).exists()
-
-
-# The rules in this package, by model.
+# The rules in this package, by model. The others are in the services.
 OTHER_RULES: dict[type[Model], tuple[OtherRule, ...]] = {
-    Document: (
-        OtherRule("annotate it", "annotations.py::creation_paths", _annotates),
-        OtherRule(
-            "open it, by itself or in a corpus", "corpuses.py::can_open", can_open
-        ),
-        OtherRule("replace it", "corpuses.py::can_replace_document", _replaces),
-        OtherRule(
-            "change its metadata and its summary in a corpus",
-            "corpuses.py::document_record_error",
-            _keeps_records,
-        ),
-    ),
-    Corpus: (
-        OtherRule("run its actions", "corpus_actions.py::can_manage", can_manage),
-        OtherRule("read its memory", "corpuses.py::can_read_memory", _reads_memory),
-        OtherRule(
-            "change its memory", "corpuses.py::can_change_memory", can_change_memory
-        ),
-        OtherRule(
-            "see its moderators",
-            "corpuses.py::can_view_moderators",
-            can_view_moderators,
-        ),
-        OtherRule(
-            "add labels to its label set", "labels.py::can_extend_labels", _extends
-        ),
-        OtherRule("upload to it", "imports.py::import_destinations", _imports),
-        OtherRule(
-            "upload to it with annotations",
-            "imports.py::import_destinations",
-            _imports_annotated,
-        ),
-    ),
-    CorpusAction: (OtherRule("start it", "corpus_actions.py::can_start", _starts),),
-    Conversation: (
-        OtherRule("write in it", "discussions.py::postable", _writes_in),
-        OtherRule(
-            "moderate it",
-            "discussions.py::can_moderate",
-            lambda user, thread: can_moderate(thread, user),
-        ),
-        OtherRule("delete it", "discussions.py::can_remove", can_remove),
-    ),
-    ChatMessage: (
-        OtherRule("edit it", "discussions.py::can_edit_message", can_edit_message),
-        OtherRule("delete it", "discussions.py::can_remove", can_remove),
-    ),
+    Document: (OtherRule("annotate it", "annotations.py::creation_paths", _annotates),),
 }
 # For a row of most models, if the question is about deleting it. A wall around a record of
 # something that has to stay keeps what that hangs on. The services that delete these three

@@ -800,7 +800,7 @@ prompt, and everyone who can read the corpus sees its answer.
   `pre_authorized_tools` lists those tools. When the list is empty, all tools of
   the run are authorized, except for the ones that the agent lists in
   `permission_required_tools`.
-  (`shared/services/authorization/corpus_actions.py::runnable_tools`)
+  (`corpuses/services/action_rules.py::runnable_tools`)
 - A thread action also gets every moderation tool, even if its agent doesn't
   list it. With an empty list these are authorized too, so list the tools you
   want if the run must not moderate. `similarity_search`, `list_documents` and
@@ -810,7 +810,7 @@ prompt, and everyone who can read the corpus sees its answer.
   extract are left out, also from searches, unless the person who set up the
   action can read them. Messages are posted as the action's own agent, so an
   action without an agent cannot post.
-  (`RunScope` in the same module)
+  (`shared/services/authorization/corpus_actions.py::RunScope`)
 - No run gets the tools in `constants/tools.py::CORPUS_CREATING_TOOLS`.
 - Tools that answer from everything the acting user can see, listed in
   `constants/tools.py::ACTOR_SCOPED_TOOLS`, are left out unless the person who

@@ -1982,13 +1982,13 @@ class ModerationActionType(Node):
 
 
 def _get_queryset_ModerationActionType(queryset, info):
-    from opencontractserver.shared.services.authorization.discussions import (
-        moderation_history,
+    from opencontractserver.conversations.services.conversation_service import (
+        ConversationService,
     )
 
     if not getattr(info.context.user, "is_authenticated", False):
         return queryset.none()
-    return moderation_history(queryset, info.context.user)
+    return ConversationService.moderation_history(queryset, info.context.user)
 
 
 register_type(

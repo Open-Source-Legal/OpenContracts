@@ -7,10 +7,10 @@ from django.db.models import QuerySet
 
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentSummaryRevision
-from opencontractserver.shared.services import BaseService, ServiceResult
-from opencontractserver.shared.services.authorization.corpuses import (
-    document_record_error,
+from opencontractserver.documents.services.document_records import (
+    DocumentRecordService,
 )
+from opencontractserver.shared.services import BaseService, ServiceResult
 from opencontractserver.types.enums import PermissionTypes
 
 
@@ -49,7 +49,7 @@ class DocumentSummaryService(BaseService):
         new_content: str,
     ) -> ServiceResult[SummaryChange]:
         """Add a version of the summary, written by ``user``."""
-        error = document_record_error(
+        error = DocumentRecordService.change_error(
             user, corpus_id, document_id, PermissionTypes.UPDATE
         )
         if error:

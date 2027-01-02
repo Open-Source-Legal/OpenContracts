@@ -26,7 +26,6 @@ from opencontractserver.constants.corpus_categories import (
     MAX_CATEGORY_NAME_LENGTH,
 )
 from opencontractserver.corpuses.models import CorpusCategory
-from opencontractserver.shared.services.authorization.roles import administers
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
@@ -92,7 +91,7 @@ class CorpusCategoryService(BaseService):
         cls, user: User, category_pk: Any, action: PermissionTypes
     ) -> ServiceResult[CorpusCategory]:
         """The category with this ID. ``None`` is the ID of something else."""
-        if not administers(user, CorpusCategory, action, pk=category_pk):
+        if not cls.administers(user, CorpusCategory, action, pk=category_pk):
             return ServiceResult.failure(cls.FOR_ADMINISTRATORS)
         category = CorpusCategory.objects.filter(pk=category_pk).first()
         if category is None:
@@ -111,7 +110,7 @@ class CorpusCategoryService(BaseService):
         sort_order: int | None = None,
     ) -> ServiceResult[CorpusCategory]:
         """Create a new category after validation + unique-name enforcement."""
-        if not administers(user, CorpusCategory, PermissionTypes.CREATE):
+        if not cls.administers(user, CorpusCategory, PermissionTypes.CREATE):
             return ServiceResult.failure(cls.FOR_ADMINISTRATORS)
         error = cls._validate_fields(
             name=name, description=description, icon=icon, color=color
@@ -169,7 +168,7 @@ class CorpusCategoryService(BaseService):
         it returns successfully without issuing a DB write (which would
         otherwise pointlessly bump ``modified``).
         """
-        if not administers(user, category, PermissionTypes.UPDATE):
+        if not cls.administers(user, category, PermissionTypes.UPDATE):
             return ServiceResult.failure(cls.FOR_ADMINISTRATORS)
         error = cls._validate_fields(
             name=name, description=description, icon=icon, color=color

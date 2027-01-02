@@ -21,7 +21,7 @@ class DocumentSerializer(serializers.ModelSerializer):
     """What ``updateDocument`` changes. Never the file.
 
     Its hash, text layer and annotations belong to the file, so another file is a
-    new version (``corpuses.py::can_replace_document``).
+    new version (``versions.py::can_replace_document``).
     """
 
     class Meta:

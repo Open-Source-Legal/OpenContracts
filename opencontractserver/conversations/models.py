@@ -432,11 +432,11 @@ class Conversation(BaseOCModel, HasEmbeddingMixin):
 
         ``message`` is the one that the action is about, if it is about one.
         """
-        from opencontractserver.shared.services.authorization.discussions import (
-            can_moderate,
+        from opencontractserver.conversations.services.conversation_service import (
+            ConversationService,
         )
 
-        return can_moderate(self, user, action, message)
+        return ConversationService.can_moderate(self, user, action, message)
 
     def lock(self, moderator, reason: str = "") -> "ModerationAction":
         """

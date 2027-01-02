@@ -17,12 +17,6 @@ from typing import Any
 
 from opencontractserver.constants.artifacts import _MIN_DATED
 from opencontractserver.corpuses.models import Artifact, Corpus
-from opencontractserver.shared.services.authorization import (
-    not_found,
-    opened,
-    refused,
-    went_without,
-)
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 
@@ -95,7 +89,7 @@ class ArtifactService(BaseService):
             .first()
         )
         if artifact is None:
-            cls.none_of(Artifact.objects.filter(slug=slug), user)
+            cls.not_found(user, Artifact.objects.filter(slug=slug))
         return artifact
 
     @classmethod
@@ -107,7 +101,7 @@ class ArtifactService(BaseService):
             # The audit trail goes by ID. A slug that nobody has takes the same steps, with
             # an ID that nobody has.
             found = Artifact.objects.filter(slug=slug).values_list("pk", flat=True)
-            refused(user, Artifact, update, pk=found.first() or 0)
+            cls.refused(user, Artifact, update, pk=found.first() or 0)
             return None
         if cls.require_permission(artifact, user, update):
             return None
@@ -124,7 +118,7 @@ class ArtifactService(BaseService):
             .select_related("corpus", "creator")
             .order_by("-created")
         )
-        (opened if artifacts else not_found)(user, Corpus, corpus_id)
+        (cls.opened if artifacts else cls.not_found)(user, Corpus, corpus_id)
         return artifacts
 
     # ------------------------------------------------------------------
@@ -200,7 +194,7 @@ class ArtifactService(BaseService):
         if template not in known:
             return None
         if not cls._corpus_readable(user, corpus_id):
-            went_without(user, Corpus, [corpus_id])
+            cls.went_without(user, Corpus, [corpus_id])
             return None
         artifact = Artifact.objects.create(
             corpus_id=corpus_id,

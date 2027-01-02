@@ -46,6 +46,10 @@ from opencontractserver.constants.zip_import import (
     get_bulk_upload_owner_cache_ttl_seconds,
 )
 from opencontractserver.corpuses.models import Corpus, CorpusFolder, TemporaryFileHandle
+from opencontractserver.corpuses.services.folders import FolderCRUDService
+from opencontractserver.corpuses.services.import_destinations import (
+    ImportDestinationService,
+)
 from opencontractserver.document_imports.models import (
     ChunkedUploadKind,
     ChunkedUploadPart,
@@ -57,14 +61,11 @@ from opencontractserver.document_imports.serializers import (
 )
 from opencontractserver.documents.document_service import DocumentService
 from opencontractserver.documents.models import Document
+from opencontractserver.documents.services.ingestion_sources import (
+    IngestionSourceService,
+)
 from opencontractserver.pipeline.registry import get_allowed_mime_types
 from opencontractserver.pipeline.utils import resolve_convertible_upload
-from opencontractserver.shared.services.authorization import refused, went_without
-from opencontractserver.shared.services.authorization.corpuses import folders_in
-from opencontractserver.shared.services.authorization.imports import (
-    annotated_import_target,
-    personal_destination,
-)
 from opencontractserver.shared.services.authorization.roles import site_admin
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
@@ -227,7 +228,7 @@ def _publication_error(
     A worker token adds documents. It does not carry its issuer's right to
     publish them.
     """
-    # Deferred for the same reason as FolderCRUDService below.
+    # Deferred: the package of this service imports many others.
     from opencontractserver.corpuses.services.visibility import CorpusVisibilityService
 
     if not make_public:
@@ -256,7 +257,7 @@ def _import_target(
         )
         if str(requested) != str(access_token.corpus_id):
             worker = access_token.worker_account.user_id
-            refused(worker, Corpus, PermissionTypes.UPDATE, pk=requested)
+            BaseService.refused(worker, Corpus, PermissionTypes.UPDATE, pk=requested)
             raise DocumentImportPermissionError(
                 DocumentImportPermissionError.CORPUS_FORBIDDEN, CORPUS_NOT_FOUND_MSG
             )
@@ -266,7 +267,7 @@ def _import_target(
             raise ImportRefused("Target corpus has no active owner.")
     elif corpus_ref is None and or_personal:
         try:
-            corpus = personal_destination(user)
+            corpus = ImportDestinationService.personal_destination(user)
         except Corpus.DoesNotExist:
             raise ImportRefused(CORPUS_NOT_FOUND_MSG)
     else:
@@ -382,13 +383,7 @@ def detect_mime_type(file_bytes: bytes, filename: str | None) -> str | None:
 
 
 def check_usage_cap(user) -> None:
-    """
-    Raise :class:`PermissionError` if ``user`` has hit the per-user
-    document cap. Public so transports can run this check before any
-    transport-specific resolution (e.g. ``ingestion_source_id`` lookup
-    in the GraphQL upload mutation) — keeping the cap error visible to
-    capped users even when other inputs are invalid.
-    """
+    """Raise :class:`PermissionError` if ``user`` has hit the per-user document cap."""
     if (
         user.is_usage_capped
         and DocumentService.count_toward_quota(user)
@@ -473,6 +468,9 @@ def import_document_for_user(
     """
     Core upload path for a single document.
 
+    ``lineage_kwargs`` says where the document comes from: ``external_id``,
+    ``ingestion_metadata``, and ``ingestion_source_pk`` for a source that ``user`` may use.
+
     Performs:
       - usage-cap enforcement
       - mime-type detection + allowlist check
@@ -521,6 +519,15 @@ def import_document_for_user(
     if access_token is None:
         check_usage_cap(user)
 
+    lineage = dict(lineage_kwargs or {})
+    if "ingestion_source_pk" in lineage:
+        source = IngestionSourceService.for_upload(
+            user, lineage.pop("ingestion_source_pk")
+        )
+        if source is None:
+            return ImportResult(document=None, error=IngestionSourceService.NOT_FOUND)
+        lineage["ingestion_source"] = source
+
     # MIME detection — sniff only a header when streaming so a multi-GB upload
     # isn't pulled into memory just to read its magic bytes.
     if file_bytes is not None:
@@ -554,18 +561,15 @@ def import_document_for_user(
 
     folder = None
     if add_to_folder_path:
-        # Deferred: the package of this service imports many others.
-        from opencontractserver.corpuses.services.folders import FolderCRUDService
-
         folder, error = FolderCRUDService.folder_at(owner, corpus, add_to_folder_path)
         if error:
             return ImportResult(document=None, error=error)
     elif add_to_folder_id is not None:
         folder_pk = _resolve_pk(add_to_folder_id)
         try:
-            folder = folders_in(owner, corpus.pk).get(pk=folder_pk)
+            folder = FolderCRUDService.folders_in(owner, corpus.pk).get(pk=folder_pk)
         except (CorpusFolder.DoesNotExist, ValueError, TypeError):
-            went_without(owner, CorpusFolder, [folder_pk])
+            BaseService.went_without(owner, CorpusFolder, [folder_pk])
             return ImportResult(
                 document=None,
                 error="Folder not found in the specified corpus",
@@ -590,7 +594,7 @@ def import_document_for_user(
             backend_lock=True,
             is_public=make_public,
             slug=slug,
-            **(lineage_kwargs or {}),
+            **lineage,
         )
     except Exception as e:  # noqa: BLE001
         logger.error(f"[IMPORT] Error importing document: {e}")
@@ -614,11 +618,11 @@ def import_annotated_document_for_user(
 ) -> ServiceResult[Corpus]:
     """Queue the import of a document that comes with annotations and labels.
 
-    ``corpus_id`` is a Relay global id. ``annotated_import_target`` says what it takes, and
-    the task asks again.
+    ``corpus_id`` is a Relay global id. ``ImportDestinationService.annotated_destination``
+    says what it takes, and the task asks again.
     """
     kind, corpus_pk = from_global_id(corpus_id)
-    corpus = annotated_import_target(user, corpus_pk, data)
+    corpus = ImportDestinationService.annotated_destination(user, corpus_pk, data)
     if kind != "CorpusType" or corpus is None:
         return ServiceResult.failure("Corpus not found or import not permitted.")
     import_document_to_corpus.s(
@@ -746,9 +750,9 @@ def import_zip_to_corpus_for_user(
     if target_folder_id is not None:
         folder_pk = _resolve_pk(target_folder_id)
         try:
-            folder = folders_in(owner, corpus.pk).get(pk=folder_pk)
+            folder = FolderCRUDService.folders_in(owner, corpus.pk).get(pk=folder_pk)
         except (CorpusFolder.DoesNotExist, ValueError, TypeError):
-            went_without(owner, CorpusFolder, [folder_pk])
+            BaseService.went_without(owner, CorpusFolder, [folder_pk])
             return ZipImportResult(
                 job_id=None,
                 error="Target folder not found or does not belong to this corpus",
@@ -1212,7 +1216,9 @@ def _get_owned_session(
         return session
     except (ChunkedUploadSession.DoesNotExist, ValueError, TypeError):
         if to_change:
-            refused(user, ChunkedUploadSession, PermissionTypes.UPDATE, pk=upload_id)
+            BaseService.refused(
+                user, ChunkedUploadSession, PermissionTypes.UPDATE, pk=upload_id
+            )
         raise ChunkedUploadError("Upload session not found", http_status=404)
 
 

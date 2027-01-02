@@ -43,7 +43,6 @@ from opencontractserver.documents.models import Document, DocumentProcessingStat
 from opencontractserver.extracts.services.metadata import MetadataService
 from opencontractserver.shared.audit_actor import acting_for, acting_with
 from opencontractserver.shared.refusals import stored_separately
-from opencontractserver.shared.services.authorization.imports import worker_may
 from opencontractserver.types import dicts
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.compact_pawls import compact_pawls_pages
@@ -59,6 +58,9 @@ from opencontractserver.worker_uploads.models import (
     UploadStatus,
     WorkerAuthoritySectionBatch,
     WorkerDocumentUpload,
+)
+from opencontractserver.worker_uploads.services.corpus_access_token_service import (
+    CorpusAccessTokenService,
 )
 from opencontractserver.worker_uploads.upload_recovery import record_failure
 
@@ -327,7 +329,9 @@ def _import_upload(
     annotated = any(
         metadata.get(key) for key in ("labelled_text", "doc_labels", "relationships")
     )
-    if annotated and not worker_may(token, PermissionTypes.CREATE):
+    if annotated and not CorpusAccessTokenService.worker_may(
+        token, PermissionTypes.CREATE
+    ):
         raise ValueError(WORKER_REFUSED)
 
     # The documents belong to the owner of the corpus and appear in their workspace.

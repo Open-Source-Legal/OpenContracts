@@ -14,8 +14,8 @@ from typing import TYPE_CHECKING, Any, Callable, Literal
 from django.contrib.auth.models import AnonymousUser
 from django.db.models import Q
 
+from opencontractserver.annotations.services.label_service import LabelService
 from opencontractserver.shared.services import BaseService
-from opencontractserver.shared.services.authorization.labels import unscreened_labels
 from opencontractserver.shared.slug_utils import parse_corpus_address
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.files import read_field_file_text
@@ -772,7 +772,7 @@ def get_corpus_info(
         labels = []
         # Iterate the label set's labels, keeping only those actually in use
         # (filtered against ``used_label_ids`` above). Capped at 50.
-        for label in unscreened_labels(user, corpus.label_set):
+        for label in LabelService.unscreened_labels(user, corpus.label_set):
             if label.id not in used_label_ids:
                 continue
             labels.append(

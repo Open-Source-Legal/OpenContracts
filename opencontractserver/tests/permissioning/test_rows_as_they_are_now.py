@@ -141,7 +141,7 @@ class OtherChangesTests(NamesTestCase):
         for name, call in calls.items():
             Extract.objects.filter(pk=self.extract.pk).update(is_public=True)
             finder = (
-                (extract_service, "one_of")
+                (extract_service.ExtractService, "one_of")
                 if name == "updateExtract"
                 else (extract_service.ExtractService, "startable")
             )

@@ -12,6 +12,7 @@ from walls import barriers
 
 from opencontractserver.constants.tools import CORPUS_ENTRY_RIGHTS
 from opencontractserver.corpuses.models import Corpus
+from opencontractserver.corpuses.services.visibility import CorpusVisibilityService
 from opencontractserver.documents.models import Document
 from opencontractserver.documents.services import DocumentSummaryService
 from opencontractserver.extracts.services import MetadataService
@@ -22,9 +23,6 @@ from opencontractserver.llms.tools.pydantic_ai_tools import (
 )
 from opencontractserver.llms.tools.tool_factory import build_inject_params_for_context
 from opencontractserver.llms.tools.tool_registry import ToolFunctionRegistry
-from opencontractserver.shared.services.authorization.corpuses import (
-    check_publication,
-)
 from opencontractserver.tests.helpers import execute_as, wait_for_a_blocked_query
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import User
@@ -180,7 +178,7 @@ class DocumentSummaryTests(TransactionTestCase):
                 Corpus.objects.select_for_update().get(pk=self.corpus.pk)
                 revision = pool.submit(revise)
                 wait_for_a_blocked_query()
-                check_publication(self.corpus, lock=True)
+                CorpusVisibilityService.check_publication(self.corpus, lock=True)
                 self.assertFalse(revision.done())
             self.assertTrue(revision.result(timeout=10).ok)
 

@@ -28,6 +28,8 @@ from opencontractserver.annotations.models import (
     Annotation,
     AnnotationLabel,
 )
+from opencontractserver.annotations.services.annotation_service import AnnotationService
+from opencontractserver.annotations.services.label_service import LabelService
 from opencontractserver.constants import (
     MAX_PROCESSING_ERROR_LENGTH,
     MAX_PROCESSING_TRACEBACK_LENGTH,
@@ -39,6 +41,10 @@ from opencontractserver.constants.document_processing import (
 from opencontractserver.constants.truncation import (
     MAX_DOC_TITLE_FALLBACK_LENGTH,
     MAX_NOTIFICATION_ERROR_LENGTH,
+)
+from opencontractserver.corpuses.services.corpus_documents import CorpusDocumentService
+from opencontractserver.corpuses.services.import_destinations import (
+    ImportDestinationService,
 )
 from opencontractserver.documents.models import (
     Document,
@@ -64,15 +70,6 @@ from opencontractserver.pipeline.utils import (
     get_components_by_mimetype,
 )
 from opencontractserver.shared.services import BaseService
-from opencontractserver.shared.services.authorization.annotations import export_rows
-from opencontractserver.shared.services.authorization.corpuses import can_open
-from opencontractserver.shared.services.authorization.imports import (
-    may_still_annotate,
-)
-from opencontractserver.shared.services.authorization.labels import (
-    can_ensure_label,
-    offered_labels,
-)
 from opencontractserver.shared.services.authorization.standard import (
     readable_but_for_walls,
 )
@@ -407,7 +404,7 @@ def _create_document_processing_failed_notification(
         doc_title = "Untitled"
 
     for recipient in _document_recipients(document):
-        if not can_open(recipient, document):
+        if not CorpusDocumentService.can_open(recipient, document):
             continue
         try:
             notification = Notification.objects.create(
@@ -647,7 +644,7 @@ def _create_document_processed_notifications(
 
     # Create notification for each recipient
     for recipient in recipients:
-        if not can_open(recipient, document):
+        if not CorpusDocumentService.can_open(recipient, document):
             continue
         try:
             notification = Notification.objects.create(
@@ -1120,7 +1117,7 @@ def convert_doc_to_funsd(
     )
     user_id = export.creator_id
     annotation_map: dict[int, list[FunsdAnnotationType]] = {}
-    doc_annotations = export_rows(
+    doc_annotations = AnnotationService.export_rows(
         Annotation, export.creator, corpus.pk, analysis_ids, annotation_filter_mode
     ).filter(document=doc)
 
@@ -1680,7 +1677,7 @@ def _wire_pending_relationships(
             continue
 
         if label_name not in rel_label_lookup:
-            if not can_ensure_label(
+            if not LabelService.can_ensure_label(
                 user_id, corpus, label_name, LabelType.RELATIONSHIP_LABEL
             ):
                 dropped += 1
@@ -1832,7 +1829,7 @@ def _remap_one_pending_row(
         label_lookup = {}
         doc_label_lookup = {}
         if corpus is not None and corpus.label_set_id:
-            for lbl in offered_labels(pending.creator, corpus):
+            for lbl in LabelService.offered_labels(pending.creator, corpus):
                 label_lookup[lbl.text] = lbl
                 if lbl.label_type == DOC_TYPE_LABEL:
                     doc_label_lookup[lbl.text] = lbl
@@ -1869,7 +1866,9 @@ def _remap_one_pending_row(
                 doc_id,
             )
             return {"doc_id": doc_id, "skipped": "claimed by concurrent run"}
-        if corpus is not None and not may_still_annotate(pending.creator, corpus.pk):
+        if corpus is not None and not ImportDestinationService.may_still_annotate(
+            pending.creator, corpus.pk
+        ):
             locked.status = PendingDocumentAnnotations.Status.FAILED
             locked.report = [{"error": IMPORT_REFUSED}]
             locked.save(update_fields=["status", "report"])
@@ -2104,7 +2103,9 @@ def finalize_corpus_import_relationships(run_id: str) -> dict[str, Any]:
                 PendingCorpusImport.Status.FAILED,
             ):
                 return {"run_id": run_id, "skipped": "already finalized"}
-            if not may_still_annotate(locked.creator, locked.corpus_id):
+            if not ImportDestinationService.may_still_annotate(
+                locked.creator, locked.corpus_id
+            ):
                 locked.status = PendingCorpusImport.Status.FAILED
                 locked.report = {"error": IMPORT_REFUSED}
                 locked.save(update_fields=["status", "report", "updated_at"])
@@ -2131,7 +2132,7 @@ def finalize_corpus_import_relationships(run_id: str) -> dict[str, Any]:
             # RELATIONSHIP_LABEL into text_labels).
             label_lookup_by_text: dict[tuple[str, str], AnnotationLabel] = {}
             if corpus.label_set_id:
-                for lbl in offered_labels(locked.creator, corpus):
+                for lbl in LabelService.offered_labels(locked.creator, corpus):
                     label_lookup_by_text[(lbl.text, lbl.label_type)] = lbl
 
             _import_v2_relationships(

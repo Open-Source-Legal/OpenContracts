@@ -18,7 +18,14 @@ from opencontractserver.annotations.models import (
     Annotation,
     StructuralAnnotationSet,
 )
+from opencontractserver.conversations.models import (
+    Conversation,
+    ConversationTypeChoices,
+    ModerationAction,
+)
+from opencontractserver.conversations.services import ConversationService
 from opencontractserver.corpuses.models import Corpus, CorpusFolder
+from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.extracts.models import Extract
 from opencontractserver.shared.db_utils import without_tree_walk
@@ -27,7 +34,6 @@ from opencontractserver.shared.services.authorization.actions import (
     VERBS,
     components,
 )
-from opencontractserver.shared.services.authorization.corpuses import can_open
 from opencontractserver.shared.services.authorization.standard import (
     get_users_permissions_for_obj,
     is_locked_by_other,
@@ -405,7 +411,7 @@ class TreeWalkTests(TestCase):
         """PostgreSQL reads the whole table of paths if that is only said outside."""
         document = Document.objects.create(title="Lease", creator=self.owner)
         with CaptureQueriesContext(connection) as captured:
-            self.assertTrue(can_open(self.owner, document))
+            self.assertTrue(CorpusDocumentService.can_open(self.owner, document))
         paths = captured[-1]["sql"].partition('FROM "documents_documentpath"')[2]
         self.assertIn(
             f'"document_id" = {document.pk}', paths.partition(' OR "documents_doc')[0]
@@ -443,6 +449,25 @@ class TreeWalkTests(TestCase):
             (folders.all().tree_exclude(name="Top"), [self.other]),
         ):
             self.assertCountEqual(CorpusFolder.objects.filter(pk__in=walked), expected)
+
+
+class ModerationHistoryTests(TestCase):
+    def test_it_takes_one_query(self):
+        """Its own rule is narrower than the policy, which would look for lost threads."""
+        owner = User.objects.create_user(username="owner")
+        corpus = Corpus.objects.create(title="Deals", creator=owner)
+        thread = Conversation.objects.create(
+            title="Thread",
+            chat_with_corpus=corpus,
+            creator=owner,
+            conversation_type=ConversationTypeChoices.THREAD,
+        )
+        thread.lock(owner)
+        done = ModerationAction.objects.all()
+        with self.assertNumQueries(1):
+            self.assertEqual(
+                ConversationService.moderation_history(done, owner).count(), 1
+            )
 
 
 class RequestMemoTests(SimpleTestCase):

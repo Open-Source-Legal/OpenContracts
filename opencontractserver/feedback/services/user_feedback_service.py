@@ -26,9 +26,6 @@ from typing import TYPE_CHECKING, Any
 from django.db import transaction
 from django.db.models import Prefetch
 
-from opencontractserver.shared.services.authorization import one_of
-from opencontractserver.shared.services.authorization.checked import checked
-from opencontractserver.shared.services.authorization.roles import owns
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
@@ -59,7 +56,7 @@ class UserFeedbackService(BaseService):
 
         return Prefetch(
             "user_feedback",
-            queryset=checked(cls.filter_visible(UserFeedback, user), user),
+            queryset=cls.checked(cls.filter_visible(UserFeedback, user), user),
         )
 
     @classmethod
@@ -127,7 +124,7 @@ class UserFeedbackService(BaseService):
         from opencontractserver.feedback.models import UserFeedback
 
         readable = cls.filter_visible(Annotation, user)
-        annotation = one_of(readable, annotation_pk, user, PermissionTypes.COMMENT)
+        annotation = cls.one_of(readable, annotation_pk, user, PermissionTypes.COMMENT)
         if annotation is None:
             return ServiceResult.failure(_ANNOTATION_NOT_FOUND_MSG)
 
@@ -143,7 +140,7 @@ class UserFeedbackService(BaseService):
         created = user_feedback is None
         if user_feedback is None:
             user_feedback = UserFeedback(commented_annotation=annotation, creator=user)
-        elif not owns(user, user_feedback, PermissionTypes.UPDATE):
+        elif not cls.owns(user, user_feedback, PermissionTypes.UPDATE):
             return ServiceResult.failure(_ANNOTATION_NOT_FOUND_MSG)
         user_feedback.approved = approved
         user_feedback.rejected = rejected

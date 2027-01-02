@@ -672,7 +672,8 @@ class DeleteConversationCoverageTests(TestCase):
 
     def test_unexpected_error_returns_generic_failure(self):
         with patch(
-            "opencontractserver.conversations.services.conversation_service.can_remove",
+            "opencontractserver.conversations.services.conversation_service"
+            ".ConversationService.can_remove",
             side_effect=RuntimeError("boom"),
         ):
             result = _execute(
@@ -748,7 +749,8 @@ class DeleteMessageCoverageTests(TestCase):
 
     def test_unexpected_error_returns_generic_failure(self):
         with patch(
-            "opencontractserver.conversations.services.conversation_service.can_remove",
+            "opencontractserver.conversations.services.conversation_service"
+            ".ConversationService.can_remove",
             side_effect=RuntimeError("boom"),
         ):
             result = _execute(

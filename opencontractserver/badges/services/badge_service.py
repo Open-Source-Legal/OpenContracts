@@ -23,10 +23,8 @@ from django.db.models import QuerySet
 from opencontractserver.badges.criteria_registry import BadgeCriteriaRegistry
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.shared.services import BaseService
-from opencontractserver.shared.services.authorization import refused
 from opencontractserver.shared.services.authorization.ethical_walls import walled
 from opencontractserver.shared.services.authorization.other_rules import also_decides
-from opencontractserver.shared.services.authorization.roles import administers
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
 
@@ -75,7 +73,7 @@ class BadgeService(BaseService):
             corpus = cls.get_or_none(Corpus, corpus_pk, user, PermissionTypes.UPDATE)
             if corpus is None:
                 return ServiceResult.failure(cls.CORPUS_NOT_FOUND)
-        elif not administers(user, Badge, PermissionTypes.CREATE):
+        elif not cls.administers(user, Badge, PermissionTypes.CREATE):
             raise PermissionError("You must be a superuser to create global badges.")
         if error := cls._criteria_error(is_auto_awarded, criteria_config):
             return ServiceResult.failure(error)
@@ -142,7 +140,7 @@ class BadgeService(BaseService):
         if badge.badge_type == "CORPUS" and badge.corpus:
             crud = PermissionTypes.CRUD
             return not cls.require_permission(badge.corpus, user, crud)
-        return administers(user, badge, PermissionTypes.UPDATE)
+        return cls.administers(user, badge, PermissionTypes.UPDATE)
 
     @classmethod
     def award(
@@ -193,7 +191,7 @@ class BadgeService(BaseService):
             (user_badge, PermissionTypes.DELETE),
         ):
             if walled(user, row, action):
-                refused(user, row, action)
+                cls.refused(user, row, action)
                 return ServiceResult.failure(cls.AWARD_NOT_FOUND)
         user_badge.delete()
         return ServiceResult.success(None)

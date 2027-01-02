@@ -48,6 +48,9 @@ from opencontractserver.conversations.models import (
     ModerationAction,
     UserReputation,
 )
+from opencontractserver.conversations.services.conversation_service import (
+    ConversationService,
+)
 from opencontractserver.corpuses.models import (
     Artifact,
     Corpus,
@@ -77,7 +80,6 @@ from opencontractserver.research.models import ResearchReport
 from opencontractserver.shared.request_memo import deciding
 from opencontractserver.shared.services import authorization
 from opencontractserver.shared.services.authorization.actions import CRUD, VERBS, allows
-from opencontractserver.shared.services.authorization.discussions import can_moderate
 from opencontractserver.shared.services.authorization.explain import (
     OTHER_RULES,
     explain_access,
@@ -1021,7 +1023,7 @@ class AccountTests(PolicyCase):
             (self.superuser, site_admin),
             (self.owner, lambda user: is_creator(user, self.corpus)),
             (self.owner, lambda user: owned_rows(Corpus.objects.all(), user).exists()),
-            (self.owner, lambda user: can_moderate(thread, user)),
+            (self.owner, lambda user: ConversationService.can_moderate(thread, user)),
             (self.owner, lambda user: rows_by_own_rights(Corpus, user).exists()),
             (self.owner, lambda user: has_own_rights(user, self.corpus, P.READ)),
         ):
@@ -1106,10 +1108,12 @@ class ExplainAccessTests(PolicyCase):
         def besides(user, row):
             return " / ".join(explain_access(user, row, P.READ).besides)
 
-        replaces = "replace it (corpuses.py::can_replace_document)"
+        replaces = "replace it (documents/services/versions.py::can_replace_document)"
         self.assertIn(f"may {replaces}", besides(self.owner, copy))
         self.assertIn(f"may not {replaces}", besides(self.colleague, copy))
-        moderates = "moderate it (discussions.py::can_moderate)"
+        moderates = (
+            "moderate it (conversations/services/moderation_rules.py::can_moderate)"
+        )
         self.assertIn(f"may {moderates}", besides(self.colleague, thread))
         self.assertIn(f"may not {moderates}", besides(self.member, thread))
         self.assertIn("may write in it", besides(self.member, thread))

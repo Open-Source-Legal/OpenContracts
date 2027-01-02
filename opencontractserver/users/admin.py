@@ -20,12 +20,10 @@ from opencontractserver.shared.admin import (
     GuardedModelAdmin,
     SuperusersOnly,
 )
-from opencontractserver.shared.services.authorization.roles import (
-    may_do_more,
-    site_admin,
-)
+from opencontractserver.shared.services.authorization.roles import site_admin
 from opencontractserver.users.forms import UserChangeForm, UserCreationForm
 from opencontractserver.users.models import Assignment, UserExport, UserImport
+from opencontractserver.users.services.user_service import UserService
 
 User = get_user_model()
 
@@ -105,11 +103,11 @@ class UserAdmin(auth_admin.UserAdmin):
 
     def has_change_permission(self, request, obj=None):
         allowed = super().has_change_permission(request, obj)
-        return allowed and not (obj and may_do_more(obj, request.user))
+        return allowed and not (obj and UserService.may_do_more(obj, request.user))
 
     def has_delete_permission(self, request, obj=None):
         allowed = super().has_delete_permission(request, obj)
-        return allowed and not (obj and may_do_more(obj, request.user))
+        return allowed and not (obj and UserService.may_do_more(obj, request.user))
 
 
 @admin.register(UserImport)

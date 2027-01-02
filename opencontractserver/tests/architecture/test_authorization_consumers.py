@@ -20,7 +20,7 @@ BY_CREATOR = "Corpus by creator"
 
 # Fetched by id and checked in the lines that follow, by a rule that needs the
 # row. Take an entry out when the lookup goes. Do not add one: use
-# ``BaseService.get_or_none``, ``roles.owned_rows`` or a named policy.
+# ``BaseService.get_or_none``, ``owned_rows`` or a named policy.
 _GRAPHQL = "config/graphql"
 _AGENT_SOCKET = "config/websocket/consumers/unified_agent_conversation.py"
 CHECKED_AFTER_LOOKUP = {
@@ -104,7 +104,7 @@ CHECKED_FOR_THE_USER = {
     f"{_TASKS}/extract_orchestrator_tasks.py::run_extract": ["Extract by id"],
     f"{_TASKS}/fork_tasks.py::fork_corpus": ["Corpus by id"] * 2,
     # Of the same import. ``finalize_corpus_import_relationships`` asks again whether the
-    # importer may still add to the corpus (``imports.py::may_still_annotate``).
+    # importer may still add to the corpus (``import_destinations.py::may_still_annotate``).
     f"{_TASKS}/import_tasks_v2.py::_import_v2_relationships": ["Annotation by id"],
     # Counts what someone wrote, for a badge.
     f"{_TASKS}/badge_tasks.py::check_auto_badges": ["Corpus by id"],
@@ -278,15 +278,15 @@ CHECKED_BY_THE_SERVICE = {
     ],
     f"{_DOCUMENTS}/models.py::save": ["Document by creator"],
     f"{_DOCUMENTS}/document_service.py::change_creator": ["Document by creator"],
-    # Policies. They answer for these rows.
-    f"{_POLICIES}/annotations.py::count_attached": ["Corpus by id"],
-    f"{_POLICIES}/annotations.py::creation_parents": ["Document by id"],
-    f"{_POLICIES}/corpus_actions.py::claim_agent_job": [
+    # These answer for the rows, or for what hangs on one that the caller has checked.
+    f"{_ANNOTATIONS}/annotation_service.py::count_attached": ["Corpus by id"],
+    f"{_ANNOTATIONS}/annotation_service.py::creation_parents": ["Document by id"],
+    f"{_CORPUSES}/action_rules.py::claim_agent_job": [
         "CorpusActionExecution by creator"
     ],
-    f"{_POLICIES}/corpuses.py::document_record_error": ["Corpus by id"],
+    f"{_DOCUMENTS}/services/document_records.py::change_error": ["Corpus by id"],
+    f"{_CONVERSATIONS}/services/moderation_rules.py::reached": ["Conversation by id"],
     f"{_POLICIES}/discussions.py::lost_threads": ["Conversation by creator"],
-    f"{_POLICIES}/discussions.py::reached": ["Conversation by id"],
     # Counts what someone made: votes, uploads, running reports.
     f"{_CONVERSATIONS}/signals.py::update_user_reputation": ["ChatMessage by creator"],
     f"{_DOCUMENTS}/document_service.py::uploaded_by": ["Document by creator"],
@@ -371,6 +371,8 @@ READS_THE_FLAG = {
     "opencontractserver/shared/grant_cache.py",
     "config/graphql_auth0_auth/utils.py",
     "opencontractserver/users/checks.py",
+    # Compares two accounts.
+    "opencontractserver/users/services/user_service.py",
     "opencontractserver/worker_uploads/models.py",
     "opencontractserver/analyzer/utils.py",
     "opencontractserver/annotations/label_set_seeds.py",
@@ -444,7 +446,7 @@ def test_guard_leaves_comparisons_of_rows_alone(source):
 
 
 BY_POLICY = (
-    "Fetch the row with BaseService.get_or_none, or with roles.owned_rows if it stays "
+    "Fetch the row with BaseService.get_or_none, or with owned_rows if it stays "
     "with its author"
 )
 for_a_user = partial(lookups_without_policy, for_a_user=True)

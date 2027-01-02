@@ -33,12 +33,11 @@ from opencontractserver.constants.corpus_forking import FORK_TITLE_PREFIX
 from opencontractserver.constants.discovery import MAX_AMBIGUOUS_CORPUSES_LISTED
 from opencontractserver.corpuses.services.visibility import CorpusVisibilityService
 from opencontractserver.shared.db_utils import hold_row
-from opencontractserver.shared.services.authorization import opened, refused
 from opencontractserver.shared.services.authorization.ethical_walls import walled
 from opencontractserver.shared.services.authorization.other_rules import also_decides
-from opencontractserver.shared.services.authorization.roles import is_creator, owns
-from opencontractserver.shared.services.authorization.standard import (
-    is_locked_by_other,
+from opencontractserver.shared.services.authorization.roles import (
+    is_creator,
+    site_admin,
 )
 from opencontractserver.shared.services.authorization.wall_cover import copy_walls
 from opencontractserver.shared.services.base import BaseService
@@ -130,7 +129,7 @@ class CorpusService(BaseService):
             )[: MAX_AMBIGUOUS_CORPUSES_LISTED + 1]
         )
         if not found:
-            cls.none_of(Corpus.objects.filter(**meant), user)
+            cls.not_found(user, Corpus.objects.filter(**meant))
             raise Corpus.DoesNotExist("Corpus matching query does not exist.")
         if len(found) > 1 and not is_creator(user, found[0]):
             raise Corpus.MultipleObjectsReturned(
@@ -145,7 +144,7 @@ class CorpusService(BaseService):
                     limit=MAX_AMBIGUOUS_CORPUSES_LISTED,
                 )
             )
-        opened(user, Corpus, found[0].pk)
+        cls.opened(user, Corpus, found[0].pk)
         return found[0]
 
     @classmethod
@@ -160,7 +159,7 @@ class CorpusService(BaseService):
         A wall or a legal hold stops the creator too.
         """
         change = PermissionTypes.UPDATE
-        return owns(user, corpus, change) and not cls.require_permission(
+        return cls.owns(user, corpus, change) and not cls.require_permission(
             corpus, user, change
         )
 
@@ -370,6 +369,19 @@ class CorpusService(BaseService):
             return ServiceResult.failure(cls.NOT_YOURS_TO_DELETE)
         return cls.delete_corpus(user, corpus)
 
+    @staticmethod
+    def can_view_moderators(user, corpus):
+        """Assignment grants access to the directory, even with no action powers."""
+        return bool(
+            getattr(user, "is_authenticated", False)
+            and (
+                site_admin(user)
+                or is_creator(user, corpus)
+                or corpus.moderators.filter(user=user).exists()
+            )
+            and not walled(user, corpus, PermissionTypes.READ)
+        )
+
     @classmethod
     def deletion_error(cls, user: User, corpus: Corpus) -> str:
         """Why ``user`` may not delete a corpus that they can read, or ``""``."""
@@ -383,7 +395,7 @@ class CorpusService(BaseService):
         # User-lock check: the lock holder (or a superuser, via the
         # ``require_permission`` gate below) may proceed even on a
         # backend-held lock so users can abandon stalled corpora.
-        if is_locked_by_other(user, corpus):
+        if cls.is_locked_by_other(user, corpus):
             return "Specified object is locked by another user. Cannot be deleted."
 
         error = cls.require_permission(
@@ -395,7 +407,7 @@ class CorpusService(BaseService):
         memory = corpus.memory_document
         if not error and memory is not None:
             if walled(user, memory, PermissionTypes.DELETE):
-                refused(user, memory, PermissionTypes.DELETE)
+                cls.refused(user, memory, PermissionTypes.DELETE)
                 error = "The shared memory of this corpus has to be kept."
         return error
 
@@ -510,12 +522,8 @@ class CorpusService(BaseService):
         if not is_public:
             return ServiceResult.success("Corpus is already private")
 
-        from opencontractserver.shared.services.authorization.corpuses import (
-            check_publication,
-        )
-
         try:
-            check_publication(corpus)
+            CorpusVisibilityService.check_publication(corpus)
         except ValidationError as conflict:
             return ServiceResult.failure(str(conflict.message))
 
@@ -871,4 +879,10 @@ also_decides(
     "corpuses/services/corpus_service.py::deletion_error",
     lambda user, corpus: CorpusService.user_has(corpus, user, PermissionTypes.READ)
     and not CorpusService.deletion_error(user, corpus),
+)
+also_decides(
+    "corpuses.Corpus",
+    "see its moderators",
+    "corpuses/services/corpus_service.py::can_view_moderators",
+    CorpusService.can_view_moderators,
 )

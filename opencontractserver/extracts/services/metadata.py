@@ -8,16 +8,13 @@ from typing import Any
 from django.db.models import QuerySet
 from django.utils import timezone
 
+from opencontractserver.documents.services.document_records import DocumentRecordService
 from opencontractserver.extracts.models import Column, Datacell, Fieldset
 from opencontractserver.shared.services import BaseService
-from opencontractserver.shared.services.authorization import went_without
 from opencontractserver.shared.services.authorization.annotation_rights import (
     view_rights,
 )
-from opencontractserver.shared.services.authorization.corpuses import (
-    covered_documents,
-    document_record_error,
-)
+from opencontractserver.shared.services.authorization.corpuses import covered_documents
 from opencontractserver.shared.services.authorization.ethical_walls import (
     fence,
     walled_rows,
@@ -518,11 +515,11 @@ class MetadataService(BaseService):
         """Whether ``user`` may set or delete a document's metadata, and if not why.
 
         ``permission_type`` is "UPDATE" or "DELETE", and ``column_id`` the field it is
-        about. The rule is ``corpuses.py::document_record_error``.
+        about. The rule is ``document_records.py::change_error``.
         """
         hidden = walled_rows(Column, user).filter(pk=column_id).exists()
         records = cls.values(document_id=document_id, column_id=column_id)
-        error = document_record_error(
+        error = DocumentRecordService.change_error(
             user,
             corpus_id,
             document_id,
@@ -530,7 +527,7 @@ class MetadataService(BaseService):
             None if hidden else records,
         )
         if hidden and not error:
-            went_without(user, Column, [column_id])
+            cls.went_without(user, Column, [column_id])
             error = NO_SUCH_FIELD
         return not error, error
 

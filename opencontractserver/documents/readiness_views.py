@@ -14,7 +14,6 @@ from opencontractserver.documents.readiness import (
     assess_documents,
     request_repair,
 )
-from opencontractserver.shared.services.authorization import not_found, opened
 from opencontractserver.shared.services.authorization.corpuses import covered_paths
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
@@ -56,8 +55,8 @@ class DocumentReadinessView(APIView):
         if corpus_id is not None:
             path = paths.filter(corpus_id=corpus_id).first()
             if path is None:
-                not_found(request.user, Document, document.pk)
-                not_found(request.user, Corpus, corpus_id)
+                BaseService.not_found(request.user, Document, document.pk)
+                BaseService.not_found(request.user, Corpus, corpus_id)
                 raise NotFound()
             return path.corpus
         # Prefer the newest path if the document has multiple aliases.
@@ -80,9 +79,9 @@ class DocumentReadinessView(APIView):
         corpus = self._corpus(request, document, corpus_id)
         if corpus:
             require_access(request, corpus, PermissionTypes.READ)
-        opened(request.user, Document, document.pk)
+        BaseService.opened(request.user, Document, document.pk)
         if corpus_id is not None:
-            opened(request.user, Corpus, corpus.pk)
+            BaseService.opened(request.user, Corpus, corpus.pk)
         return document, corpus
 
     def get(self, request, document_id):

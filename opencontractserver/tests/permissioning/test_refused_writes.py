@@ -36,6 +36,7 @@ from config.websocket.consumers.unified_agent_conversation import (
 )
 from opencontractserver.analyzer.models import Analysis, Analyzer, GremlinEngine
 from opencontractserver.annotations.models import Annotation, AnnotationLabel, Note
+from opencontractserver.annotations.services.annotation_service import AnnotationService
 from opencontractserver.annotations.services.label_service import LabelService
 from opencontractserver.constants.permissioning import (
     MAX_REFUSALS_AT_ONCE,
@@ -66,9 +67,6 @@ from opencontractserver.extracts.services.extract_service import ExtractService
 from opencontractserver.llms.tools.moderation_tools import delete_message
 from opencontractserver.shared.refusals import Refusals, stored_afterwards
 from opencontractserver.shared.services.authorization import refused
-from opencontractserver.shared.services.authorization.annotations import (
-    creation_parents,
-)
 from opencontractserver.shared.services.authorization.roles import own_row
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tasks.permissioning_tasks import make_corpus_public_task
@@ -858,7 +856,9 @@ class FiltersTests(RefusalCase):
         refusals = Refusals()
         with refusals.collecting():
             for corpus in (self.corpus, own):
-                parents = creation_parents(self.reader, corpus.pk, self.document.pk)
+                parents = AnnotationService.creation_parents(
+                    self.reader, corpus.pk, self.document.pk
+                )
                 self.assertIsNone(parents)
         refusals.store()
         self.assertEqual(
@@ -878,7 +878,9 @@ class FiltersTests(RefusalCase):
         self.assertEqual(self.refused(delete, by=self.owner, id=message_id), [])
 
         loose = Document.objects.create(title="Loose", creator=self.owner)
-        self.assertIsNone(creation_parents(self.owner, self.corpus.pk, loose.pk))
+        self.assertIsNone(
+            AnnotationService.creation_parents(self.owner, self.corpus.pk, loose.pk)
+        )
         self.assertEqual(self.refusals(), [])
 
         metadata = Fieldset.objects.create(

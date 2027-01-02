@@ -18,7 +18,11 @@ from __future__ import annotations
 
 import ast
 import re
+from collections import defaultdict
+from collections.abc import Collection, Iterator, Mapping
+from functools import lru_cache
 from pathlib import Path
+from types import MappingProxyType
 
 from opencontractserver.constants.tools import TOOL_ACTOR_IDENTITY_PARAMS
 
@@ -624,32 +628,61 @@ def unseen_lookups(source: str):
 _DECISIONS: frozenset[str] = frozenset(
     {
         "allowed",
+        "by_own_rights",
+        "checked",
+        "corpus_to_run_in",
+        "creation_parents",
         "filter_retrievable",
         "filter_visible",
         "filter_visible_qs",
         "find",
+        "for_upload",
         "get_all_or_none",
+        "get_by_address",
+        "get_for_user",
+        "get_message_for_edit",
         "get_or_none",
+        "has_own_rights",
         "has_perm",
         "has_perms",
+        "is_checked",
+        "is_locked_by_other",
         "is_readable",
         "is_staff",
         "is_superuser",
-        "none_of",
+        "not_found",
+        "one_of",
+        "opened",
+        "own_row",
+        "owned_rows",
+        "owns",
+        "place_for",
+        "published",
+        "refused",
         "require_all_deletable",
         "require_deletable",
         "require_permission",
         "retrieval_documents",
         "rights",
+        "rights_by_name",
+        "schema_for",
+        "shared_beyond",
+        "shared_with",
+        "still_allowed",
+        "unwalled",
         "user_can",
         "user_has",
+        "user_has_permission",
+        "valid_endpoints",
         "visible_to_user",
+        "went_without",
     }
 )
-# So is asking a rule of a service, which is called something like these.
+# So is asking a rule of a service, which is called something like these, or looking up
+# what one of its methods is to change.
 _A_RULE = re.compile(
-    r"^(can|may|check|editable|readable|runnable|startable|administers)(_|$)"
-    r"|(able|_error|_to_change)$"
+    r"^(editable|readable|runnable|startable|administers)(_|$)|(^|_)(can|may|check)(_|$)"
+    r"|^require_|^get_\w+_by_\w+$|(able|_error|_to_change)$"
 )
 _PACKAGE = "opencontractserver.shared.services.authorization"
 
@@ -691,10 +724,98 @@ def access_decisions(source: str):
 
 
 def _decides(name: str) -> bool:
-    return name in _DECISIONS or _A_RULE.search(name) is not None
+    return name in _DECISIONS | _rules() or _A_RULE.search(name) is not None
 
 
-_NOT_FOUND: frozenset[str] = frozenset({"not_found", "note_not_found", "none_of"})
+@lru_cache(maxsize=None)
+def _rules() -> frozenset[str]:
+    """The public methods in the modules that hold the rules of an app."""
+    root = GRAPHQL_DIR.parents[1] / "opencontractserver"
+    return frozenset(
+        method.name
+        for pattern in ("*_rules.py", "import_destinations.py")
+        for path in root.glob(f"*/services/{pattern}")
+        for each in ast.parse(path.read_text(encoding="utf-8")).body
+        if isinstance(each, ast.ClassDef)
+        for method in each.body
+        if isinstance(method, ast.FunctionDef) and not method.name.startswith("_")
+    )
+
+
+def _imports_from(tree: ast.Module, package: str) -> Iterator[tuple[str, str]]:
+    """``(full name, local name)`` for each ``from … import …`` of a module in ``package``."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            above = package.split(".")[: len(package.split(".")) + 1 - node.level]
+            start = ".".join(above) if node.level else ""
+            origin = ".".join(filter(None, (start, node.module)))
+            for alias in node.names:
+                yield f"{origin}.{alias.name}", alias.asname or alias.name
+
+
+def authorization_imports(source: str, package: str = "") -> dict[str, str]:
+    """What a module in ``package`` has from the authorization package, by its name there.
+    Others can import it from that module as well."""
+    return {
+        local: name
+        for name, local in _imports_from(ast.parse(source), package)
+        if name.startswith(f"{_PACKAGE}.")
+    }
+
+
+def authorization_names(
+    source: str,
+    modules: Collection[str],
+    package: str = "",
+    passed_on: Mapping[str, str] = MappingProxyType({}),
+) -> Iterator[str]:
+    """What ``source`` uses of the authorization package, as ``module.name``.
+
+    ``modules`` are the modules of the package. Its own functions are in ``__init__``. A
+    module that is imported and never used is there by itself. ``package`` is the one that
+    ``source`` is in, for relative imports. ``passed_on`` has the full names under which
+    other modules offer something of the package, and what it is.
+    """
+    tree = ast.parse(source)
+    # Local names of the package, of its modules and of the packages that it is in.
+    # Two functions may import different things under one name.
+    leads: dict[str, set[str]] = defaultdict(set)
+    loaded = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                loaded.add(alias.name)
+                top = alias.name.partition(".")[0]
+                if alias.asname or top == _PACKAGE.partition(".")[0]:
+                    leads[alias.asname or top].add(alias.name if alias.asname else top)
+    for name, local in _imports_from(tree, package):
+        name = passed_on.get(name, name)
+        inside = name.removeprefix(f"{_PACKAGE}.")
+        if inside != name and inside not in modules:
+            yield inside if "." in inside else f"__init__.{inside}"
+        else:
+            leads[local].add(name)
+            loaded.add(name)
+    used: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute):
+            local, _, rest = ast.unparse(node.value).partition(".")
+            for lead in leads.get(local, ()):
+                path = ".".join(filter(None, (lead, rest, node.attr)))
+                if not path.startswith(f"{_PACKAGE}.") and path not in passed_on:
+                    continue
+                used |= {path.rpartition(".")[0], _PACKAGE}
+                inside = passed_on.get(path, path).removeprefix(f"{_PACKAGE}.")
+                if inside.count(".") == 1:
+                    yield inside
+                elif "." not in inside and inside not in modules:
+                    yield f"__init__.{inside}"
+    for name in loaded - used:
+        if name.startswith(_PACKAGE):
+            yield name.rpartition(".")[2]
+
+
+_NOT_FOUND: frozenset[str] = frozenset({"not_found", "note_not_found"})
 
 
 def one_sided_lookups(source: str):

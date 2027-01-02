@@ -37,7 +37,10 @@ _ASKS_WHO = {
     "site_admin",
 }
 
+_ACTIONS = "corpuses/services/action_rules.py"
 _ANALYSES = "analyzer/services/analysis_lifecycle_service.py"
+_LABELS = "annotations/services/label_rules.py"
+_MODERATION = "conversations/services/moderation_rules.py"
 _THREADS = "conversations/services/conversation_service.py"
 
 _ADMINISTRATORS = "For site administrators, whichever row it is."
@@ -55,30 +58,35 @@ PART_OF_ANOTHER = {
     "__init__.py::may": "The policy of the model.",
     "annotation_rights.py::can": "The policy of annotations and relationships.",
     "annotations.py::_readable": _CONDITION,
-    "corpus_actions.py::_may_start": "A part of can_start.",
-    "corpus_actions.py::can_use_resource": "What an action may use. Takes its corpus.",
-    "corpuses.py::can_access_folder": "The policy of a folder.",
     "deletion.py::column_reaches_beyond": "A part of delete_column.",
-    "discussions.py::can_undo": "Takes the conversation, and how to take it back.",
-    "imports.py::may_still_annotate": "import_destinations, for a job.",
-    "labels.py::can_ensure_label": "can_use_label for a label by its name.",
-    "labels.py::can_show": "Takes a corpus and a label set.",
-    "labels.py::can_use_label": "For whoever adds something to a corpus.",
     "labels.py::label_reaches_beyond": "A part of require_change.",
     "links.py::_missing_or_readable": _CONDITION,
     "links.py::_readable": _CONDITION,
     "links.py::_source_is_readable": _CONDITION,
     "lookups.py::is_readable": _ASKS_THE_POLICY,
-    "mentions.py::_writable": _CONDITION,
     "notes.py::can_read_note": "READ in the policy of a note.",
     "policies.py::can": "The policy of the model.",
     "retrieval.py::retrievable": _CONDITION,
-    "roles.py::may_do_more": "Compares two accounts.",
     "standard.py::shared_beyond": "Says who reads along, and not who may.",
     # In the services.
+    f"{_LABELS}::can_ensure_label": "can_use_label for a label by its name.",
+    f"{_LABELS}::can_show": "Takes a corpus and a label set.",
+    f"{_LABELS}::can_use_label": "For whoever adds something to a corpus.",
+    "conversations/services/mentions.py::_writable": _CONDITION,
+    f"{_MODERATION}::_moderates_context": "A part of can_moderate.",
+    f"{_MODERATION}::_started": "A part of can_moderate.",
+    f"{_MODERATION}::can_undo": "Takes the conversation, and how to take it back.",
+    f"{_MODERATION}::moderation_history": "Lists what one moderates, or all of it for "
+    "site administrators.",
+    f"{_ACTIONS}::_may_start": "A part of can_start.",
+    f"{_ACTIONS}::can_use_resource": "What an action may use. Takes its corpus.",
+    f"{_ACTIONS}::claim_agent_job": "can_start or configuration_allowed, for a job.",
+    f"{_ACTIONS}::configuration_allowed": "A part of can_start, about the installer.",
+    "corpuses/services/folder_rules.py::can_access_folder": "The policy of a folder.",
+    "corpuses/services/import_destinations.py::may_still_annotate": "destinations, for a "
+    "job.",
+    "users/services/user_service.py::may_do_more": "Compares two accounts.",
     "agents/services/agent_configuration_service.py::create_agent": _ADMINISTRATORS,
-    "agents/services/corpus_memory_service.py::can_edit_shared": "can_change_memory.",
-    "agents/services/corpus_memory_service.py::can_read_shared": "can_read_memory.",
     f"{_ANALYSES}::_may_change": "runnable_corpus, for a run that has begun.",
     f"{_ANALYSES}::_may_store_results": "The same for what the run has found.",
     f"{_ANALYSES}::_runs_as_admin": "A part of runnable_corpus.",
@@ -105,7 +113,7 @@ PART_OF_ANOTHER = {
     "corpuses/services/corpus_actions.py::_setup_error": _INPUT,
     "corpuses/services/corpus_actions.py::create_action": "CRUD in the policy of the "
     "corpus, and site administrators for an action of all corpuses.",
-    "corpuses/services/corpus_actions.py::runs_by_hand": _ADMINISTRATORS,
+    "corpuses/services/corpus_actions.py::run_action": _ADMINISTRATORS,
     "corpuses/services/corpus_category_service.py::_category_to_change": _ADMINISTRATORS,
     "corpuses/services/corpus_category_service.py::create_category": _ADMINISTRATORS,
     "corpuses/services/corpus_category_service.py::update_category": _ADMINISTRATORS,

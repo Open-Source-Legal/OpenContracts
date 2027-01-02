@@ -21,7 +21,6 @@ from django.db import IntegrityError, transaction
 from django.db.models import Q
 
 from opencontractserver.shared.access_events import record_publication
-from opencontractserver.shared.services.authorization import went_without
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
@@ -78,7 +77,7 @@ class CorpusGroupService(BaseService):
             meant = Q(slug=ref_str)
         group = visible.filter(meant).order_by("pk").first()
         if group is None:
-            cls.none_of(CorpusGroup.objects.filter(meant), user)
+            cls.not_found(user, CorpusGroup.objects.filter(meant))
         return group
 
     @classmethod
@@ -134,7 +133,7 @@ class CorpusGroupService(BaseService):
         )
         missing = {str(pk) for pk in corpus_pks} - {str(c.pk) for c in corpora}
         if missing:
-            went_without(user, Corpus, missing)
+            cls.went_without(user, Corpus, missing)
             return ServiceResult.failure(
                 f"Corpora not found: {', '.join(sorted(missing))}"
             )
@@ -234,6 +233,24 @@ class CorpusGroupService(BaseService):
             )
         cls.log_action("Created", group, user)
         return ServiceResult.success(group)
+
+    @classmethod
+    def update_group_by_id(
+        cls, user: Any, group_pk: Any, **changes: Any
+    ) -> ServiceResult[CorpusGroup]:
+        """``update_group`` for a group that ``user`` can see."""
+        group = cls.get_group_by_id(user, group_pk)
+        if group is None:
+            return ServiceResult.failure(GROUP_NOT_FOUND_MESSAGE)
+        return cls.update_group(user, group, **changes)
+
+    @classmethod
+    def delete_group_by_id(cls, user: Any, group_pk: Any) -> ServiceResult[None]:
+        """``delete_group`` for a group that ``user`` can see."""
+        group = cls.get_group_by_id(user, group_pk)
+        if group is None:
+            return ServiceResult.failure(GROUP_NOT_FOUND_MESSAGE)
+        return cls.delete_group(user, group)
 
     @classmethod
     def update_group(

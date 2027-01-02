@@ -198,7 +198,8 @@ class RuleTests(TestCase):
         )
         for model in (Annotation, Note):
             costs = []
-            for rows in (model.objects.all()[:2], model.objects.all()):
+            in_order = model.objects.order_by("pk")
+            for rows in (in_order[:2], in_order):
                 with (
                     answering(SimpleNamespace()),
                     CaptureQueriesContext(connection) as queries,

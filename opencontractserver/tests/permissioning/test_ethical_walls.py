@@ -40,6 +40,7 @@ from opencontractserver.conversations.models import (
     Conversation,
     ConversationTypeChoices,
 )
+from opencontractserver.conversations.services.mentions import MentionService
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.documents.models import Document, DocumentRelationship
@@ -58,10 +59,6 @@ from opencontractserver.shared.request_memo import answering, current_scope
 from opencontractserver.shared.services.authorization import ethical_walls
 from opencontractserver.shared.services.authorization.annotations import document_rows
 from opencontractserver.shared.services.authorization.corpuses import readable_paths
-from opencontractserver.shared.services.authorization.mentions import (
-    mentionable_corpuses,
-    mentionable_documents,
-)
 from opencontractserver.shared.services.authorization.standard import by_own_rights
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tests import embedding_fixtures
@@ -199,11 +196,11 @@ class ScreenTests(EthicalWallCase):
                 )
 
     def test_mention_search_does_not_reveal_walled_matters(self):
-        self.assertNotIn(self.matter, mentionable_corpuses(self.conflicted))
-        self.assertNotIn(self.document, mentionable_documents(self.conflicted))
-        self.assertIn(self.matter, mentionable_corpuses(self.colleague))
-        self.assertIn(self.document, mentionable_documents(self.colleague))
-        self.assertIn(self.other_matter, mentionable_corpuses(self.conflicted))
+        self.assertNotIn(self.matter, MentionService.corpuses(self.conflicted))
+        self.assertNotIn(self.document, MentionService.documents(self.conflicted))
+        self.assertIn(self.matter, MentionService.corpuses(self.colleague))
+        self.assertIn(self.document, MentionService.documents(self.colleague))
+        self.assertIn(self.other_matter, MentionService.corpuses(self.conflicted))
 
     def test_search_cannot_retrieve_from_a_walled_matter(self):
         """Retrieval scope (what a search may hand back as text) honours walls."""
@@ -668,7 +665,7 @@ class EnforcementSwitchTests(EthicalWallCase):
     def test_what_can_be_mentioned_is_looked_up_without_walls_too(self):
         def queries(user) -> list[str]:
             with answering(RequestFactory().get("/")):
-                lists = (mentionable_corpuses(user), mentionable_documents(user))
+                lists = (MentionService.corpuses(user), MentionService.documents(user))
                 return [str(rows.query) for rows in lists]
 
         plain = queries(self.colleague)

@@ -45,8 +45,10 @@ from config.graphql.core.relay import (
 )
 from config.graphql.core.scalars import JSONString
 from opencontractserver.badges.models import Badge, UserBadge
+from opencontractserver.conversations.services.conversation_service import (
+    ConversationService,
+)
 from opencontractserver.notifications.models import Notification
-from opencontractserver.shared.services.authorization.discussions import reached
 
 # What ``data`` repeats, by the field that leads to where it is from.
 _QUOTED_IN_NOTIFICATIONS = (
@@ -84,7 +86,9 @@ def _knows_the_thread(root, info) -> bool:
             for row in notifications
             if isinstance(row.data, dict) and "reason" in row.data
         }
-        known = reached(info.context.user, set(threads.values()) - {None})
+        known = ConversationService.reached(
+            info.context.user, set(threads.values()) - {None}
+        )
         return {pk: thread is None or thread in known for pk, thread in threads.items()}
 
     return answer_for_page(root, info, "threads of moderation", load)
