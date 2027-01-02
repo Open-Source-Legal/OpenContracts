@@ -18,8 +18,9 @@ from __future__ import annotations
 
 import ast
 import re
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Iterator, Mapping
 from pathlib import Path
+from types import MappingProxyType
 
 from opencontractserver.constants.tools import TOOL_ACTOR_IDENTITY_PARAMS
 
@@ -712,14 +713,39 @@ def _decides(name: str) -> bool:
     return name in _DECISIONS or _A_RULE.search(name) is not None
 
 
+def _imports_from(tree: ast.Module, package: str) -> Iterator[tuple[str, str]]:
+    """``(full name, local name)`` for each ``from … import …`` of a module in ``package``."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            above = package.split(".")[: len(package.split(".")) + 1 - node.level]
+            start = ".".join(above) if node.level else ""
+            origin = ".".join(filter(None, (start, node.module)))
+            for alias in node.names:
+                yield f"{origin}.{alias.name}", alias.asname or alias.name
+
+
+def authorization_imports(source: str, package: str = "") -> dict[str, str]:
+    """What a module in ``package`` has from the authorization package, by its name there.
+    Others can import it from that module as well."""
+    return {
+        local: name
+        for name, local in _imports_from(ast.parse(source), package)
+        if name.startswith(f"{_PACKAGE}.")
+    }
+
+
 def authorization_names(
-    source: str, modules: Collection[str], package: str = ""
+    source: str,
+    modules: Collection[str],
+    package: str = "",
+    passed_on: Mapping[str, str] = MappingProxyType({}),
 ) -> Iterator[str]:
     """What ``source`` uses of the authorization package, as ``module.name``.
 
     ``modules`` are the modules of the package. Its own functions are in ``__init__``. A
     module that is imported and never used is there by itself. ``package`` is the one that
-    ``source`` is in, for relative imports.
+    ``source`` is in, for relative imports. ``passed_on`` has the full names under which
+    other modules offer something of the package, and what it is.
     """
     tree = ast.parse(source)
     # Local names of the package, of its modules and of the packages that it is in.
@@ -727,32 +753,28 @@ def authorization_names(
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                if alias.asname:
-                    leads[alias.asname] = alias.name
-                elif alias.name.startswith(_PACKAGE):
-                    leads[alias.name.partition(".")[0]] = alias.name.partition(".")[0]
-        elif isinstance(node, ast.ImportFrom):
-            above = package.split(".")[: len(package.split(".")) + 1 - node.level]
-            start = ".".join(above) if node.level else ""
-            origin = ".".join(filter(None, (start, node.module)))
-            for alias in node.names:
-                name = f"{origin}.{alias.name}"
-                inside = name.removeprefix(f"{_PACKAGE}.")
-                if inside != name and inside not in modules:
-                    yield inside if "." in inside else f"__init__.{inside}"
-                else:
-                    leads[alias.asname or alias.name] = name
+                top = alias.name.partition(".")[0]
+                if alias.asname or top == _PACKAGE.partition(".")[0]:
+                    leads[alias.asname or top] = alias.name if alias.asname else top
+    for name, local in _imports_from(tree, package):
+        name = passed_on.get(name, name)
+        inside = name.removeprefix(f"{_PACKAGE}.")
+        if inside != name and inside not in modules:
+            yield inside if "." in inside else f"__init__.{inside}"
+        else:
+            leads[local] = name
     used = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute):
             local, _, rest = ast.unparse(node.value).partition(".")
-            path = ".".join(filter(None, (leads.get(local, ""), rest)))
-            if path == _PACKAGE and node.attr not in modules:
+            path = ".".join(filter(None, (leads.get(local, ""), rest, node.attr)))
+            inside = passed_on.get(path, path).removeprefix(f"{_PACKAGE}.")
+            if path.startswith(f"{_PACKAGE}.") or path in passed_on:
                 used.add(local)
-                yield f"__init__.{node.attr}"
-            elif path.rpartition(".")[0] == _PACKAGE:
-                used.add(local)
-                yield f"{path.rpartition('.')[2]}.{node.attr}"
+                if inside.count(".") == 1:
+                    yield inside
+                elif "." not in inside and inside not in modules:
+                    yield f"__init__.{inside}"
     for local, name in leads.items():
         if name.startswith(_PACKAGE) and local not in used:
             yield name.rpartition(".")[2]

@@ -19,7 +19,11 @@ from opencontractserver.shared.services.authorization.discussions import (
     lost_threads,
     walled_off,
 )
-from opencontractserver.shared.services.authorization.ethical_walls import walled
+from opencontractserver.shared.services.authorization.ethical_walls import (
+    fence,
+    scope_fence,
+    walled,
+)
 from opencontractserver.shared.services.authorization.other_rules import also_decides
 from opencontractserver.shared.services.authorization.roles import (
     is_creator,
@@ -199,8 +203,19 @@ class ModerationRules(BaseService):
 
     @classmethod
     def moderation_history(cls, rows, user):
-        """What was done in the threads of a corpus, for everybody who moderates there."""
-        rows = cls.allowed(rows, user, PermissionTypes.READ)
+        """What was done in the threads of a corpus, for everybody who moderates there.
+
+        That is less than the policy shows, so only the walls are asked besides.
+        """
+        rows = rows.filter(
+            scope_fence(
+                user,
+                corpus="conversation__chat_with_corpus",
+                document="conversation__chat_with_document",
+                conversation="conversation",
+            ),
+            fence(rows.model, user),
+        )
         if site_admin(user):
             return rows
         appointed = CorpusModerator.objects.filter(user=user).values("corpus_id")

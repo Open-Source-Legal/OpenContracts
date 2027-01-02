@@ -11,12 +11,14 @@ import pytest
 
 from opencontractserver.shared.architecture_audit import (
     GRAPHQL_DIR,
+    authorization_imports,
     authorization_names,
     iter_production_modules,
 )
 
 ROOT = GRAPHQL_DIR.parents[1]
 PACKAGE = ROOT / "opencontractserver/shared/services/authorization"
+SERVICES = "opencontractserver.shared.services"
 MOST_NAMES = 40
 
 # What the package stands behind: ``BaseService``, ``visible_to_user`` and ``user_can``, the
@@ -85,15 +87,24 @@ OPEN = {
 def _imported() -> dict[str, set[str]]:
     """Each name, and the modules outside the package that use it."""
     modules = {path.stem for path in PACKAGE.glob("*.py")}
+    outside = [path for path in iter_production_modules() if PACKAGE not in path.parents]
+    sources = {
+        path.relative_to(ROOT): path.read_text(encoding="utf-8") for path in outside
+    }
+    passed_on = {
+        f"{'.'.join(path.with_suffix('').parts).removesuffix('.__init__')}.{local}": name
+        for path, source in sources.items()
+        for local, name in authorization_imports(
+            source, ".".join(path.parent.parts)
+        ).items()
+    }
+    assert f"{SERVICES}.base.may" in passed_on
     found: dict[str, set[str]] = {}
-    for path in iter_production_modules():
-        where = path.relative_to(ROOT).as_posix()
-        if PACKAGE in path.parents or where in DOORS:
-            continue
-        source = path.read_text(encoding="utf-8")
-        package = ".".join(path.relative_to(ROOT).parent.parts)
-        for name in authorization_names(source, modules, package):
-            found.setdefault(name, set()).add(where)
+    for path, source in sources.items():
+        if path.as_posix() not in DOORS:
+            package = ".".join(path.parent.parts)
+            for name in authorization_names(source, modules, package, passed_on):
+                found.setdefault(name, set()).add(path.as_posix())
     return found
 
 
@@ -136,12 +147,27 @@ def test_the_doors_are_there():
             "services.authorization.may(u, d)",
             {"__init__.may"},
         ),
+        # Something that ``base.py`` has from there.
+        ("from {s}.base import BaseService, may", {"__init__.may"}),
+        ("from .base import owns as mine", {"roles.owns"}),
+        ("from {s} import base\nbase.owns(u, d)", {"roles.owns"}),
         ("from {s} import BaseService", set()),
         ("from .base import BaseService\nBaseService.owns(u, d)", set()),
     ],
 )
 def test_it_sees_each_way_to_import(source, expected):
-    services = "opencontractserver.shared.services"
-    source = source.format(p=f"{services}.authorization", s=services)
-    names = authorization_names(source, {"corpuses", "roles"}, services)
+    base = "from .authorization import may\nfrom {p}.roles import owns"
+    package = f"{SERVICES}.authorization"
+    passed_on = {
+        f"{SERVICES}.base.{local}": name
+        for local, name in authorization_imports(
+            base.format(p=package), SERVICES
+        ).items()
+    }
+    names = authorization_names(
+        source.format(p=package, s=SERVICES),
+        {"corpuses", "roles"},
+        SERVICES,
+        passed_on,
+    )
     assert set(names) == expected
