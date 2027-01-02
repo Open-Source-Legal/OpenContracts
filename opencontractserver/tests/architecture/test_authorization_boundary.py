@@ -87,7 +87,9 @@ OPEN = {
 def _imported() -> dict[str, set[str]]:
     """Each name, and the modules outside the package that use it."""
     modules = {path.stem for path in PACKAGE.glob("*.py")}
-    outside = [path for path in iter_production_modules() if PACKAGE not in path.parents]
+    outside = [
+        path for path in iter_production_modules() if PACKAGE not in path.parents
+    ]
     sources = {
         path.relative_to(ROOT): path.read_text(encoding="utf-8") for path in outside
     }
