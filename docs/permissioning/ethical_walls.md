@@ -131,9 +131,9 @@ be restored.
 every model and every action. Two functions decide what creators, grants and the public flag
 give, and both consult walls too, because rules ask them about parents:
 
-- `shared/services/authorization/standard.py::authorized` builds the queryset
+- `shared/services/authorization/standard.py::by_own_rights` builds the queryset
   predicate behind `Model.objects.visible_to_user(user)`.
-- `shared/services/authorization/standard.py::holds` answers
+- `shared/services/authorization/standard.py::has_own_rights` answers
   `obj.user_can(user, permission)`.
 
 A rule that lets someone in for any other reason applies the walls around what the row belongs
@@ -141,7 +141,7 @@ to:
 
 | The rule says | Use |
 | --- | --- |
-| "The document is in a corpus they can read" | `corpuses.py::covered_paths`, or `covered_by_row_corpus` as a condition on a row. Never `active_paths`, which only says that the document is there. |
+| "The document is in a corpus they can read" | `corpuses.py::covered_paths`, with `on_one_of` as a condition on a row. Never `active_paths`, which only says that the document is there. |
 | "They wrote it", "they moderate it" | `ethical_walls.py::scope_fence(user, corpus=..., document=...)`, a `Q` that drops rows whose corpus or document is walled off. `scope_walled` asks the same about one row. |
 | Something about a corpus or document itself | `ethical_walls.py::fence(model, user, action)`, a `Q` on that model. `walled` asks the same about one object. |
 

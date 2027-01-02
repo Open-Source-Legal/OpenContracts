@@ -193,6 +193,17 @@ def is_live(path: str = "") -> models.Q:
     return models.Q(**{f"{path}is_current": True, f"{path}is_deleted": False})
 
 
+def on_documents(documents: models.QuerySet) -> models.Q:
+    """Annotations and relationships on ``documents``, and the parser output that these
+    share with their copies. It says nothing about who may read them."""
+    parsed = documents.filter(structural_annotation_set__isnull=False)
+    return models.Q(document__in=documents) | models.Q(
+        document__isnull=True,
+        structural=True,
+        structural_set_id__in=parsed.values("structural_annotation_set_id"),
+    )
+
+
 class DocumentPathQuerySet(PermissionedTreeQuerySet):
     def live(self, *args: Any, **kwargs: Any) -> "DocumentPathQuerySet":
         """``filter`` among the paths that are live. See ``is_live``."""

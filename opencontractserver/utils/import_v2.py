@@ -45,7 +45,7 @@ from opencontractserver.corpuses.models import (
     Corpus,
     CorpusFolder,
 )
-from opencontractserver.shared.services.authorization.corpuses import reachable_paths
+from opencontractserver.shared.services.authorization.corpuses import readable_paths
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.dicts import (
     AgentConfigExport,
@@ -101,7 +101,7 @@ def import_structural_annotation_set(
         from opencontractserver.documents.models import Document
 
         documents = BaseService.filter_visible(Document, user_obj)
-        paths = reachable_paths(user_obj)
+        paths = readable_paths(user_obj)
         existing_set = StructuralAnnotationSet.objects.filter(
             Q(pk__in=documents.values("structural_annotation_set_id"))
             | Q(pk__in=paths.values("document__structural_annotation_set_id")),

@@ -766,9 +766,7 @@ class CorpusService(BaseService):
         """
         from opencontractserver.annotations.models import Annotation
         from opencontractserver.documents.models import Document, DocumentPath
-        from opencontractserver.shared.services.authorization.annotations import (
-            on_documents,
-        )
+        from opencontractserver.shared.QuerySets import on_documents
 
         live = DocumentPath.objects.live(corpus=corpus)
         documents = Document.objects.filter(pk__in=live.values("document"))

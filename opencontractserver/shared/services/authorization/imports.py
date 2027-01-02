@@ -8,16 +8,16 @@ from opencontractserver.types.enums import PermissionTypes
 from . import may, one_of, refused
 from .ethical_walls import applies, walled
 from .labels import unavailable_labels
-from .standard import authorized
+from .standard import by_own_rights
 
 
 def import_destinations(user, *, annotated=False):
     """A document upload edits the corpus. Importing annotations also needs CREATE."""
     if not user.is_authenticated or not user.is_active:
         return Corpus.objects.none()
-    rows = Corpus.objects.filter(authorized(Corpus, user, PermissionTypes.UPDATE))
+    rows = Corpus.objects.filter(by_own_rights(Corpus, user, PermissionTypes.UPDATE))
     if annotated:
-        rows = rows.filter(authorized(Corpus, user, PermissionTypes.CREATE))
+        rows = rows.filter(by_own_rights(Corpus, user, PermissionTypes.CREATE))
     return rows
 
 

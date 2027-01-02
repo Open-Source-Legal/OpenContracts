@@ -2,7 +2,7 @@
 
 The Django-Walls repository tests the library. These tests cover the
 integration with OpenContracts: the choke points in
-``shared/services/authorization`` (``authorized`` and ``holds``), the
+``shared/services/authorization`` (``by_own_rights`` and ``has_own_rights``), the
 corpus-to-document cascade, the surfaces built on them (managers, services,
 mentions, search, GraphQL), and the ``WALLS_ENFORCE_WALLS`` switch that keeps
 all of it dormant by default.
@@ -62,7 +62,7 @@ from opencontractserver.shared.services.authorization.mentions import (
     mentionable_corpuses,
     mentionable_documents,
 )
-from opencontractserver.shared.services.authorization.standard import authorized
+from opencontractserver.shared.services.authorization.standard import by_own_rights
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tests import embedding_fixtures
 from opencontractserver.types.enums import PermissionTypes as P
@@ -539,7 +539,7 @@ class WallPrecedenceTests(EthicalWallCase):
                     self.assert_reach(user, self.document, False, permission)
                 self.assert_reach(user, self.other_matter, True, P.UPDATE)
         # The queryset rule for writes agrees with the single-object check.
-        editable = Corpus.objects.filter(authorized(Corpus, self.owner, P.UPDATE))
+        editable = Corpus.objects.filter(by_own_rights(Corpus, self.owner, P.UPDATE))
         self.assertNotIn(self.matter, editable)
         self.assertIn(self.other_matter, editable)
 

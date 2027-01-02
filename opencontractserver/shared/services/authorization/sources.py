@@ -15,7 +15,7 @@ from opencontractserver.types.enums import PermissionTypes as P
 from .corpuses import active_paths, covered_paths
 from .ethical_walls import fence, walled_rows
 from .rules import AUTHOR, OWN_RIGHTS, EachOf, For, Rule, Unwalled, Via, Without
-from .standard import authorized_rows, readable, readable_rows
+from .standard import by_own_rights, rows_by_own_rights
 
 # Where a metadata value belongs.
 _CORPUS_OF_CELL = "column__fieldset__corpus"
@@ -23,22 +23,19 @@ _CORPUS_OF_CELL = "column__fieldset__corpus"
 
 def analyses_by_own_rights(user):
     """Not asked here is their corpus, as ``analysis_details`` does."""
-    return readable_rows(Analysis, user)
+    return rows_by_own_rights(Analysis, user)
 
 
 def extracts_by_own_rights(user):
     """Not asked here is their corpus, as ``extract_details`` does."""
     if getattr(user, "is_anonymous", True):
         return Extract.objects.none()
-    return readable_rows(Extract, user)
+    return rows_by_own_rights(Extract, user)
 
 
-def source_details(rows, user, corpus_field, corpus_id=None):
+def source_details(rows, user, corpus_field):
     """Also require READ on the parent corpus when there is one."""
-    corpuses = readable_rows(Corpus, user)
-    parent = Q(**{f"{corpus_field}__in": corpuses})
-    if corpus_id is not None:
-        return rows.filter(parent, **{f"{corpus_field}_id": corpus_id})
+    parent = Q(**{f"{corpus_field}__in": rows_by_own_rights(Corpus, user)})
     return rows.filter(parent | Q(**{f"{corpus_field}__isnull": True}))
 
 
@@ -69,12 +66,12 @@ def source_visible(user, *, row=""):
 
 def fieldsets(rows, user):
     """Extraction schemas have rights of their own. A metadata schema also needs its corpus."""
-    return source_details(rows.filter(readable(rows.model, user)), user, "corpus")
+    return source_details(rows.filter(by_own_rights(rows.model, user)), user, "corpus")
 
 
 def editable_fieldsets(user):
     """Extraction schemas that ``user`` may change. A corpus manages its metadata schema."""
-    return authorized_rows(Fieldset, user, P.UPDATE).filter(corpus__isnull=True)
+    return rows_by_own_rights(Fieldset, user, P.UPDATE).filter(corpus__isnull=True)
 
 
 def editable_columns(user):
@@ -89,10 +86,10 @@ def columns(rows, user):
     return rows.filter(
         Q(fieldset__in=fieldsets(Fieldset.objects.all(), user))
         | Q(
-            fieldset__corpus__in=readable_rows(Corpus, user),
+            fieldset__corpus__in=rows_by_own_rights(Corpus, user),
             is_manual_entry=True,
         )
-        | (Q(fieldset__corpus__isnull=True) & readable(rows.model, user))
+        | (Q(fieldset__corpus__isnull=True) & by_own_rights(rows.model, user))
     )
 
 
@@ -107,9 +104,9 @@ _OF_A_SCHEMA = For(
 COLUMN_CHANGES = Via("fieldset__corpus") | (Without("fieldset__corpus") & _OF_A_SCHEMA)
 
 
-def extract_details(user, corpus_id=None):
+def extract_details(user):
     """A readable parent alone cannot disclose private extract results."""
-    return source_details(extracts_by_own_rights(user), user, "corpus", corpus_id)
+    return source_details(extracts_by_own_rights(user), user, "corpus")
 
 
 def previewed_extracts():
@@ -118,24 +115,22 @@ def previewed_extracts():
     That is all of an extract that somebody sees without signing in.
     """
     visitor = AnonymousUser()
-    return authorized_rows(Extract, visitor, P.READ).filter(
-        corpus__in=readable_rows(Corpus, visitor)
+    return rows_by_own_rights(Extract, visitor, P.READ).filter(
+        corpus__in=rows_by_own_rights(Corpus, visitor)
     )
 
 
-def analysis_details(user, corpus_id=None):
-    return source_details(
-        analyses_by_own_rights(user), user, "analyzed_corpus", corpus_id
-    )
+def analysis_details(user):
+    return source_details(analyses_by_own_rights(user), user, "analyzed_corpus")
 
 
-def analysis_rows(rows, user, *, corpus_id=None):
+def analysis_rows(rows, user):
     """Rows expose their non-null document and the output of exactly one source."""
     return rows.filter(
-        Q(analysis__in=analysis_details(user, corpus_id), extract__isnull=True)
-        | Q(extract__in=extract_details(user, corpus_id), analysis__isnull=True),
+        Q(analysis__in=analysis_details(user), extract__isnull=True)
+        | Q(extract__in=extract_details(user), analysis__isnull=True),
         fence(rows.model, user),
-        document__in=readable_rows(Document, user),
+        document__in=rows_by_own_rights(Document, user),
     )
 
 
@@ -151,14 +146,16 @@ def datacell_details(rows, user):
     and is read with it. Only one whose schema has no corpus rests on its own rights.
     """
     corpus = _CORPUS_OF_CELL
-    document = Q(document__in=readable_rows(Document, user))
+    document = Q(document__in=rows_by_own_rights(Document, user))
     filed = covered_paths(user, OuterRef(f"{corpus}_id")).filter(
         document_id=OuterRef("document_id")
     )
-    metadata = Q(**{f"{corpus}__in": readable_rows(Corpus, user)}) & (
+    metadata = Q(**{f"{corpus}__in": rows_by_own_rights(Corpus, user)}) & (
         document | Exists(filed)
     )
-    loose = Q(**{f"{corpus}__isnull": True}) & document & readable(rows.model, user)
+    loose = (
+        Q(**{f"{corpus}__isnull": True}) & document & by_own_rights(rows.model, user)
+    )
     return rows.filter(
         (Q(extract__in=extract_details(user)) & document)
         | (Q(extract__isnull=True) & (metadata | loose)),

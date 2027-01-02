@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from django.db.models import Q, QuerySet
+from django.db.models import QuerySet
 
 from opencontractserver.shared.services.authorization import corpuses as access
 from opencontractserver.shared.services.authorization import (
@@ -373,17 +373,12 @@ class CorpusDocumentService(BaseService):
         """
         from opencontractserver.documents.models import Document
 
-        reads_all = is_creator(user, corpus)
-        if reads_all and not ethical_walls.applies(user, Document):
-            return versions
-        pks = [version.pk for version in versions]
-        readable = Document.objects.filter(ethical_walls.fence(Document, user))
-        if not reads_all:
-            own = cls.filter_visible(Document, user).filter(pk__in=pks)
-            readable = readable.filter(
-                Q(pk=corpus.readme_caml_document_id) | Q(pk__in=own.values("pk"))
-            )
-        shown = set(readable.filter(pk__in=pks).values_list("pk", flat=True))
+        pks = {version.pk for version in versions}
+        walled = ethical_walls.walled_rows(Document, user).filter(pk__in=pks)
+        shown = pks - set(walled.values_list("pk", flat=True))
+        if not is_creator(user, corpus):
+            own = cls.filter_visible(Document, user).filter(pk__in=shown)
+            shown &= {corpus.readme_caml_document_id, *own.values_list("pk", flat=True)}
         return [version for version in versions if version.pk in shown]
 
     @classmethod

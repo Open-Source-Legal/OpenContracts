@@ -20,6 +20,9 @@ from opencontractserver.annotations.services.annotation_service import (
     AnnotationService,
 )
 from opencontractserver.shared.services import BaseService
+from opencontractserver.shared.services.authorization.annotation_rights import (
+    parent_rights,
+)
 from opencontractserver.shared.services.authorization.annotations import (
     corpus_rows,
     document_rows,
@@ -27,9 +30,10 @@ from opencontractserver.shared.services.authorization.annotations import (
     valid_endpoints,
 )
 from opencontractserver.shared.services.authorization.corpuses import (
-    documents_open_in,
+    covered_documents,
 )
 from opencontractserver.shared.services.authorization.labels import can_use_label
+from opencontractserver.shared.services.authorization.parents import row_by_id
 from opencontractserver.shared.services.authorization.sources import (
     extract_annotation_ids,
 )
@@ -254,24 +258,18 @@ class RelationshipService(BaseService):
         1. Direct document relationships (document FK) - corpus-specific relationships
         2. Structural relationships via document's structural_annotation_set (structural_set FK) - shared relationships
 
-        The request-level caches in
-        ``AnnotationService._compute_effective_permissions`` /
-        ``_get_document_for_request`` are shared with the annotation resolver
-        in the same GraphQL operation.
+        ``parent_rights`` and ``row_by_id`` remember what the annotation resolver has
+        looked up in the same GraphQL operation.
         """
         from opencontractserver.annotations.models import Relationship
+        from opencontractserver.documents.models import Document
 
-        # Use unified permission check from AnnotationService.
-        rights = AnnotationService._compute_effective_permissions(
-            user, document_id, corpus_id
-        )
+        rights = parent_rights(user, document_id, corpus_id)
 
         if not rights.read:
             return Relationship.objects.none()
 
-        # Fetch document via the request cache (same instance as the annotation
-        # resolver uses, when both run in the same GraphQL request).
-        document = AnnotationService._get_document_for_request(document_id)
+        document = row_by_id(Document, document_id)
         if document is None:
             return Relationship.objects.none()
         # READ on both does not mean that the document is in the corpus.
@@ -335,16 +333,14 @@ class RelationshipService(BaseService):
         from opencontractserver.annotations.models import Relationship
 
         # Use unified permission check
-        can_read, _, _, _, _ = AnnotationService._compute_effective_permissions(
-            user, document_id, corpus_id
-        )
+        can_read, _, _, _, _ = parent_rights(user, document_id, corpus_id)
 
         if not can_read or not AnnotationService._is_filed_in(
             document_id, corpus_id, current=False
         ):
             return {"total": 0, "by_type": {}}
 
-        document = documents_open_in(user, corpus_id).filter(pk=document_id)
+        document = covered_documents(user, corpus_id, own=True).filter(pk=document_id)
         summary = (
             rows_in_corpus(Relationship, user, corpus_id, document)
             .filter(corpus_id=corpus_id)

@@ -5,7 +5,7 @@ Backend regression tests for the optimisations on
 These guard against silently re-introducing the per-row N+1 patterns the
 refactor in ``query_optimizer.py`` removed:
 
-* ``_compute_effective_permissions`` is meant to be cached on the GraphQL
+* ``parent_rights`` is meant to be cached on the GraphQL
   request context — without that cache, every sibling resolver
   (``allAnnotations`` + ``allRelationships`` + ``docAnnotations``) re-runs
   its 10 permission round-trips.
@@ -33,6 +33,10 @@ from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.feedback.models import UserFeedback
 from opencontractserver.shared.request_memo import answering
+from opencontractserver.shared.services.authorization.annotation_rights import (
+    parent_rights,
+)
+from opencontractserver.shared.services.authorization.parents import row_by_id
 from opencontractserver.types.enums import LabelType
 from opencontractserver.users.models import User
 
@@ -74,42 +78,36 @@ class ComputeEffectivePermissionsCacheTests(TestCase):
 
     def test_permissions_cached_for_the_request(self) -> None:
         self.enterContext(answering(_superuser_request_context()))
-        first = AnnotationService._compute_effective_permissions(
-            self.owner, self.document.pk, self.corpus.pk
-        )
+        first = parent_rights(self.owner, self.document.pk, self.corpus.pk)
         # The second call finds the parents and their grants in the memos.
         with self.assertNumQueries(0):
-            second = AnnotationService._compute_effective_permissions(
-                self.owner, self.document.pk, self.corpus.pk
-            )
+            second = parent_rights(self.owner, self.document.pk, self.corpus.pk)
         self.assertEqual(first, second)
 
     def test_document_and_corpus_lookups_cached_for_the_request(self) -> None:
         """
         The Document/Corpus instance caches are meant to be primed by the
-        first ``_get_*_for_request`` call so subsequent calls avoid the
+        first ``row_by_id`` call so subsequent calls avoid the
         round-trip. With request-level caching the second invocation must
         run zero queries.
         """
         self.enterContext(answering(_superuser_request_context()))
 
         with CaptureQueriesContext(connection) as queries_first:
-            AnnotationService._get_document_for_request(self.document.pk)
-            AnnotationService._get_corpus_for_request(self.corpus.pk)
+            row_by_id(Document, self.document.pk)
+            row_by_id(Corpus, self.corpus.pk)
         self.assertGreater(len(queries_first), 0)
 
         with CaptureQueriesContext(connection) as queries_second:
-            doc_again = AnnotationService._get_document_for_request(self.document.pk)
-            corpus_again = AnnotationService._get_corpus_for_request(self.corpus.pk)
+            doc_again = row_by_id(Document, self.document.pk)
+            corpus_again = row_by_id(Corpus, self.corpus.pk)
         self.assertEqual(len(queries_second), 0)
         self.assertEqual(doc_again.pk, self.document.pk)
         self.assertEqual(corpus_again.pk, self.corpus.pk)
 
     def test_no_request_falls_through_without_crashing(self) -> None:
         """The helper is callable from non-GraphQL code paths, without a request."""
-        result = AnnotationService._compute_effective_permissions(
-            self.owner, self.document.pk, self.corpus.pk
-        )
+        result = parent_rights(self.owner, self.document.pk, self.corpus.pk)
         self.assertEqual(result, (True, True, True, True, True))
 
 
@@ -219,7 +217,7 @@ class AnnotationFeedbackPrefetchTests(TestCase):
 class ComputeEffectivePermissionsBranchTests(TestCase):
     """
     Cover the non-superuser permission-resolution branches of
-    ``_compute_effective_permissions``. These branches drive the security
+    ``parent_rights``. These branches drive the security
     contract for anonymous and authenticated readers, so a regression here
     silently widens or narrows access; codecov was hitting only the
     superuser fast-path before this suite landed.
@@ -252,23 +250,19 @@ class ComputeEffectivePermissionsBranchTests(TestCase):
     def test_anonymous_reads_public_doc_with_no_corpus(self) -> None:
         from django.contrib.auth.models import AnonymousUser
 
-        result = AnnotationService._compute_effective_permissions(
-            AnonymousUser(), self.public_doc.pk, None
-        )
+        result = parent_rights(AnonymousUser(), self.public_doc.pk, None)
         self.assertEqual(result, (True, False, False, False, False))
 
     def test_anonymous_blocked_on_private_doc(self) -> None:
         from django.contrib.auth.models import AnonymousUser
 
-        result = AnnotationService._compute_effective_permissions(
-            AnonymousUser(), self.private_doc.pk, None
-        )
+        result = parent_rights(AnonymousUser(), self.private_doc.pk, None)
         self.assertEqual(result, (False, False, False, False, False))
 
     def test_anonymous_blocked_when_corpus_is_private(self) -> None:
         from django.contrib.auth.models import AnonymousUser
 
-        result = AnnotationService._compute_effective_permissions(
+        result = parent_rights(
             AnonymousUser(), self.public_doc.pk, self.private_corpus.pk
         )
         self.assertEqual(result, (False, False, False, False, False))
@@ -276,22 +270,18 @@ class ComputeEffectivePermissionsBranchTests(TestCase):
     def test_anonymous_reads_public_doc_in_public_corpus(self) -> None:
         from django.contrib.auth.models import AnonymousUser
 
-        result = AnnotationService._compute_effective_permissions(
+        result = parent_rights(
             AnonymousUser(), self.public_doc.pk, self.public_corpus.pk
         )
         self.assertEqual(result, (True, False, False, False, False))
 
     def test_missing_document_denies_everything(self) -> None:
-        result = AnnotationService._compute_effective_permissions(
-            self.owner, 9_999_999, None
-        )
+        result = parent_rights(self.owner, 9_999_999, None)
         # Superusers short-circuit before fetching, so use a non-superuser.
         regular = UserModel.objects.create_user(
             username="regular_branch", email="r@b.com", password="x"
         )
-        result = AnnotationService._compute_effective_permissions(
-            regular, 9_999_999, None
-        )
+        result = parent_rights(regular, 9_999_999, None)
         self.assertEqual(result, (False, False, False, False, False))
 
     def test_authenticated_without_doc_read_is_denied(self) -> None:
@@ -302,9 +292,7 @@ class ComputeEffectivePermissionsBranchTests(TestCase):
         regular = UserModel.objects.create_user(
             username="regular_no_perm", email="r2@b.com", password="x"
         )
-        result = AnnotationService._compute_effective_permissions(
-            regular, self.private_doc.pk, None
-        )
+        result = parent_rights(regular, self.private_doc.pk, None)
         self.assertEqual(result, (False, False, False, False, False))
 
 
@@ -405,9 +393,9 @@ class GetDocumentAnnotationsBranchTests(TestCase):
 
 class RequestCachedFetcherTests(TestCase):
     """
-    Direct coverage for ``_get_document_for_request`` and
-    ``_get_corpus_for_request`` — including the ``DoesNotExist`` paths and
-    the fallback without a request that ``_compute_effective_permissions``
+    Direct coverage for ``row_by_id`` and
+    ``row_by_id`` — including the ``DoesNotExist`` paths and
+    the fallback without a request that ``parent_rights``
     doesn't otherwise reach.
     """
 
@@ -424,36 +412,36 @@ class RequestCachedFetcherTests(TestCase):
         cls.corpus = Corpus.objects.create(title="Cache Corpus", creator=cls.owner)
 
     def test_get_document_without_a_request_returns_instance(self) -> None:
-        instance = AnnotationService._get_document_for_request(self.document.pk)
+        instance = row_by_id(Document, self.document.pk)
         self.assertIsNotNone(instance)
         self.assertEqual(instance.pk, self.document.pk)
 
     def test_get_document_without_a_request_returns_none_for_missing(self) -> None:
-        self.assertIsNone(AnnotationService._get_document_for_request(9_999_999))
+        self.assertIsNone(row_by_id(Document, 9_999_999))
 
     def test_get_corpus_without_a_request_returns_instance(self) -> None:
-        instance = AnnotationService._get_corpus_for_request(self.corpus.pk)
+        instance = row_by_id(Corpus, self.corpus.pk)
         self.assertIsNotNone(instance)
         self.assertEqual(instance.pk, self.corpus.pk)
 
     def test_get_corpus_without_a_request_returns_none_for_missing(self) -> None:
-        self.assertIsNone(AnnotationService._get_corpus_for_request(9_999_999))
+        self.assertIsNone(row_by_id(Corpus, 9_999_999))
 
     def test_missing_document_caches_none_for_subsequent_calls(self) -> None:
         self.enterContext(answering(SimpleNamespace()))
-        first = AnnotationService._get_document_for_request(9_999_999)
+        first = row_by_id(Document, 9_999_999)
         self.assertIsNone(first)
         # Second call must hit the cache (zero queries).
         with CaptureQueriesContext(connection) as captured:
-            second = AnnotationService._get_document_for_request(9_999_999)
+            second = row_by_id(Document, 9_999_999)
         self.assertIsNone(second)
         self.assertEqual(len(captured.captured_queries), 0)
 
     def test_missing_corpus_caches_none_for_subsequent_calls(self) -> None:
         self.enterContext(answering(SimpleNamespace()))
-        first = AnnotationService._get_corpus_for_request(9_999_999)
+        first = row_by_id(Corpus, 9_999_999)
         self.assertIsNone(first)
         with CaptureQueriesContext(connection) as captured:
-            second = AnnotationService._get_corpus_for_request(9_999_999)
+            second = row_by_id(Corpus, 9_999_999)
         self.assertIsNone(second)
         self.assertEqual(len(captured.captured_queries), 0)

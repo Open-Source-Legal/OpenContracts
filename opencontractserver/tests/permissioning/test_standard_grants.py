@@ -30,7 +30,7 @@ class StandardGrantsTests(TestCase):
         cls.corpus = Corpus.objects.create(creator=cls.owner, title="Private")
 
     def matches(self, actor, action=P.READ):
-        scope = standard.authorized(Corpus, actor, action)
+        scope = standard.by_own_rights(Corpus, actor, action)
         return Corpus.objects.filter(scope, pk=self.corpus.pk).exists()
 
     def test_group_grants_are_action_specific(self):
@@ -72,8 +72,8 @@ class StandardGrantsTests(TestCase):
             for actor in actors:
                 for action in P:
                     with self.subTest(row=row, actor=actor.username, action=action):
-                        allowed = standard.holds(actor, row, action)
-                        scope = standard.authorized(type(row), actor, action)
+                        allowed = standard.has_own_rights(actor, row, action)
+                        scope = standard.by_own_rights(type(row), actor, action)
                         self.assertEqual(rows.filter(scope).exists(), allowed)
                     if allowed and row == self.corpus:
                         held.add((actor.username, action))

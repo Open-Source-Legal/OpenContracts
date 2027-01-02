@@ -26,10 +26,7 @@ from graphql import (
     is_object_type,
 )
 
-from opencontractserver.shared.services.authorization.checked import (
-    person,
-    readable_by,
-)
+from opencontractserver.shared.services.authorization.checked import readable_by
 
 _PAGE_ATTR = "_oc_listed_page"
 
@@ -103,7 +100,8 @@ def _listing(resolve: Callable[..., Any]) -> Callable[..., Any]:
 def is_listed_as_readable(row: Any, user: Any) -> bool:
     """Whether a service listed ``row`` as one on which ``user`` holds READ."""
     page = getattr(row, _PAGE_ATTR, None)
-    return page is not None and page.readable_by == person(user)
+    reader = page.readable_by if page is not None else None
+    return reader is not None and reader.is_(user)
 
 
 def listed_with(row: Any) -> list[Any]:

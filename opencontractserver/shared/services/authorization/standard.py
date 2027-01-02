@@ -106,10 +106,10 @@ def _without_grants(user, action):
     )
 
 
-def authorized(model, user, action):
+def by_own_rights(model, user, action=P.READ):
     """Match creator or explicit grants for ``action``. Only READ can be public.
 
-    A bundle such as CRUD takes all that is in it, as in ``holds``. Nobody changes
+    A bundle such as CRUD takes all that is in it, as in ``has_own_rights``. Nobody changes
     what they cannot read, so any action takes READ as well.
     A public corpus also shows its label set (``shown_by_public_corpus``).
     An ethical wall overrides all of them (see ``ethical_walls.fence``), and a
@@ -124,7 +124,7 @@ def authorized(model, user, action):
 
 
 def _own_rights(model, user, action):
-    """What ``authorized`` says about a single action, before walls."""
+    """What ``by_own_rights`` says about a single action, before walls."""
     allowed = _without_grants(user, action)
     if user is not None and not user.is_anonymous:
         allowed |= Q(pk__in=grant_ids(model, user, action=action))
@@ -136,31 +136,23 @@ def _own_rights(model, user, action):
     return allowed
 
 
-def readable(model, user):
-    return authorized(model, user, P.READ)
-
-
 def readable_but_for_walls(model, user):
     """For the pipeline, which walls do not stop, and for what outlives a deleted row:
     the walls around that row are handed down."""
     return _own_rights(model, user, P.READ)
 
 
-def authorized_rows(model, user, action):
+def rows_by_own_rights(model, user, action=P.READ):
     """Rows of ``model`` that allow ``action``, in no order. Usually a subquery."""
-    return without_tree_walk(model.objects.filter(authorized(model, user, action)))
+    return without_tree_walk(model.objects.filter(by_own_rights(model, user, action)))
 
 
-def readable_rows(model, user):
-    return authorized_rows(model, user, P.READ)
-
-
-def holds(
+def has_own_rights(
     user_val: int | str | UserModel | AnonymousUser | None,
     instance: Model,
     permission: P,
 ) -> bool:
-    """``authorized`` for a loaded row: authorship, a grant or the public flag.
+    """``by_own_rights`` for a loaded row: authorship, a grant or the public flag.
 
     The creator and the public flag take no query where no wall applies.
     """
@@ -187,10 +179,10 @@ def holds(
 
     names = get_users_permissions_for_obj(user, instance)
     granted = from_codenames(names, instance._meta.model_name)
-    readable = public or P.READ in granted
+    reads = public or P.READ in granted
     if permission == P.READ or not allows(granted | {P.READ}, permission):
-        return permission == P.READ and readable
-    return readable or is_shown_by_public_corpus(user, instance)
+        return permission == P.READ and reads
+    return reads or is_shown_by_public_corpus(user, instance)
 
 
 def get_users_permissions_for_obj(user, instance):

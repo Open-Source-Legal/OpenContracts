@@ -10,22 +10,21 @@ from opencontractserver.annotations.models import Annotation
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
 
-from .corpuses import covered_by_row_corpus, filed_documents
+from .corpuses import ROW_CORPUS, covered_paths, on_one_of, readable_paths
 from .ethical_walls import fence, walled_rows
 from .rules import Via, via_any
 from .sources import source_visible
-from .standard import readable_rows
+from .standard import rows_by_own_rights
 
 
 def document_links(rows, user):
     """A ``DocumentRelationship`` needs READ on its corpus and on both documents."""
-    documents = readable_rows(Document, user)
+    documents = rows_by_own_rights(Document, user)
+    covered = covered_paths(user, ROW_CORPUS)
     return rows.filter(
-        Q(corpus__isnull=True) | Q(corpus__in=readable_rows(Corpus, user)),
-        Q(source_document__in=documents)
-        | covered_by_row_corpus(user, "source_document_id"),
-        Q(target_document__in=documents)
-        | covered_by_row_corpus(user, "target_document_id"),
+        Q(corpus__isnull=True) | Q(corpus__in=rows_by_own_rights(Corpus, user)),
+        Q(source_document__in=documents) | on_one_of(covered, "source_document_id"),
+        Q(target_document__in=documents) | on_one_of(covered, "target_document_id"),
     )
 
 
@@ -34,7 +33,7 @@ CHANGES = Via("source_document") & Via("target_document") & via_any("corpus")
 
 
 def _readable_rows(user):
-    return readable_rows(Corpus, user), readable_rows(Document, user)
+    return rows_by_own_rights(Corpus, user), rows_by_own_rights(Document, user)
 
 
 def _readable(field, rows):
@@ -109,5 +108,5 @@ def citations_of_hidden_targets(rows, user):
         is_deleted=False,
     )
     return rows.annotate(_home=Coalesce("target_corpus_id", "corpus_id")).exclude(
-        Exists(filed_documents(filed, user))
+        Exists(readable_paths(user, own=True, among=filed))
     )

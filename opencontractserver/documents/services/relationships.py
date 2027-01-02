@@ -24,7 +24,9 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from django.db.models import (
     Count,
+    Exists,
     F,
+    OuterRef,
     Q,
     QuerySet,
 )
@@ -82,9 +84,10 @@ class DocumentRelationshipService(BaseService):
     def current_endpoints(queryset):
         """Both endpoints must be active in the relationship's own corpus."""
         from opencontractserver.shared.services.authorization.corpuses import (
-            member_of_row_corpus,
+            active_paths,
         )
 
+        filed = active_paths(OuterRef("corpus_id"))
         return queryset.filter(
             Q(
                 corpus__isnull=True,
@@ -92,8 +95,8 @@ class DocumentRelationshipService(BaseService):
                 target_document__is_current=True,
             )
             | (
-                member_of_row_corpus("source_document_id")
-                & member_of_row_corpus("target_document_id")
+                Q(Exists(filed.filter(document_id=OuterRef("source_document_id"))))
+                & Q(Exists(filed.filter(document_id=OuterRef("target_document_id"))))
             )
         )
 

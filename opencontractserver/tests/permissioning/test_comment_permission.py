@@ -25,6 +25,9 @@ from opencontractserver.annotations.models import (
 from opencontractserver.annotations.services import AnnotationService
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.shared.services.authorization.annotation_rights import (
+    parent_rights,
+)
 from opencontractserver.tests.fixtures import SAMPLE_PDF_FILE_ONE_PATH
 from opencontractserver.tests.helpers import shown_rights
 from opencontractserver.types.enums import PermissionTypes
@@ -103,12 +106,10 @@ class CommentPermissionTestCase(TestCase):
         )
 
         # Check via query optimizer
-        can_read, can_create, can_update, can_delete, can_comment = (
-            AnnotationService._compute_effective_permissions(
-                self.commenter,
-                self.document.id,
-                None,  # No corpus context
-            )
+        can_read, can_create, can_update, can_delete, can_comment = parent_rights(
+            self.commenter,
+            self.document.id,
+            None,  # No corpus context
         )
 
         self.assertTrue(can_read, "User should have READ permission")
@@ -132,12 +133,10 @@ class CommentPermissionTestCase(TestCase):
         )
 
         # Check via query optimizer with corpus context
-        can_read, can_create, can_update, can_delete, can_comment = (
-            AnnotationService._compute_effective_permissions(
-                self.commenter,
-                self.document.id,
-                self.corpus.id,
-            )
+        can_read, can_create, can_update, can_delete, can_comment = parent_rights(
+            self.commenter,
+            self.document.id,
+            self.corpus.id,
         )
 
         self.assertTrue(can_read, "User should have READ permission")
@@ -160,12 +159,10 @@ class CommentPermissionTestCase(TestCase):
         )
 
         # Check via query optimizer with corpus context
-        can_read, can_create, can_update, can_delete, can_comment = (
-            AnnotationService._compute_effective_permissions(
-                self.commenter,
-                self.document.id,
-                self.corpus.id,
-            )
+        can_read, can_create, can_update, can_delete, can_comment = parent_rights(
+            self.commenter,
+            self.document.id,
+            self.corpus.id,
         )
 
         self.assertTrue(can_read, "User should have READ permission")
@@ -235,12 +232,10 @@ class CommentPermissionTestCase(TestCase):
         superuser = User.objects.create_superuser(username="super", password="admin")
 
         # No grants: stranger to a private corpus/document → no COMMENT.
-        can_read, can_create, can_update, can_delete, can_comment = (
-            AnnotationService._compute_effective_permissions(
-                superuser,
-                self.document.id,
-                self.corpus.id,
-            )
+        can_read, can_create, can_update, can_delete, can_comment = parent_rights(
+            superuser,
+            self.document.id,
+            self.corpus.id,
         )
         self.assertFalse(
             can_read,
@@ -264,12 +259,10 @@ class CommentPermissionTestCase(TestCase):
             [PermissionTypes.READ, PermissionTypes.COMMENT],
         )
 
-        can_read, can_create, can_update, can_delete, can_comment = (
-            AnnotationService._compute_effective_permissions(
-                superuser,
-                self.document.id,
-                self.corpus.id,
-            )
+        can_read, can_create, can_update, can_delete, can_comment = parent_rights(
+            superuser,
+            self.document.id,
+            self.corpus.id,
         )
         self.assertTrue(can_read, "Superuser should have READ once granted")
         self.assertTrue(
@@ -296,12 +289,10 @@ class CommentPermissionTestCase(TestCase):
         )
 
         # Check via query optimizer
-        can_read, can_create, can_update, can_delete, can_comment = (
-            AnnotationService._compute_effective_permissions(
-                self.commenter,
-                self.document.id,
-                self.corpus.id,
-            )
+        can_read, can_create, can_update, can_delete, can_comment = parent_rights(
+            self.commenter,
+            self.document.id,
+            self.corpus.id,
         )
 
         self.assertTrue(can_read, "User should have READ permission")
@@ -326,12 +317,10 @@ class CommentPermissionTestCase(TestCase):
         # Explicitly NO document permissions
 
         # Check via query optimizer
-        can_read, can_create, can_update, can_delete, can_comment = (
-            AnnotationService._compute_effective_permissions(
-                self.commenter,
-                self.document.id,
-                self.corpus.id,
-            )
+        can_read, can_create, can_update, can_delete, can_comment = parent_rights(
+            self.commenter,
+            self.document.id,
+            self.corpus.id,
         )
 
         self.assertTrue(can_read, "Live membership supplies READ in this corpus")
@@ -357,12 +346,10 @@ class CommentPermissionTestCase(TestCase):
         )
 
         # Check via query optimizer
-        can_read, can_create, can_update, can_delete, can_comment = (
-            AnnotationService._compute_effective_permissions(
-                self.commenter,
-                self.document.id,
-                self.corpus.id,
-            )
+        can_read, can_create, can_update, can_delete, can_comment = parent_rights(
+            self.commenter,
+            self.document.id,
+            self.corpus.id,
         )
 
         self.assertTrue(can_read, "User should have READ permission")

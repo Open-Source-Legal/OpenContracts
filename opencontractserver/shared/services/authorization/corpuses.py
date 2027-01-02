@@ -17,7 +17,7 @@ from . import (
     went_without,
 )
 from .roles import is_creator, site_admin
-from .standard import readable, readable_rows
+from .standard import by_own_rights, rows_by_own_rights
 
 PUBLICATION_BLOCKED = (
     "Cannot publish this corpus. Remove or copy documents shared with another "
@@ -25,13 +25,20 @@ PUBLICATION_BLOCKED = (
 )
 
 
-def active_paths(corpus_id):
-    """``corpus_id`` is one ID or a set of them."""
-    lookup = "corpus_id__in" if isinstance(corpus_id, set) else "corpus_id"
-    return DocumentPath.objects.live(**{lookup: corpus_id})
+ANY = object()  # Another thing than ``None``, which is the ID of no corpus.
+ROW_CORPUS = OuterRef("corpus_id")
 
 
-def covered_paths(user, corpus_id):
+# Documents in a corpus: five questions. ``corpus_id`` is an ID or a set of them. Without it
+# they are about all corpuses.
+
+
+def active_paths(corpus_id=ANY):
+    """What is filed there now. This asks nobody's rights."""
+    return _of(DocumentPath.objects.live(), corpus_id)
+
+
+def covered_paths(user, corpus_id=ANY):
     """Live paths to the documents that READ on this corpus opens to ``user``.
 
     Corpus READ stands in for READ on the document itself, so the wall around a
@@ -42,63 +49,62 @@ def covered_paths(user, corpus_id):
     )
 
 
-def covered_paths_of(user, document):
-    """The same for one document, in any corpus."""
-    return DocumentPath.objects.live(
-        ethical_walls.scope_fence(user, document="document"), document=document
+def readable_paths(user, corpus_id=ANY, *, own=False, history=False, among=None):
+    """``covered_paths`` of corpuses that ``user`` can read.
+
+    ``history`` is about the past as well: where the documents are and were, or that they
+    are in the trash. That takes READ on the document itself, for its place today too.
+    ``own`` adds this to the covered ones. ``among`` are the paths to choose from.
+    """
+    shown = is_live() & ethical_walls.scope_fence(user, document="document")
+    itself = Q(document__in=rows_by_own_rights(Document, user))
+    if history:
+        shown = itself
+    elif own:
+        shown |= itself
+    paths = DocumentPath.objects.all() if among is None else among
+    return _of(paths, corpus_id).filter(
+        shown, corpus__in=rows_by_own_rights(Corpus, user)
     )
 
 
-def documents_open_in(user, corpus_id):
-    """What somebody who can read this corpus may open: its live documents, and those that
-    they can read by themselves. Check READ on the corpus separately."""
-    covered = covered_paths(user, corpus_id).values("document_id")
-    return Document.objects.filter(Q(pk__in=covered) | readable(Document, user))
+def covered_documents(user, corpus_id=ANY, *, own=False):
+    """The documents that READ on a corpus opens to ``user``: on this one, or on any.
+
+    With ``own`` also those that they can read by themselves, wherever these are.
+    """
+    shown = Q(pk__in=readable_paths(user, corpus_id).values("document_id"))
+    if own:
+        shown |= by_own_rights(Document, user)
+    return Document.objects.filter(shown)
 
 
-def reachable_paths(user):
-    """Live paths to the documents that any corpus opens to ``user``."""
-    return DocumentPath.objects.live(
-        ethical_walls.scope_fence(user, document="document"),
-        corpus__in=readable_rows(Corpus, user),
-    )
+def documents_in_corpus(rows, user, corpus_id, *, include_history=False):
+    """Those of ``rows`` that ``user`` can read in this corpus, as in ``readable_paths``.
+    What is in the trash is not in it."""
+    paths = readable_paths(user, corpus_id, own=include_history)
+    return rows.filter(pk__in=paths.filter(is_deleted=False).values("document_id"))
 
 
-def covered_documents(user, corpus_id=None):
-    """The documents that READ on a corpus opens to ``user``: on this one, or on any."""
-    paths = reachable_paths(user)
-    if corpus_id is not None:
-        paths = paths.filter(corpus_id=corpus_id)
-    return Document.objects.filter(pk__in=paths.values("document_id"))
+def _of(paths, corpus_id):
+    if corpus_id is ANY:
+        return paths
+    lookup = "corpus_id__in" if isinstance(corpus_id, set) else "corpus_id"
+    return paths.filter(**{lookup: corpus_id})
+
+
+def on_one_of(paths, document_field="document_id"):
+    """``Q`` for rows whose document is on one of ``paths``.
+
+    Take the paths of ``ROW_CORPUS``, which is the corpus of the row. For ``covered_paths``
+    the rule has to ask for READ on that as well.
+    """
+    return Q(Exists(paths.filter(document_id=OuterRef(document_field))))
 
 
 def can_open(user, document):
     """READ on the document itself, or on a corpus that has it now."""
-    covered = reachable_paths(user).filter(document=document)
-    shown = Q(pk__in=covered.values("document_id")) | readable(Document, user)
-    return Document.objects.filter(shown, pk=document.pk).exists()
-
-
-def readable_paths(user, corpus_id, *, history=False):
-    """Current live paths need corpus READ. History also needs document READ."""
-    paths = (
-        DocumentPath.objects.filter(
-            corpus_id=corpus_id,
-            document__in=readable_rows(Document, user),
-        )
-        if history
-        else covered_paths(user, corpus_id)
-    )
-    return paths.filter(corpus__in=readable_rows(Corpus, user))
-
-
-def filed_documents(rows, user):
-    """Paths of any corpus. Like ``readable_paths``, the past takes document READ."""
-    covered = is_live() & ethical_walls.scope_fence(user, document="document")
-    return rows.filter(
-        covered | Q(document__in=readable_rows(Document, user)),
-        corpus__in=readable_rows(Corpus, user),
-    )
+    return covered_documents(user, own=True).filter(pk=document.pk).exists()
 
 
 def check_publication(corpus, *, lock=False):
@@ -123,18 +129,6 @@ def check_publication(corpus, *, lock=False):
     return ids
 
 
-def member_of_row_corpus(document_field="document_id"):
-    """The document is live in this row's corpus. Says nothing about access."""
-    paths = active_paths(OuterRef("corpus_id"))
-    return Q(Exists(paths.filter(document_id=OuterRef(document_field))))
-
-
-def covered_by_row_corpus(user, document_field="document_id"):
-    """Use only alongside a READ check on this row's own corpus."""
-    paths = covered_paths(user, OuterRef("corpus_id"))
-    return Q(Exists(paths.filter(document_id=OuterRef(document_field))))
-
-
 def shown_in(corpus_id):
     """Rows of this corpus, and parser output that belongs to none.
 
@@ -150,25 +144,7 @@ def without_deleted_documents(rows):
     paths = DocumentPath.objects.filter(
         document_id=OuterRef("document_id"), corpus_id=OuterRef("corpus_id")
     )
-    return rows.exclude(Exists(paths) & ~member_of_row_corpus())
-
-
-def documents_in_corpus(rows, user, corpus_id, *, include_history=False):
-    """Corpus READ covers live paths only. History still needs independent READ."""
-    paths = DocumentPath.objects.filter(
-        corpus_id=corpus_id,
-        is_deleted=False,
-        corpus__in=readable_rows(Corpus, user),
-    )
-    allowed = Q(is_current=True)
-    if include_history:
-        direct = rows.model.objects.filter(readable(rows.model, user))
-        allowed |= Q(document__in=direct)
-    # Corpus READ stands in for document READ, but not past the document's wall.
-    return rows.filter(
-        ethical_walls.fence(rows.model, user),
-        pk__in=paths.filter(allowed).values("document_id"),
-    )
+    return rows.exclude(Exists(paths) & ~on_one_of(active_paths(ROW_CORPUS)))
 
 
 def can_read_memory(user, corpus):

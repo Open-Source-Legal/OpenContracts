@@ -8,7 +8,7 @@ walls stand in the way of the user (:func:`_walls_in_the_way`). Where there is n
 queries stay as they are too.
 
 ``policies`` asks about the wall around the row itself, for every model and action.
-``standard.authorized`` and ``standard.holds`` call in here for what a rule asks about
+``standard.by_own_rights`` and ``has_own_rights`` call in here for what a rule asks about
 parents, so every rule built on them inherits walls. Two kinds of rule need more:
 
 * a rule that lets membership of a readable corpus stand in for READ on the

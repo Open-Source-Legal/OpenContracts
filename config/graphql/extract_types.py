@@ -69,10 +69,6 @@ from opencontractserver.shared.services.authorization.labels import (
     unscreened_labels,
     without_walled_labels,
 )
-from opencontractserver.shared.services.authorization.sources import (
-    analysis_details,
-    extract_details,
-)
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id
@@ -1242,7 +1238,7 @@ register_type(
     get_node=_get_node_ExtractType,
     batch_fk=True,
     get_queryset=lambda rows, info: rows.filter(
-        pk__in=extract_details(info.context.user)
+        pk__in=BaseService.filter_visible(Extract, info.context.user)
     ),
 )
 
@@ -2736,7 +2732,7 @@ register_type(
     get_node=_get_node_AnalysisType,
     batch_fk=True,
     get_queryset=lambda rows, info: rows.filter(
-        pk__in=analysis_details(info.context.user)
+        pk__in=BaseService.filter_visible(Analysis, info.context.user)
     ),
 )
 

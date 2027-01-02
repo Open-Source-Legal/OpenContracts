@@ -50,6 +50,9 @@ from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.extracts.services import ExtractService
+from opencontractserver.shared.services.authorization.annotation_rights import (
+    parent_rights,
+)
 from opencontractserver.tests.fixtures import SAMPLE_PDF_FILE_ONE_PATH
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.users.models import User
@@ -370,7 +373,7 @@ class AnnotationServiceTestCase(TestCase):
             can_update,
             can_delete,
             can_comment,
-        ) = AnnotationService._compute_effective_permissions(
+        ) = parent_rights(
             user=anon_user, document_id=self.doc1.id, corpus_id=self.corpus.id
         )
 
@@ -404,7 +407,7 @@ class AnnotationServiceTestCase(TestCase):
             can_update,
             can_delete,
             can_comment,
-        ) = AnnotationService._compute_effective_permissions(
+        ) = parent_rights(
             user=anon_user, document_id=self.doc1.id, corpus_id=self.corpus.id
         )
 
@@ -441,7 +444,7 @@ class AnnotationServiceTestCase(TestCase):
             can_update,
             can_delete,
             can_comment,
-        ) = AnnotationService._compute_effective_permissions(
+        ) = parent_rights(
             user=anon_user, document_id=self.doc1.id, corpus_id=self.corpus.id
         )
 
@@ -523,9 +526,7 @@ class AnnotationServiceTestCase(TestCase):
             can_update,
             can_delete,
             can_comment,
-        ) = AnnotationService._compute_effective_permissions(
-            user=anon_user, document_id=self.doc1.id, corpus_id=None
-        )
+        ) = parent_rights(user=anon_user, document_id=self.doc1.id, corpus_id=None)
 
         # Anonymous user should only have read permission
         self.assertTrue(can_read, "Anonymous user should read public document")
@@ -557,9 +558,7 @@ class AnnotationServiceTestCase(TestCase):
             can_update,
             can_delete,
             can_comment,
-        ) = AnnotationService._compute_effective_permissions(
-            user=anon_user, document_id=nonexistent_id, corpus_id=None
-        )
+        ) = parent_rights(user=anon_user, document_id=nonexistent_id, corpus_id=None)
 
         # All permissions should be False for nonexistent document
         self.assertFalse(can_read, "Should not read nonexistent document")

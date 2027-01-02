@@ -10,7 +10,7 @@ from . import ethical_walls
 from .annotation_rights import PARENTS
 from .annotations import copies_outside, readable_parents
 from .rules import AUTHOR, SIGNED_IN, Unwalled, Via, via_any
-from .standard import readable, readable_rows
+from .standard import by_own_rights, rows_by_own_rights
 
 # Authors keep their notes. A legal hold on the document or corpus leaves READ, and nothing
 # else.
@@ -48,9 +48,9 @@ def readable_feedback(model, user):
     All copies of a file share its parser output, and a review of that does not say on
     which copy it was written. So it shows only to people with READ on each of them.
     """
-    document = readable_rows(Document, user).filter(pk=OuterRef("pk"))
+    document = rows_by_own_rights(Document, user).filter(pk=OuterRef("pk"))
     annotation = Annotation.objects.visible_to_user(user).filter(
         Q(document__isnull=False) | ~Exists(copies_outside(Q(Exists(document)))),
         pk=OuterRef("commented_annotation_id"),
     )
-    return readable(model, user) | Exists(annotation)
+    return by_own_rights(model, user) | Exists(annotation)

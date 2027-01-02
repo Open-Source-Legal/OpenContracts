@@ -43,7 +43,7 @@ from .annotations import copies_outside
 from .checked import checked
 from .ethical_walls import fence, walled, walled_rows
 from .rules import NOBODY, OWN_RIGHTS, For, Rule, Via
-from .standard import authorized_rows, holds, readable
+from .standard import by_own_rights, has_own_rights, rows_by_own_rights
 
 FOLLOWS_CORPUS = (P.READ, P.UPDATE, P.EDIT)
 
@@ -140,7 +140,7 @@ def can_show(user, corpus, label_set):
         label_set is None
         or label_set.is_public
         or label_set.corpus_id == corpus.pk
-        or holds(user, label_set, P.UPDATE)
+        or has_own_rights(user, label_set, P.UPDATE)
     )
 
 
@@ -196,7 +196,7 @@ def can_ensure_label(user, corpus, text, kind):
 
 def can_use_label(user, corpus, label_pk):
     """Allow a readable label or one supplied by the authorized corpus."""
-    allowed = readable(AnnotationLabel, user)
+    allowed = by_own_rights(AnnotationLabel, user)
     if corpus is not None and corpus.label_set_id is not None:
         allowed |= supplied_by_label_set(user, corpus.label_set_id)
     try:
@@ -220,8 +220,8 @@ def label_reaches_beyond(user, label, action):
     editable = LabelSet.objects.filter(label_sets(user, P.UPDATE))
     if label.included_in_labelsets.exclude(pk__in=editable.values("pk")).exists():
         return True
-    documents = authorized_rows(Document, user, action)
-    corpuses = authorized_rows(Corpus, user, action)
+    documents = rows_by_own_rights(Document, user, action)
+    corpuses = rows_by_own_rights(Corpus, user, action)
     in_corpus = Q(corpus__in=corpuses.without_tree_fields())
     own: Any = MADE_BY_PEOPLE.where(Annotation, user, action)
     own_links: Any = links.CHANGES.where(DocumentRelationship, user, action)

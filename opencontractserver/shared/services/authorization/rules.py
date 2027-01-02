@@ -28,7 +28,7 @@ from . import ethical_walls
 from .actions import ALL, components
 from .parents import ON_ROW
 from .roles import is_creator, owned_rows, owns, site_admin
-from .standard import authorized, authorized_rows, holds
+from .standard import by_own_rights, has_own_rights, rows_by_own_rights
 
 # An empty ``Q`` is every row. Django leaves it out of ``|``, where it has to win.
 _EVERY = Q()
@@ -156,10 +156,10 @@ class _Own(Rule):
     """The creator of the row, or a grant on it."""
 
     def where(self, model: type[Model], user: Any, action: P) -> Q:
-        return authorized(model, user, action)
+        return by_own_rights(model, user, action)
 
     def allows(self, user: Any, row: Any, action: P) -> bool:
-        return holds(user, row, action)
+        return has_own_rights(user, row, action)
 
     def facts(self) -> frozenset[str]:
         return frozenset({"pk"})
@@ -217,12 +217,12 @@ class Via(_Following):
         target: Any = model
         for step in self.steps:
             target = target._meta.get_field(step).related_model
-        rows = authorized_rows(target, user, self.right or action)
+        rows = rows_by_own_rights(target, user, self.right or action)
         return Q(**{f"{self.path}__in": rows})
 
     def allows(self, user: Any, row: Any, action: P) -> bool:
         target = self.follow(row, self.steps)
-        return target is not None and holds(user, target, self.right or action)
+        return target is not None and has_own_rights(user, target, self.right or action)
 
     def facts(self) -> frozenset[str]:
         return frozenset({_id_field(self.steps[0])})

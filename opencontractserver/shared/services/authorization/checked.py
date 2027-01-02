@@ -7,11 +7,26 @@ the rows for that person. Whatever narrows them further keeps the mark, and what
 rows loses it.
 """
 
-from typing import Any
+from typing import Any, NamedTuple
 
 from django.core.exceptions import FullResultSet
 from django.db.models import BooleanField, Expression, QuerySet
 from django.db.models.sql.where import AND
+
+
+class Person(NamedTuple):
+    """Somebody, to compare with another. Visitors are all the same."""
+
+    signed_in: bool
+    pk: Any
+
+    @classmethod
+    def of(cls, user: Any) -> "Person":
+        signed_in = bool(getattr(user, "is_authenticated", False))
+        return cls(signed_in, getattr(user, "pk", None))
+
+    def is_(self, user: Any) -> bool:
+        return self == Person.of(user)
 
 
 class _CheckedFor(Expression):
@@ -21,7 +36,7 @@ class _CheckedFor(Expression):
     After ``|`` or in a union it is no longer a condition for all rows.
     """
 
-    def __init__(self, somebody: tuple[bool, Any], current: bool) -> None:
+    def __init__(self, somebody: Person, current: bool) -> None:
         super().__init__(output_field=BooleanField())
         self.somebody = somebody
         self.current = current
@@ -33,11 +48,6 @@ class _CheckedFor(Expression):
         return []
 
 
-def person(user: Any) -> tuple[bool, Any]:
-    """Who ``user`` is, to compare. Visitors are all the same."""
-    return bool(getattr(user, "is_authenticated", False)), getattr(user, "pk", None)
-
-
 def checked(rows: QuerySet, user: Any, *, current: bool = True) -> QuerySet:
     """``rows``, all of which ``user`` may read where they are shown.
 
@@ -45,16 +55,16 @@ def checked(rows: QuerySet, user: Any, *, current: bool = True) -> QuerySet:
     an earlier version of a document, which is shown with its annotations.
     """
     marked = rows.all()
-    marked.query.where.add(_CheckedFor(person(user), current), AND)
+    marked.query.where.add(_CheckedFor(Person.of(user), current), AND)
     return marked
 
 
 def is_checked(rows: Any, user: Any) -> bool:
     mark = _mark(rows)
-    return mark is not None and mark.somebody == person(user)
+    return mark is not None and mark.somebody.is_(user)
 
 
-def readable_by(rows: Any) -> tuple[bool, Any] | None:
+def readable_by(rows: Any) -> Person | None:
     """Who holds READ on each of ``rows``, as far as a service has said so."""
     mark = _mark(rows)
     return mark.somebody if mark is not None and mark.current else None

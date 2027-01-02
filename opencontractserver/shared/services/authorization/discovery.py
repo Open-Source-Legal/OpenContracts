@@ -17,7 +17,7 @@ from .corpuses import covered_paths
 from .ethical_walls import fence, scope_fence, walled_rows
 from .roles import site_admin
 from .sources import analyses_by_own_rights, extracts_by_own_rights
-from .standard import authorized_rows, readable_rows
+from .standard import rows_by_own_rights
 
 
 def for_recipient(rows, user):
@@ -37,7 +37,7 @@ def sources_out_of_reach(user):
         )
 
     return {
-        "searched_corpus_ids": hidden(Corpus, readable_rows(Corpus, user)),
+        "searched_corpus_ids": hidden(Corpus, rows_by_own_rights(Corpus, user)),
         "cited_document_ids": walled_rows(Document, user),
         "cited_analysis_ids": hidden(Analysis, analyses_by_own_rights(user)),
         "cited_extract_ids": hidden(Extract, extracts_by_own_rights(user)),
@@ -61,7 +61,7 @@ def personal_reports(rows, user):
             for field, sources in sources_out_of_reach(user).items()
         ),
         creator=user,
-        corpus__in=readable_rows(Corpus, user),
+        corpus__in=rows_by_own_rights(Corpus, user),
         sources_withdrawn=False,
     )
 
@@ -75,8 +75,8 @@ def agents_shown(rows, user):
     usable = Q(scope="GLOBAL")
     if not getattr(user, "is_authenticated", False):
         return rows.filter(usable, is_active=True)
-    usable |= Q(scope="CORPUS", corpus__in=readable_rows(Corpus, user))
-    managed = Q(scope="CORPUS", corpus__in=authorized_rows(Corpus, user, P.CRUD))
+    usable |= Q(scope="CORPUS", corpus__in=rows_by_own_rights(Corpus, user))
+    managed = Q(scope="CORPUS", corpus__in=rows_by_own_rights(Corpus, user, P.CRUD))
     if site_admin(user):
         managed |= Q(scope="GLOBAL") & fence(rows.model, user, P.CRUD)
     return rows.filter(Q(usable, is_active=True) | Q(managed, is_active=False))
@@ -103,15 +103,15 @@ def agent_results(rows, user):
     return rows.filter(
         Q(document__isnull=True)
         | Exists(member)
-        | Q(document__in=readable_rows(Document, user)),
+        | Q(document__in=rows_by_own_rights(Document, user)),
         about_thread,
-        corpus_action__corpus__in=readable_rows(Corpus, user),
+        corpus_action__corpus__in=rows_by_own_rights(Corpus, user),
     )
 
 
 def parts_of_a_corpus(rows, user):
     """Folders and posters are read with their corpus, whoever created them."""
-    return rows.filter(corpus__in=readable_rows(Corpus, user))
+    return rows.filter(corpus__in=rows_by_own_rights(Corpus, user))
 
 
 def visible_accounts(rows, user):
@@ -137,7 +137,7 @@ def profiles(user, corpus_id=None, include_self=True):
         permission__codename__in=_CONTRIBUTES
     )
 
-    # As in ``readable_rows``, a subquery needs no tree columns.
+    # As in ``rows_by_own_rights``, a subquery needs no tree columns.
     corpuses = Corpus.objects.without_tree_fields()
 
     def contributors(ids):
@@ -162,7 +162,7 @@ def profiles(user, corpus_id=None, include_self=True):
 def reputations(rows, user):
     """A score is shown with the profile, and one earned in a corpus with that corpus."""
     return rows.filter(
-        Q(corpus__isnull=True) | Q(corpus__in=readable_rows(Corpus, user)),
+        Q(corpus__isnull=True) | Q(corpus__in=rows_by_own_rights(Corpus, user)),
         user__in=profiles(user),
     )
 
@@ -172,7 +172,7 @@ def awards(rows, user):
     award names its badge, so a wall around the badge hides it."""
     return reputations(rows, user).filter(
         Q(badge__corpus__isnull=True)
-        | Q(badge__corpus__in=readable_rows(Corpus, user)),
+        | Q(badge__corpus__in=rows_by_own_rights(Corpus, user)),
         ~Q(badge__in=walled_rows(Badge, user)),
     )
 

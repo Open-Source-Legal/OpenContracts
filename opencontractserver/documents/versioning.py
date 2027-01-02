@@ -48,8 +48,8 @@ from opencontractserver.shared.services.authorization.corpuses import (
 )
 from opencontractserver.shared.services.authorization.ethical_walls import walled
 from opencontractserver.shared.services.authorization.wall_cover import (
+    copy_walls,
     hand_down,
-    pass_on_walls,
 )
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
@@ -325,7 +325,8 @@ def add_version(
     copy_grants(old_doc, new_doc)
     # Of every version: this one may have the content of any of them.
     versions = Document.objects.filter(version_tree_id=old_doc.version_tree_id)
-    pass_on_walls(versions.exclude(pk=new_doc.pk), new_doc)
+    older = versions.exclude(pk=new_doc.pk).values_list("pk", flat=True)
+    copy_walls(Document, dict.fromkeys(older, new_doc.pk), instead=True)
 
     current_path.is_current = False
     current_path.save(update_fields=["is_current"])

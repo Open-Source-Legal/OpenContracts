@@ -15,8 +15,8 @@ from opencontractserver.shared.services.authorization.annotation_rights import (
     view_rights,
 )
 from opencontractserver.shared.services.authorization.corpuses import (
+    covered_documents,
     document_record_error,
-    documents_open_in,
 )
 from opencontractserver.shared.services.authorization.ethical_walls import (
     fence,
@@ -406,7 +406,7 @@ class MetadataService(BaseService):
             return result
 
         readable_doc_ids = set(
-            documents_open_in(user, corpus_id)
+            covered_documents(user, corpus_id, own=True)
             .filter(pk__in=document_ids)
             .values_list("pk", flat=True)
         )

@@ -18,21 +18,23 @@ from django.db.models.functions import Coalesce
 from opencontractserver.annotations.models import Annotation
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
-from opencontractserver.shared.QuerySets import is_live
+from opencontractserver.shared.QuerySets import is_live, on_documents
 from opencontractserver.types.enums import AnnotationFilterMode
 from opencontractserver.types.enums import PermissionTypes as P
 
 from . import ethical_walls, refused, went_without
 from .corpuses import (
+    ROW_CORPUS,
     active_paths,
-    covered_by_row_corpus,
+    covered_paths,
     documents_in_corpus,
-    reachable_paths,
+    on_one_of,
+    readable_paths,
     shown_in,
     without_deleted_documents,
 )
 from .sources import analyses_by_own_rights, analysis_details, source_visible
-from .standard import authorized_rows, readable_rows
+from .standard import rows_by_own_rights
 
 
 def creation_paths(user, corpus_pk):
@@ -40,8 +42,8 @@ def creation_paths(user, corpus_pk):
     if not getattr(user, "is_authenticated", False):
         return DocumentPath.objects.none()
     return active_paths(corpus_pk).filter(
-        document__in=readable_rows(Document, user),
-        corpus__in=authorized_rows(Corpus, user, P.CREATE),
+        document__in=rows_by_own_rights(Document, user),
+        corpus__in=rows_by_own_rights(Corpus, user, P.CREATE),
     )
 
 
@@ -113,7 +115,7 @@ def document_rows(
     if ethical_walls.walled(user, document, P.READ):
         return model.objects.none()
     if corpus_id is None:
-        scope = Q(corpus__isnull=True) | Q(corpus__in=readable_rows(Corpus, user))
+        scope = Q(corpus__isnull=True) | Q(corpus__in=rows_by_own_rights(Corpus, user))
         scope &= Q(structural=True)
     else:
         scope = shown_in(corpus_id)
@@ -125,16 +127,6 @@ def document_rows(
     if not analysis_id:
         return rows.filter(analysis__isnull=True)
     return rows.filter(analysis__in=analyses_by_own_rights(user).filter(pk=analysis_id))
-
-
-def on_documents(documents) -> Q:
-    """Rows on ``documents``, and the parser output that these share with their copies."""
-    parsed = documents.filter(structural_annotation_set__isnull=False)
-    return Q(document__in=documents) | Q(
-        document__isnull=True,
-        structural=True,
-        structural_set_id__in=parsed.values("structural_annotation_set_id"),
-    )
 
 
 def rows_in_corpus(model, user, corpus_id, documents):
@@ -163,7 +155,7 @@ def _attached(user, corpus_id):
         shown_in(corpus_id)
         | Q(
             corpus__isnull=True,
-            document__in=readable_rows(Document, user),
+            document__in=rows_by_own_rights(Document, user),
         ),
         source_visible(user),
         ethical_walls.fence(Annotation, user),
@@ -208,7 +200,7 @@ def count_attached(user, corpus_pk) -> int:
 
 def shared_structure(user):
     """Parser output that all copies of a document share, where one can be read."""
-    copies = readable_rows(Document, user).filter(
+    copies = rows_by_own_rights(Document, user).filter(
         structural_annotation_set_id=OuterRef("structural_set_id")
     )
     return Q(document__isnull=True, structural=True) & Exists(copies)
@@ -219,7 +211,7 @@ def structure_in_a_corpus(user):
 
     It has the rights of its document, and those can come from the corpus.
     """
-    paths = reachable_paths(user)
+    paths = readable_paths(user)
     sets = paths.filter(document__structural_annotation_set__isnull=False)
     # Not correlated, so that a count over all annotations looks this up once.
     return Q(structural=True, corpus__isnull=True) & (
@@ -234,7 +226,7 @@ def structure_in_a_corpus(user):
 def _readable(model, user, field):
     """The row that ``field`` leads to is readable. Asked for each row (``EXISTS``), so a
     list has every row once without DISTINCT, and one row costs one lookup."""
-    return Q(Exists(readable_rows(model, user).filter(pk=OuterRef(f"{field}_id"))))
+    return Q(Exists(rows_by_own_rights(model, user).filter(pk=OuterRef(f"{field}_id"))))
 
 
 def _document_open(user):
@@ -243,7 +235,9 @@ def _document_open(user):
     The latter comes first. It takes a look at the index for each row, and the other one
     a list of all documents that ``user`` can read.
     """
-    return covered_by_row_corpus(user) | _readable(Document, user, "document")
+    return on_one_of(covered_paths(user, ROW_CORPUS)) | _readable(
+        Document, user, "document"
+    )
 
 
 def _corpus_open(user):
@@ -286,7 +280,9 @@ def export_rows(model, user, corpus_id, analysis_ids, mode):
     # The analysis field selects a mode independently of created_by_analysis,
     # which controls source privacy even for annotations in manual mode.
     selected = Q(
-        analysis__in=analysis_details(user, corpus_id).filter(pk__in=analysis_ids or [])
+        analysis__in=analysis_details(user).filter(
+            analyzed_corpus_id=corpus_id, pk__in=analysis_ids or []
+        )
     )
     if mode == AnnotationFilterMode.CORPUS_LABELSET_PLUS_ANALYSES:
         selected |= manual

@@ -15,9 +15,6 @@ from django.db.models import QuerySet
 
 from opencontractserver.analyzer.models import Analysis
 from opencontractserver.shared.services import BaseService
-from opencontractserver.shared.services.authorization.sources import (
-    analysis_details,
-)
 
 
 class AnalysisService(BaseService):
@@ -64,7 +61,9 @@ class AnalysisService(BaseService):
             user: The requesting user
             corpus_id: Optional corpus ID to scope the query
         """
-        qs = analysis_details(user, corpus_id)
+        qs = cls.filter_visible(Analysis, user)
+        if corpus_id is not None:
+            qs = qs.filter(analyzed_corpus_id=corpus_id)
         return qs.select_related(
             "analyzer", "analyzed_corpus", "creator"
         ).prefetch_related("analyzed_documents")
@@ -90,7 +89,7 @@ class AnalysisService(BaseService):
                 pk__in=analysis.analyzed_documents.values("pk")
             )
         qs = cls.filter_visible(Annotation, user).filter(
-            analysis__in=analysis_details(user).filter(pk=analysis.pk),
+            analysis__in=cls.filter_visible(Analysis, user).filter(pk=analysis.pk),
             document__in=documents,
         )
 

@@ -28,7 +28,6 @@ from opencontractserver.shared.services.authorization.roles import own_row
 from opencontractserver.shared.services.authorization.sources import (
     editable_columns,
     editable_fieldsets,
-    extract_details,
 )
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
@@ -252,7 +251,8 @@ class ExtractService(BaseService):
         from opencontractserver.documents.models import Document
 
         went_without(user, Document, document_pks)
-        covered = covered_documents(user, extract.corpus_id)
+        corpus = () if extract.corpus_id is None else (extract.corpus_id,)
+        covered = covered_documents(user, *corpus)
         if action == PermissionTypes.UPDATE:  # What is not in it cannot be taken out.
             covered = covered.filter(pk__in=extract.documents.values("pk"))
         went_without(user, Document, document_pks, action, among=covered)
@@ -459,7 +459,7 @@ class ExtractService(BaseService):
             return ServiceResult.failure(
                 f"axis must be one of {', '.join(cls.ITERATION_AXES)}"
             )
-        sources = extract_details(user).select_related("fieldset", "corpus")
+        sources = cls.filter_visible(Extract, user).select_related("fieldset", "corpus")
         source = cls.find(sources, source_pk, user)
         if source and not cls.is_readable(Fieldset, source.fieldset_id, user):
             source = None
@@ -481,8 +481,8 @@ class ExtractService(BaseService):
         # N counts existing siblings + the source itself, so users can't easily
         # collide names by repeated forking.
         if not name:
-            siblings = extract_details(user).filter(parent_extract=source).count()
-            name = f"{source.name} (iteration {siblings + 1})"
+            iterations = cls.filter_visible(Extract, user).filter(parent_extract=source)
+            name = f"{source.name} (iteration {iterations.count() + 1})"
 
         extract = cls.create(
             user,
@@ -693,7 +693,9 @@ class ExtractService(BaseService):
             user: The requesting user
             corpus_id: Optional corpus ID to scope the query
         """
-        qs = extract_details(user, corpus_id)
+        qs = cls.filter_visible(Extract, user)
+        if corpus_id is not None:
+            qs = qs.filter(corpus_id=corpus_id)
         qs = (
             qs.annotate(
                 _fieldset_visible=Exists(

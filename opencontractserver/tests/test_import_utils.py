@@ -268,7 +268,7 @@ class TestImportAnnotationsPermissionInvariants(TestCase):
 
     An annotation has no grants of its own. They are not consulted by:
         * ``AnnotationQuerySet.visible_to_user`` (uses doc/corpus + structural + creator)
-        * ``AnnotationService._compute_effective_permissions`` (doc/corpus only)
+        * ``parent_rights`` (doc/corpus only)
         * ``user_can`` for annotations (delegates to optimizer)
 
     These tests exist so any future regression that re-introduces

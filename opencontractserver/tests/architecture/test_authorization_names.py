@@ -24,7 +24,7 @@ OTHERS = {
     },
     "leaves a record": {"codename", "not_found", "opened", "refused", "went_without"},
     "loads what a check looks up": {"load_for_checks"},
-    "is a part of ``authorized`` or ``holds``": {
+    "is a part of ``by_own_rights`` or ``has_own_rights``": {
         "get_users_permissions_for_obj",
         "grant_ids",
         "granted_to_groups",
@@ -32,7 +32,7 @@ OTHERS = {
         "shown_by_public_corpus",
         "shown_label_sets",
     },
-    "is authorized, for the pipeline, which walls do not stop": {
+    "is ``by_own_rights``, for the pipeline, which walls do not stop": {
         "readable_but_for_walls",
     },
     "says who somebody is, or who reads something": {
@@ -107,7 +107,7 @@ def only_passes_on(function, names):
 def test_nothing_is_a_second_name():
     """``may(user, corpus, P.UPDATE)`` says it. A function that only says the same would
     have to be looked up."""
-    one_row = {"can", "holds", "may", "owns"}
+    one_row = {"can", "has_own_rights", "may", "owns"}
     hits = []
     for path in sorted(PACKAGE.glob("*.py")):
         module = path.stem
@@ -118,3 +118,18 @@ def test_nothing_is_a_second_name():
             if only_passes_on(function, one_row)
         ]
     assert not hits, f"Call what these call: {hits}"
+
+
+def test_documents_in_a_corpus_are_five_questions():
+    """A parameter of one of these says more: all corpuses, the past, or some rows."""
+    about = {"active_paths", "covered_paths", "readable_paths"}
+    about |= {"covered_documents", "documents_in_corpus"}
+    found = {
+        f"{path.stem}.{name}"
+        for path in PACKAGE.glob("*.py")
+        for name, function in functions(path.stem).items()
+        if "corpus_id" in {each.arg for each in function.args.args}
+        and re.search(r"paths|documents", name)
+        and not name.startswith("folder_")
+    }
+    assert found == {f"corpuses.{name}" for name in about}

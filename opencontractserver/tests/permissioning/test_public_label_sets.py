@@ -18,7 +18,7 @@ from opencontractserver.annotations.models import (
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.mcp.resources import get_corpus_resource
 from opencontractserver.mcp.tools import get_corpus_info
-from opencontractserver.shared.services.authorization.standard import authorized
+from opencontractserver.shared.services.authorization.standard import by_own_rights
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tests.helpers import execute_as
 from opencontractserver.tests.permissioning.test_ethical_walls import enforced
@@ -69,7 +69,7 @@ class PublicLabelSetTests(TestCase):
     def reach(self, user, row, action=P.READ) -> bool:
         """The list filter and the single check, which must agree."""
         rows = type(row).objects.filter(pk=row.pk)
-        listed = rows.filter(authorized(type(row), user, action)).exists()
+        listed = rows.filter(by_own_rights(type(row), user, action)).exists()
         self.assertEqual(BaseService.user_has(row, user, action), listed)
         return listed
 
@@ -197,6 +197,8 @@ class PublicLabelSetTests(TestCase):
 
     def test_other_models_get_no_extra_rule(self):
         """The rule adds a subquery, so only label models may carry it."""
-        sql = str(Corpus.objects.filter(authorized(Corpus, self.reader, P.READ)).query)
+        sql = str(
+            Corpus.objects.filter(by_own_rights(Corpus, self.reader, P.READ)).query
+        )
         self.assertNotIn("labelset", sql.lower().split("where")[1])
-        self.assertIsInstance(authorized(LabelSet, self.reader, P.READ), Q)
+        self.assertIsInstance(by_own_rights(LabelSet, self.reader, P.READ), Q)

@@ -1054,7 +1054,7 @@ class GroupObjectPermissionVisibilityTest(TestCase):
     """Regression coverage for issue #1714 — ``QuerySet.visible_to_user``
     must honour *group* object-permissions, not just *user* ones.
 
-    ``Manager.user_can`` resolves group grants: ``holds``
+    ``Manager.user_can`` resolves group grants: ``has_own_rights``
     asks for both. Before the fix, the
     ``PermissionQuerySet`` / ``DocumentQuerySet`` / ``AnnotationQuerySet``
     bodies in ``shared/QuerySets.py`` only joined the *user*

@@ -119,14 +119,6 @@ _REPAIRED = (
 CHANGES = SIGNED_IN & EachOf(MADE_BY_PEOPLE | _REPAIRED, INHERITED)
 
 
-def document_for_request(document_id):
-    return row_by_id(Document, document_id)
-
-
-def corpus_for_request(corpus_id):
-    return row_by_id(Corpus, corpus_id)
-
-
 @deciding()
 def parent_rights(user, document_id, corpus_id=None):
     """What ``user`` may do with the rows people make on a document, in a corpus or not.
@@ -135,12 +127,12 @@ def parent_rights(user, document_id, corpus_id=None):
     """
     if user is None:
         return Rights()
-    document = document_for_request(document_id)
+    document = row_by_id(Document, document_id)
     if document is None:
         return Rights()
     corpus = None
     if corpus_id is not None:
-        corpus = corpus_for_request(corpus_id)
+        corpus = row_by_id(Corpus, corpus_id)
         if corpus is None:
             return Rights()
 

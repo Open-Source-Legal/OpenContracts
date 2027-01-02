@@ -36,9 +36,8 @@ from opencontractserver.enrichment.resolver import (
     document_identity_candidates,
 )
 from opencontractserver.enrichment.writer import EnrichmentWriter, WriteResult
-from opencontractserver.shared.services.authorization.links import citations
 from opencontractserver.shared.services.base import BaseService
-from opencontractserver.types.enums import JobStatus
+from opencontractserver.types.enums import JobStatus, PermissionTypes
 from opencontractserver.utils.files import read_field_file_text
 from opencontractserver.utils.frontend_paths import document_in_corpus_path
 
@@ -1090,7 +1089,8 @@ class EnrichmentService:
             rows = CorpusReference.objects.filter(
                 pk__in=reference_ids, target_document_id__isnull=False
             )
-            return set(citations(rows, report_to).values_list("pk", flat=True))
+            rows = BaseService.allowed(rows, report_to, PermissionTypes.READ)
+            return set(rows.values_list("pk", flat=True))
 
         # One query instead of O(N) row-by-row saves (corpora carry
         # hundreds-to-thousands of law references at demo scale).

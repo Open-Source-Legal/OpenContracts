@@ -21,12 +21,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.extracts.models import Datacell, Fieldset
+from opencontractserver.extracts.models import Datacell, Extract, Fieldset
 from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services.authorization.corpuses import active_paths
-from opencontractserver.shared.services.authorization.sources import (
-    extract_details,
-)
 from opencontractserver.shared.services.base import BaseService
 
 # The default profile fieldset + its columns. This is the single source of truth
@@ -267,8 +264,9 @@ class CorpusDataStoryService(BaseService):
         # Filter before choosing the most recent profile. A hidden extract
         # cannot supply or displace the reader's visible results.
         profile_extract = (
-            extract_details(user, corpus_pk)
+            cls.filter_visible(Extract, user)
             .filter(
+                corpus_id=corpus_pk,
                 fieldset__in=cls.filter_visible(Fieldset, user),
                 fieldset__name=DEFAULT_PROFILE_FIELDSET_NAME,
                 corpus_action__isnull=False,

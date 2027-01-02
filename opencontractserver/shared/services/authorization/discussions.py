@@ -17,11 +17,11 @@ from . import ethical_walls
 from .roles import is_creator, site_admin
 from .rules import AUTHOR, OWN_RIGHTS, Rule
 from .standard import (
+    by_own_rights,
     grant_ids,
     granted_to_groups,
-    readable,
-    readable_rows,
     readers_among,
+    rows_by_own_rights,
 )
 
 # Lookups to the matter a conversation is about, from it and from its messages.
@@ -44,8 +44,8 @@ def _open_matter(user) -> Q:
 
     One that was about a corpus as well stays closed to a creator who had lost that.
     """
-    corpus = Q(chat_with_corpus__in=readable_rows(Corpus, user))
-    document = Q(chat_with_document__in=readable_rows(Document, user))
+    corpus = Q(chat_with_corpus__in=rows_by_own_rights(Corpus, user))
+    document = Q(chat_with_document__in=rows_by_own_rights(Document, user))
     return (
         (corpus & Q(chat_with_document__isnull=True))
         | (document & Q(chat_with_corpus__isnull=True))
@@ -275,7 +275,7 @@ def conversations(rows, user):
     A thread belongs to its matter. Having started it opens it only along with that, so
     whoever loses the corpus also loses what others go on writing there.
     """
-    direct = readable(rows.model, user)
+    direct = by_own_rights(rows.model, user)
     signed_in = getattr(user, "is_authenticated", False)
     own = direct
     if signed_in:
