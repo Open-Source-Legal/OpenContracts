@@ -205,7 +205,7 @@ which gives the arguments. Refused reads are in the audit trail only.
 | App | Service module | Key methods |
 |-----|----------------|-------------|
 | `corpuses` | `services/corpus_service.py` (`CorpusService`) | `get_by_slug` (the one lookup by corpus slug, with an optional creator slug; a corpus slug alone can match several corpora), `delete_corpus`, `set_visibility`, `update_description`, `fork`, `re_embed`, `grant_creator_permissions`. Some also take the ID of the corpus (`…_by_id`) |
-| `corpuses` | `services/corpus_documents.py` (`CorpusDocumentService`) | `get_corpus_documents` (corpus-as-gate), `get_corpus_documents_visible_to_user` (MIN-perm), `get_corpus_document_by_slug`, `add_documents_to_corpus`, `remove_documents_from_corpus` (also `…_by_id`) |
+| `corpuses` | `services/corpus_documents.py` (`CorpusDocumentService`) | `get_corpus_documents` (corpus-as-gate), `get_corpus_documents_visible_to_user` (MIN-perm), `get_corpus_document_by_slug` (with an optional creator slug; a document slug alone can match several documents of a corpus), `add_documents_to_corpus`, `remove_documents_from_corpus` (also `…_by_id`) |
 | `corpuses` | `services/corpus_actions.py` (`CorpusActionService`) | `create_action`, `update_action`, `add_template`, `run_action` (on one document), `batch_run_action` |
 | `corpuses` | `services/labels.py` (`CorpusLabelService`) | `list_offered`, `find_or_add` (for people), `ensure` (for imports and agents) |
 | `corpuses` | `services/votes.py` (`CorpusVoteService`) | `vote`, `take_back` |

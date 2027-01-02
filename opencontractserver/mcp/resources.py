@@ -4,7 +4,9 @@ Resources provide static content for context windows, representing specific enti
 
 Each function takes the corpus part of its URI as ``corpus_address``:
 ``{creator_slug}/{corpus_slug}``, or the corpus slug alone (see
-``CorpusService.get_by_slug``).
+``CorpusService.get_by_slug``). The document part is a ``document_address``:
+``{document_creator_slug}:{document_slug}``, or the document slug alone (see
+``CorpusDocumentService.get_corpus_document_by_slug``).
 """
 
 from __future__ import annotations
@@ -73,13 +75,13 @@ def get_corpus_resource(
 
 def get_document_resource(
     corpus_address: str,
-    document_slug: str,
+    document_address: str,
     user: UserOrAnonymous | None = None,
 ) -> str:
     """
     Get document resource content.
 
-    URI: document://{creator_slug}/{corpus_slug}/{document_slug}
+    URI: document://{creator_slug}/{corpus_slug}/{document_address}
     Returns: JSON with document metadata and extracted text
 
     Note: Document membership is resolved through CorpusDocumentService so
@@ -98,8 +100,8 @@ def get_document_resource(
     # Source of truth for corpus-scoped document lookup; raises
     # ``Document.DoesNotExist`` IDOR-safely when the slug isn't in the
     # corpus or the user lacks corpus READ.
-    document = CorpusDocumentService.get_corpus_document_by_slug(
-        user=user, corpus=corpus, slug=document_slug
+    document = CorpusDocumentService.get_corpus_document_by_address(
+        user, corpus, document_address
     )
 
     # Read extracted text
@@ -118,6 +120,7 @@ def get_document_resource(
     return json.dumps(
         {
             "slug": document.slug,
+            "document_creator_slug": document.creator.slug,
             "title": document.title or "",
             "description": document.description or "",
             "file_type": document.file_type or "application/pdf",
@@ -133,14 +136,14 @@ def get_document_resource(
 
 def get_annotation_resource(
     corpus_address: str,
-    document_slug: str,
+    document_address: str,
     annotation_id: int,
     user: UserOrAnonymous | None = None,
 ) -> str:
     """
     Get annotation resource content.
 
-    URI: annotation://{creator_slug}/{corpus_slug}/{document_slug}/{annotation_id}
+    URI: annotation://{creator_slug}/{corpus_slug}/{document_address}/{annotation_id}
     Returns: JSON with annotation details including label and bounding box
 
     Note: Document membership is resolved through CorpusDocumentService, then
@@ -161,8 +164,8 @@ def get_annotation_resource(
     # Source of truth for corpus-scoped document lookup; raises
     # ``Document.DoesNotExist`` IDOR-safely when the slug isn't in the
     # corpus or the user lacks corpus READ.
-    document = CorpusDocumentService.get_corpus_document_by_slug(
-        user=user, corpus=corpus, slug=document_slug
+    document = CorpusDocumentService.get_corpus_document_by_address(
+        user, corpus, document_address
     )
 
     # Use query optimizer for efficient permission checking
