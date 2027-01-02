@@ -24,7 +24,11 @@ from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
 
 from opencontractserver.shared.db_utils import without_tree_walk
-from opencontractserver.shared.grant_cache import grant_table, load_grants
+from opencontractserver.shared.grant_cache import (
+    grant_table,
+    load_grants,
+    model_permission_grants,
+)
 from opencontractserver.shared.request_memo import deciding
 from opencontractserver.shared.user_can_mixin import (
     is_deactivated,
@@ -44,7 +48,7 @@ from . import (
     notes,
     sources,
 )
-from .actions import VERBS
+from .actions import CRUD, VERBS
 from .ethical_walls import applies, fence, look_up_walls, walled
 from .roles import is_authority_admin
 from .rules import (
@@ -599,6 +603,30 @@ def rights(
         closed = [action for action in walls if walled(actor, row, action)]
         held[row.pk] = answers[key].difference(closed)
     return held
+
+
+def rights_by_name(user, row, held: Iterable[P]) -> list[str]:
+    """What the API calls the rights ``held`` to ``row``, such as ``update_corpus``.
+
+    Sharing and publishing are for rows with grants.
+
+    An annotation or relationship is shown as a part of its document. Whoever is shown
+    one reads it, also in an earlier version of the document, where nobody changes it.
+    """
+    model, options = type(row), row._meta
+    shown = set(held)
+    if policy_for(model).inherits:
+        shown.add(P.READ)
+    elif not takes_grants(model):
+        shown &= CRUD
+    names = {f"{VERBS[action]}_{options.model_name}" for action in shown}
+    # Whoever publishes any row of a model holds that right on the model itself.
+    publish = f"publish_{options.model_name}"
+    if takes_grants(model) and (
+        f"{options.app_label}.{publish}" in model_permission_grants(user)
+    ):
+        names.add(publish)
+    return sorted(names)
 
 
 def load_for_checks(rows, user, actions):

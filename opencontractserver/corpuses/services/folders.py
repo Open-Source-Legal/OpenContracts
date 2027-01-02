@@ -25,13 +25,11 @@ from typing import TYPE_CHECKING, Any
 from django.db import IntegrityError, transaction
 from django.db.models import QuerySet
 
+from opencontractserver.corpuses.services.folder_rules import FolderRules
 from opencontractserver.corpuses.services.paths import CorpusPathService
 from opencontractserver.shared.db_utils import hold_row
-from opencontractserver.shared.services.authorization import corpuses as access
-from opencontractserver.shared.services.authorization import may, one_of, went_without
 from opencontractserver.shared.services.authorization.ethical_walls import walled_rows
 from opencontractserver.shared.services.authorization.other_rules import also_decides
-from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
 
@@ -62,7 +60,7 @@ def _is_folder_name_collision(exc: IntegrityError) -> bool:
     return _FOLDER_NAME_CONSTRAINT in str(exc)
 
 
-class FolderCRUDService(BaseService):
+class FolderCRUDService(FolderRules):
     """Folder CRUD, the folder tree, search, and bulk structure creation.
 
     Read methods require corpus READ; write methods require corpus UPDATE,
@@ -78,7 +76,7 @@ class FolderCRUDService(BaseService):
         from opencontractserver.corpuses.models import CorpusFolder
 
         folders = cls.filter_visible(CorpusFolder, user).without_tree_fields()
-        return one_of(
+        return cls.one_of(
             folders.select_related("corpus"), folder_pk, user, action, required=True
         )
 
@@ -88,9 +86,9 @@ class FolderCRUDService(BaseService):
         from opencontractserver.corpuses.models import CorpusFolder
 
         try:
-            return access.folders_in(user, corpus.pk).get(pk=folder_pk)
+            return cls.folders_in(user, corpus.pk).get(pk=folder_pk)
         except CorpusFolder.DoesNotExist:
-            went_without(user, CorpusFolder, [folder_pk])
+            cls.went_without(user, CorpusFolder, [folder_pk])
             raise
 
     @staticmethod
@@ -142,7 +140,7 @@ class FolderCRUDService(BaseService):
         # Build optimized query
         # Note: Don't use order_by("tree_path") as tree_path is a CTE annotation
         # that requires special handling. Frontend reconstructs tree from parentId.
-        qs = access.folders_in(user, corpus_id).select_related("corpus", "creator")
+        qs = cls.folders_in(user, corpus_id).select_related("corpus", "creator")
 
         # Filter to specific parent if requested
         if parent_id is not None:
@@ -229,7 +227,7 @@ class FolderCRUDService(BaseService):
             if folder.parent_id is not None and folder.parent_id not in folder_by_id:
                 folder.parent = None  # Behind a wall, so this one shows at the top.
 
-        paths = access.folder_paths((f.id, f.parent_id, f.name) for f in folders)
+        paths = cls.folder_paths((f.id, f.parent_id, f.name) for f in folders)
 
         # Descendant counts via iterative post-order DFS (explicit stack, so a
         # deep tree cannot raise ``RecursionError``):
@@ -294,7 +292,7 @@ class FolderCRUDService(BaseService):
         except CorpusFolder.DoesNotExist:
             return None
 
-        if not access.can_access_folder(user, folder, PermissionTypes.READ):
+        if not cls.can_access_folder(user, folder, PermissionTypes.READ):
             return None
 
         return folder
@@ -386,7 +384,7 @@ class FolderCRUDService(BaseService):
         from opencontractserver.corpuses.models import CorpusFolder
 
         # Permission check
-        if not may(user, corpus, PermissionTypes.UPDATE):
+        if cls.require_permission(corpus, user, PermissionTypes.UPDATE):
             return None, WRITE_DENIED
 
         # Validate parent belongs to same corpus
@@ -489,7 +487,7 @@ class FolderCRUDService(BaseService):
         from opencontractserver.corpuses.models import CorpusFolder
 
         # Permission check
-        if not access.can_access_folder(user, folder, PermissionTypes.UPDATE):
+        if not cls.can_access_folder(user, folder, PermissionTypes.UPDATE):
             return False, WRITE_DENIED
 
         # Update folder
@@ -620,7 +618,7 @@ class FolderCRUDService(BaseService):
         from opencontractserver.corpuses.models import CorpusFolder
 
         # Permission check
-        if not access.can_access_folder(user, folder, PermissionTypes.UPDATE):
+        if not cls.can_access_folder(user, folder, PermissionTypes.UPDATE):
             return False, WRITE_DENIED
 
         # Cannot move to itself
@@ -766,7 +764,7 @@ class FolderCRUDService(BaseService):
             Requires corpus DELETE permission
         """
         # Permission check
-        if not access.can_access_folder(user, folder, PermissionTypes.DELETE):
+        if not cls.can_access_folder(user, folder, PermissionTypes.DELETE):
             return (
                 False,
                 "Permission denied: You do not have delete access to this corpus",
@@ -780,7 +778,7 @@ class FolderCRUDService(BaseService):
                     if move_children_to_parent
                     else (folder.descendants(), PermissionTypes.DELETE)
                 )
-                if access.folder_that_has_to_stay(user, below, wanted):
+                if cls.folder_that_has_to_stay(user, below, wanted):
                     return False, "Cannot delete folder: a folder in it has to be kept."
 
                 if move_children_to_parent:
@@ -940,7 +938,7 @@ class FolderCRUDService(BaseService):
         """The folder at ``path``, made with its parents if need be, and an error or ""."""
         from opencontractserver.corpuses.models import CorpusFolder
 
-        if not may(user, corpus, PermissionTypes.UPDATE):
+        if cls.require_permission(corpus, user, PermissionTypes.UPDATE):
             return None, WRITE_DENIED
         folder = None
         with transaction.atomic():
@@ -1004,7 +1002,7 @@ class FolderCRUDService(BaseService):
         from opencontractserver.corpuses.models import CorpusFolder
 
         # Permission check
-        if not may(user, corpus, PermissionTypes.UPDATE):
+        if cls.require_permission(corpus, user, PermissionTypes.UPDATE):
             return {}, 0, 0, WRITE_DENIED
 
         if not folder_paths:
@@ -1101,8 +1099,10 @@ also_decides(
     "corpuses.CorpusFolder",
     "delete it with the folders in it",
     "corpuses/services/folders.py::delete_folder",
-    lambda user, folder: access.can_access_folder(user, folder, PermissionTypes.DELETE)
-    and not access.folder_that_has_to_stay(
+    lambda user, folder: FolderCRUDService.can_access_folder(
+        user, folder, PermissionTypes.DELETE
+    )
+    and not FolderCRUDService.folder_that_has_to_stay(
         user, folder.descendants(), PermissionTypes.DELETE
     ),
 )

@@ -388,8 +388,8 @@ class LabelSetOfAPublicCorpusTests(PublicationCase):
             self.assertTrue(self.use(self.labels)["ok"])
 
         with patch(
-            "opencontractserver.shared.services.authorization.corpuses"
-            ".check_publication",
+            "opencontractserver.corpuses.services.visibility"
+            ".CorpusVisibilityService.check_publication",
             side_effect=choose_meanwhile,
         ):
             self.assertEqual(
@@ -410,7 +410,7 @@ class LabelSetOfAPublicCorpusTests(PublicationCase):
             return False
 
         with patch(
-            "opencontractserver.shared.services.records.is_locked_by_other",
+            "opencontractserver.shared.services.records.RecordService.is_locked_by_other",
             side_effect=publish_meanwhile,
         ):
             self.assertIn("meanwhile", self.use(self.labels)["message"])

@@ -16,10 +16,10 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q, QuerySet
 
+from opencontractserver.annotations.services.label_service import LabelService
 from opencontractserver.constants.corpus_lifecycle import PUBLISH_BATCH_SIZE
 from opencontractserver.shared.access_events import set_public
-from opencontractserver.shared.services.authorization import refused
-from opencontractserver.shared.services.authorization.labels import can_show
+from opencontractserver.shared.services.authorization.corpuses import active_paths
 from opencontractserver.shared.services.authorization.other_rules import also_decides
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
@@ -39,6 +39,10 @@ class CorpusVisibilityService(BaseService):
         "A public corpus shows its label set to everyone, and you may not edit this "
         "private one. Choose another label set."
     )
+    PUBLICATION_BLOCKED = (
+        "Cannot publish this corpus. Remove or copy documents shared with another "
+        "owner's private corpus before publishing."
+    )
 
     @classmethod
     def publish_error(cls, user: Any, corpus: Corpus) -> str:
@@ -57,6 +61,32 @@ class CorpusVisibilityService(BaseService):
         )
 
     @classmethod
+    def check_publication(cls, corpus, *, lock=False):
+        """Preflight before enqueue, then repeat under locks at the public transition."""
+        from opencontractserver.documents.models import Document, DocumentPath
+
+        ids = active_paths(corpus.pk).values("document_id")
+        if lock:
+            # The caller holds the corpus row. Lock shared records in a stable order
+            # before examining other memberships or changing any document flag.
+            ids = list(
+                Document.objects.select_for_update()
+                .filter(pk__in=ids)
+                .order_by("pk")
+                .values_list("pk", flat=True)
+            )
+        if (
+            DocumentPath.objects.live(document_id__in=ids, corpus__is_public=False)
+            .exclude(corpus_id=corpus.pk)
+            .exclude(corpus__creator_id=corpus.creator_id)
+            .exists()
+        ):
+            raise ValidationError(
+                cls.PUBLICATION_BLOCKED, code="shared_private_document"
+            )
+        return ids
+
+    @classmethod
     def label_set_error(
         cls,
         user: Any,
@@ -70,9 +100,13 @@ class CorpusVisibilityService(BaseService):
         corpus shows already is no question any more.
         """
         shown = corpus.label_set if corpus.is_public else None
-        if label_set is None or label_set == shown or can_show(user, corpus, label_set):
+        if (
+            label_set is None
+            or label_set == shown
+            or LabelService.can_show(user, corpus, label_set)
+        ):
             return ""
-        refused(user, label_set, PermissionTypes.UPDATE)
+        cls.refused(user, label_set, PermissionTypes.UPDATE)
         return cls.PRIVATE_LABELS
 
     @classmethod

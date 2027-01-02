@@ -205,7 +205,7 @@ tasks, agent tools and `utils/`, the functions that take a user (`user`, `user_i
 Everything else on the server follows the rule for tasks: services, the pipeline, models
 and commands.
 
-Use `BaseService.get_or_none`, `roles.py::owned_rows` for what stays with the
+Use `BaseService.get_or_none`, `BaseService.owned_rows` for what stays with the
 author, or a named policy. `CHECKED_AFTER_LOOKUP` and `CHECKED_FOR_THE_USER`
 (`opencontractserver/tests/architecture/test_authorization_consumers.py`) name the
 functions whose lookups are checked elsewhere, and say where. Those lists only shrink.
@@ -232,7 +232,7 @@ left out on purpose, with the reason. It covers all of `config/` and `opencontra
 
 | Found | Do this instead |
 |---|---|
-| `require_update` or `whoever_wrote_it` with a value that may waive the check in `corpuses.py::can_replace_document` | Leave the argument out |
+| `require_update` or `whoever_wrote_it` with a value that may waive the check in `versions.py::can_replace_document` | Leave the argument out |
 | `is_public` set by hand: an assignment, `create`, `update`, `get_or_create`, `bulk_update`, a constructor | `access_events.py::set_public`. Where that does not fit: `record_publication` after the write and in its transaction. The write then goes into `SETS_THE_FLAG` with who may do it |
 | A `Datacell` query that does not mention `extract` | Filter on the extract, or on `extract__isnull=True` for metadata |
 

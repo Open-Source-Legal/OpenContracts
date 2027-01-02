@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import ast
 import re
+from collections.abc import Collection, Iterator
 from pathlib import Path
 
 from opencontractserver.constants.tools import TOOL_ACTOR_IDENTITY_PARAMS
@@ -624,26 +625,43 @@ def unseen_lookups(source: str):
 _DECISIONS: frozenset[str] = frozenset(
     {
         "allowed",
+        "by_own_rights",
+        "checked",
         "filter_retrievable",
         "filter_visible",
         "filter_visible_qs",
         "find",
         "get_all_or_none",
         "get_or_none",
+        "has_own_rights",
         "has_perm",
         "has_perms",
+        "is_checked",
+        "is_locked_by_other",
         "is_readable",
         "is_staff",
         "is_superuser",
-        "none_of",
+        "not_found",
+        "one_of",
+        "opened",
+        "own_row",
+        "owned_rows",
+        "owns",
+        "published",
+        "refused",
         "require_all_deletable",
         "require_deletable",
         "require_permission",
         "retrieval_documents",
         "rights",
+        "rights_by_name",
+        "shared_beyond",
+        "shared_with",
+        "unwalled",
         "user_can",
         "user_has",
         "visible_to_user",
+        "went_without",
     }
 )
 # So is asking a rule of a service, which is called something like these.
@@ -694,7 +712,44 @@ def _decides(name: str) -> bool:
     return name in _DECISIONS or _A_RULE.search(name) is not None
 
 
-_NOT_FOUND: frozenset[str] = frozenset({"not_found", "note_not_found", "none_of"})
+def authorization_names(source: str, modules: Collection[str]) -> Iterator[str]:
+    """What ``source`` uses of the authorization package, as ``module.name``.
+
+    ``modules`` are the modules of the package. Its own functions are in ``__init__``. A
+    module that is imported and never used is there by itself.
+    """
+    tree = ast.parse(source)
+    root = _PACKAGE.rpartition(".")[0]
+    whole: dict[str, str] = {}  # Local names of the package and its modules.
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.startswith(_PACKAGE):
+                    whole[alias.asname or alias.name] = alias.name[len(_PACKAGE) + 1 :]
+        elif isinstance(node, ast.ImportFrom) and node.module is not None:
+            for alias in node.names:
+                local = alias.asname or alias.name
+                if f"{node.module}.{alias.name}" == _PACKAGE:
+                    whole[local] = ""
+                elif node.module == _PACKAGE and alias.name in modules:
+                    whole[local] = alias.name
+                elif node.module.startswith(_PACKAGE):
+                    yield f"{node.module[len(_PACKAGE) + 1 :] or '__init__'}.{alias.name}"
+    used = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute):
+            owner = ast.unparse(node.value)
+            for local, module in whole.items():
+                if owner == local and not (module == "" and node.attr in modules):
+                    used.add(local)
+                    yield f"{module or '__init__'}.{node.attr}"
+                elif module == "" and owner.startswith(f"{local}."):
+                    used.add(local)
+                    yield f"{owner[len(local) + 1 :]}.{node.attr}"
+    yield from (module or root for local, module in whole.items() if local not in used)
+
+
+_NOT_FOUND: frozenset[str] = frozenset({"not_found", "note_not_found"})
 
 
 def one_sided_lookups(source: str):

@@ -46,7 +46,7 @@ User = get_user_model()
 logger = logging.getLogger(__name__)
 
 # For documents that are mocks, or in no corpus. ``test_hidden_rows.py`` has the rule.
-CAN_OPEN = "opencontractserver.tasks.doc_tasks.can_open"
+CAN_OPEN = "opencontractserver.tasks.doc_tasks.CorpusDocumentService.can_open"
 
 
 class DocumentPipelineRoutingTestCase(SimpleTestCase):

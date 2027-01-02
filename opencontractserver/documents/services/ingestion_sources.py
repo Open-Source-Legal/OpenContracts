@@ -10,7 +10,6 @@ from django.db import IntegrityError, transaction
 from opencontractserver.documents.models import IngestionSource
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization.other_rules import also_decides
-from opencontractserver.shared.services.authorization.roles import own_row, owns
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
@@ -28,7 +27,9 @@ class IngestionSourceService(BaseService):
     def _own(
         user: Any, source_pk: Any, action: PermissionTypes
     ) -> IngestionSource | None:
-        return own_row(IngestionSource.objects.all(), source_pk, user, action)
+        return BaseService.own_row(
+            IngestionSource.objects.all(), source_pk, user, action
+        )
 
     @classmethod
     def for_upload(cls, user: Any, source_pk: Any) -> IngestionSource | None:
@@ -96,5 +97,5 @@ also_decides(
     "documents.IngestionSource",
     "upload from it, change it and delete it",
     "documents/services/ingestion_sources.py::_own",
-    lambda user, source: owns(user, source, PermissionTypes.UPDATE),
+    lambda user, source: BaseService.owns(user, source, PermissionTypes.UPDATE),
 )

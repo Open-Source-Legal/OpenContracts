@@ -137,7 +137,7 @@ after closing, and how to repair data from old releases.
 
 **Replacing a document**, by upload or by restoring a version, takes UPDATE on the
 corpus, and UPDATE on the document or having created its first version
-(`corpuses.py::can_replace_document`). Restoring also takes READ on the old version. The
+(`versions.py::can_replace_document`). Restoring also takes READ on the old version. The
 new version belongs to the creator of the first one and keeps its grants. The person who
 added it is recorded on its path. Editing a document (`updateDocument`) cannot exchange
 its file.
@@ -154,7 +154,7 @@ changes it, while they can read the corpus.
 renames and moves them, and DELETE deletes them, because that can trash what is inside.
 Moving documents between folders takes UPDATE on the corpus, and covers the documents that
 the person can read there. A path starts below the nearest folder further up that a wall
-hides from the person, also in an export (`corpuses.py::folder_paths`).
+hides from the person, also in an export (`folder_rules.py::folder_paths`).
 
 **Relationships between documents** need READ on the corpus and on both documents.
 Changing one takes the same right on all three
@@ -166,18 +166,18 @@ article of a corpus with `updateCorpusDescription` or have a logo made for it, e
 manage ingestion sources, change a corpus action or delete a column of an extract,
 whatever has been granted. Upload tokens are for the creator and superusers. All of this
 stops at a wall, and at a legal hold on UPDATE, whatever right it takes itself
-(`roles.py::owned_rows`, `owns`). Only taking an upload token back works under a hold,
+(`BaseService.owned_rows`, `owns`). Only taking an upload token back works under a hold,
 because the hold does not stop the uploads that the token lets in. A token works for as long
 as whoever issued it could issue it (`CorpusAccessToken.why_invalid`): not after they were
 deactivated, lost the corpus or the role, or were walled off. Tokens from before the issuer
 was kept have none, so only the other limits end them (expiry, revocation, the worker account).
 To bring one under this rule, revoke it and issue another. An upload that names no corpus
 goes to the personal corpus of the user by the same rule as any other
-(`imports.py::personal_destination`). The short description and the icon of a corpus are not
+(`import_destinations.py::personal_destination`). The short description and the icon of a corpus are not
 reserved: `updateCorpus` changes them for anyone with UPDATE. The article editor on the
 corpus page uploads `Readme.CAML` to the path of the article
 (`document_imports/services.py::_article_path`), so the rules for uploads apply to it instead:
-UPDATE on the corpus, and for a new version also what `corpuses.py::can_replace_document` asks.
+UPDATE on the corpus, and for a new version also what `versions.py::can_replace_document` asks.
 
 ## Annotations, relationships and notes
 
@@ -264,7 +264,7 @@ worker uploads, except for the labels of built-in features
 ([`corpuses/services/labels.py`](../../opencontractserver/corpuses/services/labels.py)).
 The label selector also takes UPDATE on the corpus. If the set has the label already, but
 not for this person, nothing is added twice: they get the same refusal as for a label that
-they may not add (`labels.py::unavailable_labels`).
+they may not add (`label_rules.py::unavailable_labels`).
 
 New corpuses use the default label set, which everyone sees. The first label that it
 lacks gives the corpus a set of its own (`Corpus.ensure_labels_and_labelset`), which
@@ -277,12 +277,12 @@ and UPDATE on the corpus give the same on the set
 of an imported or forked corpus does so too. Rights on the set itself count as well. Any
 other private set needs a grant of its own, also from people who can read a corpus that
 uses it. Whoever may annotate in a corpus can use the labels of its set without such a
-grant (`labels.py::can_use_label`).
+grant (`label_rules.py::can_use_label`).
 
 An export or fork takes along the labels that its rows carry. It adds the unused labels of
 the set for whoever may annotate in the corpus or read the set, and for anyone else those
 that they can read on their own. Unused labels behind an ethical wall stay out
-(`labels.py::offered_labels`). An `ANALYSES_ONLY` export adds no unused labels at all.
+(`label_rules.py::offered_labels`). An `ANALYSES_ONLY` export adds no unused labels at all.
 
 Labels that are later added to or removed from the default set don't change the sets that
 started from it. A label itself is shared, so a new name or color shows everywhere.
@@ -317,7 +317,7 @@ is in use is asked when it changes.
   documents to an external one, store what that one reports, delete or publish an analysis,
   or embed a corpus again ask for them once more (`AnalysisLifecycleService.still_allowed`, `deletable` and
   `publishable`). So do those that write the annotations of an import when the parser is
-  done (`imports.py::may_still_annotate`), run discovery for an administrator, or let a
+  done (`import_destinations.py::may_still_annotate`), run discovery for an administrator, or let a
   mentioned agent answer. A run started by a corpus action rests on the rights of whoever set the
   action up. A refused run ends as failed. A document that has left the corpus, or that
   the person cannot read any more, is left out, and the import log of the analysis names it.
@@ -349,7 +349,7 @@ extract (`deletion.py::column_reaches_beyond`).
 **Metadata and the summary** of a document belong to the corpus and are read with it.
 Changing them takes a document that the corpus still has, READ on the document itself, and
 UPDATE (or DELETE) on the corpus,
-through GraphQL and through an agent (`corpuses.py::document_record_error`). A legal hold
+through GraphQL and through an agent (`document_records.py::change_error`). A legal hold
 on the document covers them. Who wrote
 the earlier versions of a summary makes no difference. Each version names its author.
 The cells of an extract never count as metadata, not even if it uses the metadata schema
@@ -386,7 +386,7 @@ then, but a grant to one of their groups does, for reading. If the corpus is del
 later, the thread stays closed to them (`Conversation.closed_to_creator`), and stays open
 to a creator who had access until then.
 
-Sharing a chat therefore lets people write in it. `discussions.py::postable` is that rule.
+Sharing a chat therefore lets people write in it. `moderation_rules.py::postable` is that rule.
 GraphQL, MCP and agents write through `ConversationService.post_message`, and GraphQL edits
 through `edit_message`. Both hold the length limit, link mentions and call mentioned agents,
 except for what an agent posts. An agent writes for
@@ -397,9 +397,9 @@ conversation, by its author, and by a grant on it. Whoever can read a message ma
 copy to their own workspace. Starting a thread takes READ on what it is about.
 
 Editing a message takes READ on the conversation, and CRUD on the message or owning the
-conversation or, for a thread, its corpus or document (`discussions.py::can_edit_message`).
+conversation or, for a thread, its corpus or document (`moderation_rules.py::can_edit_message`).
 Moderators cannot edit messages, and nobody edits the answer of an agent. A legal hold stops
-all of them (`discussions.py::can_remove`, `can_moderate`).
+all of them (`moderation_rules.py::can_remove`, `can_moderate`).
 
 **Moderating a thread** is for superusers, its creator while what it is about is open to
 them, the owner of its corpus or document, and a `CorpusModerator` with the power for that action (`lock_threads`,
@@ -448,7 +448,7 @@ object. See [`mention_permissioning_spec.md`](mention_permissioning_spec.md).
   as the recipient can read that, and gives the reason of a moderator for as long as they
   can read the thread, or could until it was deleted. That a document was processed is told
   to those of its creator, whoever added the version and the owner of the corpus who can
-  open it (`corpuses.py::can_open`).
+  open it (`corpus_documents.py::can_open`).
 - Exports belong to their creator and can be shared. Imports cannot be shared.
 
 ## Research reports
@@ -495,7 +495,7 @@ ends when the agent that was picked for it can no longer be used. If that was a 
 agent, the next one in line answers from the next message on.
 
 **Memory.** The memory of a corpus is read with the corpus and changed with CRUD on it. A wall
-around the document that holds it counts as well (`corpuses.py::can_read_memory`).
+around the document that holds it counts as well (`corpus_memory_service.py::can_read_shared`).
 Personal memory is for one person. An agent gets it only in a chat nobody else can read,
 which is asked before every message, and an MCP client only when signed in as that person.
 History is for whoever may change the memory (`agents/services/corpus_memory_service.py`).
@@ -545,7 +545,7 @@ people, and `tests/architecture/test_retrieval_scope.py` keeps rules out of the 
 | Metadata | in a public corpus |
 | Thread | it is public, or the corpus and document it is about are |
 | Analysis | it and its corpus are public |
-| Extract | never. The link preview of a public one in a public corpus shows its name (`sources.py::previewed_extracts`) |
+| Extract | never. The link preview of a public one in a public corpus shows its name (`extract_service.py::previewed_extracts`) |
 | Chat, research report | never |
 | Totals of the installation (`systemStats`) | always, on purpose. They count users, documents, corpuses, conversations and annotations, private ones too, for the landing page. They name nothing |
 
@@ -576,8 +576,16 @@ To purge a document in the app, first grant yourself READ and DELETE on its corp
 
 Start with an app service or `BaseService`
 ([service catalogue](../architecture/query_permission_patterns.md)). Lookups give the
-same answer for a missing object and a forbidden one. The rules are in the
-[authorization package](../../opencontractserver/shared/services/authorization/):
+same answer for a missing object and a forbidden one.
+
+Who reads and changes the rows of a model is in the
+[authorization package](../../opencontractserver/shared/services/authorization/). It is
+internal: `BaseService` and the services of the apps ask it, and
+`tests/architecture/test_authorization_boundary.py` lists the few names that others may
+import. What only one kind of object has is in the services of its app: moderating and posting
+(`moderation_rules.py`), folders (`folder_rules.py`), setting up and running actions
+(`action_rules.py`), using and adding labels (`label_rules.py`), importing
+(`import_destinations.py`) and mentioning (`mentions.py`).
 
 | Question | Module |
 | --- | --- |
@@ -585,25 +593,23 @@ same answer for a missing object and a forbidden one. The rules are in the
 | What do the actions mean? | `actions.py` |
 | The parts that rules about changing a row are made of | `rules.py` |
 | Creator, grants, public flag, and what a public corpus shows | `standard.py` |
-| Documents in a corpus, publishing, replacing | `corpuses.py` |
+| Documents in a corpus | `corpuses.py` |
 | Annotations and relationships between them: which ones, and where to add some | `annotations.py` |
 | Annotations and relationships between them: changing, deleting, comments | `annotation_rights.py` |
 | Notes and feedback | `notes.py` |
 | Analyses, extracts, their results, schemas, metadata | `sources.py` |
 | Relationships between documents, citations | `links.py` |
-| Conversations, messages, moderation | `discussions.py` |
+| Who reads conversations and messages | `discussions.py` |
 | Profiles, awards, agents, folders, posters, reports, notifications | `discovery.py` |
 | Labels and label sets | `labels.py` |
-| Where to import documents, and with which labels | `imports.py` |
 | Finding one row, or a batch, for somebody | `lookups.py` |
 | What a search may return | `retrieval.py` |
-| What can be mentioned | `mentions.py` |
-| What runs unattended | `corpus_actions.py` |
+| Who sees corpus actions, and the limits of an unattended agent | `corpus_actions.py` |
 | Authorship and site administration | `roles.py` |
 | Ethical walls | `ethical_walls.py` |
 | Why someone has access | `explain.py` |
 
-For what stays with the creator, use `roles.py::owned_rows`, because a wall stops the
+For what stays with the creator, use `BaseService.owned_rows`, because a wall stops the
 creator too and `creator=user` forgets it. `is_creator` only compares IDs. Use it on a row
 that a service has just returned for this user, or add `ethical_walls.py::scope_walled`.
 

@@ -264,7 +264,7 @@ class RefusedReadTests(AuditCase):
     def test_a_read_that_cannot_be_stored_takes_no_write_along(self):
         def ask():
             BaseService.require_permission(self.private, self.reader, P.UPDATE)
-            BaseService.none_of(Corpus.objects.extra(where=["no_such"]), self.reader)
+            BaseService.not_found(self.reader, Corpus.objects.extra(where=["no_such"]))
 
         with self.assertLogs("opencontractserver.shared.refusals", "ERROR"):
             found = self.asked(ask)

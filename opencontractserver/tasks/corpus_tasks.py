@@ -23,14 +23,11 @@ from opencontractserver.corpuses.models import (
     CorpusActionExecution,
     CorpusEngagementMetrics,
 )
+from opencontractserver.corpuses.services.corpus_actions import CorpusActionService
 from opencontractserver.documents.models import Document, DocumentAnalysisRow
 from opencontractserver.extracts.models import Datacell
 from opencontractserver.extracts.services import ExtractService
 from opencontractserver.shared.services import BaseService
-from opencontractserver.shared.services.authorization.corpus_actions import (
-    thread_in_scope,
-    triggered_actions,
-)
 from opencontractserver.shared.services.authorization.corpuses import active_paths
 from opencontractserver.shared.services.authorization.discussions import (
     open_to_every_reader,
@@ -250,7 +247,7 @@ def process_corpus_action(
     )
     if not member_ids:
         return
-    actions = triggered_actions(target.pk, trigger)
+    actions = CorpusActionService.triggered_actions(target.pk, trigger)
     summary = {"actions_processed": 0, "executions_queued": 0}
 
     for action in actions:
@@ -684,10 +681,12 @@ def process_thread_corpus_action(
         Corpus, corpus_id, runner, attempt=False
     ):
         return {"error": "Conversation not found"}
-    conversation, _ = thread_in_scope(runner, corpus_id, conversation_id)
+    conversation, _ = CorpusActionService.thread_in_scope(
+        runner, corpus_id, conversation_id
+    )
     if conversation is None:
         return {"error": "Conversation not found"}
-    actions = list(triggered_actions(corpus_id, trigger))
+    actions = list(CorpusActionService.triggered_actions(corpus_id, trigger))
 
     logger.info(
         f"[ThreadTask] Found {len(actions)} corpus action(s) for corpus={corpus_id}, "
@@ -772,12 +771,12 @@ def process_message_corpus_action(
         Corpus, corpus_id, runner, attempt=False
     ):
         return {"error": "Conversation not found"}
-    conversation, message = thread_in_scope(
+    conversation, message = CorpusActionService.thread_in_scope(
         runner, corpus_id, conversation_id, message_id
     )
     if conversation is None:
         return {"error": "Conversation not found"}
-    actions = list(triggered_actions(corpus_id, trigger))
+    actions = list(CorpusActionService.triggered_actions(corpus_id, trigger))
 
     logger.info(
         f"[MessageTask] Found {len(actions)} corpus action(s) for corpus={corpus_id}, "

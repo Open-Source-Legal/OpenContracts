@@ -14,16 +14,9 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from opencontractserver.constants.corpus_actions import BATCH_RUN_MAX_DOCS
-from opencontractserver.shared.services.authorization.corpus_actions import (
-    can_use_resource,
-    configuration_allowed,
-    setups_shown,
-    start_or_refuse,
-)
+from opencontractserver.corpuses.services.action_rules import CorpusActionRules
 from opencontractserver.shared.services.authorization.corpuses import active_paths
 from opencontractserver.shared.services.authorization.other_rules import also_decides
-from opencontractserver.shared.services.authorization.roles import administers, owns
-from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
@@ -60,7 +53,7 @@ class NewAgent(NamedTuple):
     tools: list[str]
 
 
-class CorpusActionService(BaseService):
+class CorpusActionService(CorpusActionRules):
     """Making, changing and running ``CorpusAction`` rows."""
 
     FOR_ADMINISTRATORS = (
@@ -81,7 +74,9 @@ class CorpusActionService(BaseService):
         from opencontractserver.corpuses.models import CorpusAction
 
         rows = CorpusAction.objects.filter(pk__in=set(action_ids))
-        return set(setups_shown(rows, user).values_list("pk", flat=True))
+        return set(
+            CorpusActionService.setups_shown(rows, user).values_list("pk", flat=True)
+        )
 
     @classmethod
     def readable_affected_objects(
@@ -162,7 +157,7 @@ class CorpusActionService(BaseService):
             return ServiceResult.failure(
                 "You don't have permission to create actions on this corpus"
             )
-        if run_on_all_corpuses and not administers(
+        if run_on_all_corpuses and not cls.administers(
             user, CorpusAction, PermissionTypes.CREATE
         ):
             return ServiceResult.failure(cls.FOR_ADMINISTRATORS)
@@ -190,7 +185,7 @@ class CorpusActionService(BaseService):
         # A new agent belongs to this corpus, so an action for all of them cannot use it.
         if (run_on_all_corpuses and new_agent is not None) or (
             resource is not None
-            and not can_use_resource(
+            and not cls.can_use_resource(
                 user, resource, corpus.pk, global_action=run_on_all_corpuses
             )
         ):
@@ -368,14 +363,14 @@ class CorpusActionService(BaseService):
         action = cls.get_or_none(CorpusAction, action_pk, user)
         if action is None or cls.require_permission(action.corpus, user, change):
             return ServiceResult.failure("Corpus action not found")
-        if not owns(user, action, change):
+        if not cls.owns(user, action, change):
             return ServiceResult.failure("You can only update your own corpus actions")
         for_all = (
             action.run_on_all_corpuses
             if run_on_all_corpuses is None
             else run_on_all_corpuses
         )
-        if for_all and not administers(user, action, change):
+        if for_all and not cls.administers(user, action, change):
             return ServiceResult.failure(cls.FOR_ADMINISTRATORS)
 
         for field, value in (
@@ -424,7 +419,7 @@ class CorpusActionService(BaseService):
 
         # An action whose analyzer or agent became unavailable can still be
         # switched off. Switching it on again takes the check.
-        if not action.disabled and not configuration_allowed(action):
+        if not action.disabled and not cls.configuration_allowed(action):
             return ServiceResult.failure(cls.RESOURCE_UNAVAILABLE)
         action.save()
         return ServiceResult.success(action)
@@ -446,7 +441,7 @@ class CorpusActionService(BaseService):
         site administrators, and ``run_action`` asks for more."""
         from opencontractserver.corpuses.models import CorpusAction
 
-        return administers(user, CorpusAction, PermissionTypes.UPDATE, pk=action_pk)
+        return cls.administers(user, CorpusAction, PermissionTypes.UPDATE, pk=action_pk)
 
     @classmethod
     def run_action(
@@ -463,7 +458,7 @@ class CorpusActionService(BaseService):
         if not cls.runs_by_hand(user, action_pk):
             return ServiceResult.failure(cls._NOT_FOUND_MESSAGE)
         action = cls.get_or_none(CorpusAction, action_pk, user)
-        if action is None or action.disabled or not start_or_refuse(user, action):
+        if action is None or action.disabled or not cls.start_or_refuse(user, action):
             return ServiceResult.failure(cls._NOT_FOUND_MESSAGE)
         if not action.is_agent_action:
             return ServiceResult.failure(
@@ -546,7 +541,7 @@ class CorpusActionService(BaseService):
         )
         from opencontractserver.tasks.agent_tasks import run_agent_corpus_action
 
-        if not start_or_refuse(user, action):
+        if not cls.start_or_refuse(user, action):
             return ServiceResult.failure(cls._NOT_FOUND_MESSAGE)
         corpus = action.corpus
         if not action.is_agent_action:
@@ -745,8 +740,11 @@ def _changes(user: Any, action: CorpusAction) -> bool:
     change = PermissionTypes.UPDATE
     return (
         CorpusActionService.user_has(action.corpus, user, change)
-        and owns(user, action, change)
-        and (not action.run_on_all_corpuses or administers(user, action, change))
+        and CorpusActionService.owns(user, action, change)
+        and (
+            not action.run_on_all_corpuses
+            or CorpusActionService.administers(user, action, change)
+        )
     )
 
 

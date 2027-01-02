@@ -16,13 +16,9 @@ from typing import TYPE_CHECKING, Any
 
 from django.db import transaction
 
-from opencontractserver.shared.services.authorization import one_of
+from opencontractserver.shared.audit_actor import acting_with
+from opencontractserver.shared.services.authorization.ethical_walls import walled_rows
 from opencontractserver.shared.services.authorization.other_rules import also_decides
-from opencontractserver.shared.services.authorization.roles import (
-    own_row,
-    owned_rows,
-    owns,
-)
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
@@ -42,6 +38,24 @@ logger = logging.getLogger(__name__)
 
 class CorpusAccessTokenService(BaseService):
     """Per-corpus access-token CRUD (superuser-or-creator gated)."""
+
+    @classmethod
+    def worker_may(cls, token: CorpusAccessToken, action: PermissionTypes) -> bool:
+        """Whether a worker may use its ``CorpusAccessToken`` for ``action`` in the corpus.
+
+        The token is all it needs. But a wall around the corpus stops the account of the
+        worker like any other, and a legal hold stops everyone. Walls around the owner of the
+        corpus do not count (``ethical_walls.py::_whose``).
+        """
+        from opencontractserver.corpuses.models import Corpus
+
+        worker = token.worker_account.user
+        closed = walled_rows(Corpus, worker, action).filter(pk=token.corpus_id).first()
+        if closed is None:
+            return True
+        with acting_with(token):
+            cls.refused(worker, closed, action)
+        return False
 
     @classmethod
     def list_for_corpus(
@@ -64,7 +78,7 @@ class CorpusAccessTokenService(BaseService):
         from opencontractserver.corpuses.models import Corpus
         from opencontractserver.worker_uploads.models import CorpusAccessToken
 
-        corpora = owned_rows(Corpus.objects.all(), user, admins=True)
+        corpora = cls.owned_rows(Corpus.objects.all(), user, admins=True)
         corpus = cls.find(corpora, corpus_id, user)
         if corpus is None:
             return ServiceResult.failure("Not found or permission denied.")
@@ -114,7 +128,7 @@ class CorpusAccessTokenService(BaseService):
         # nonexistent corpus_id and a corpus_id the caller doesn't own
         # collapse onto the same response. Matches ``list_for_corpus`` /
         # ``revoke_token`` IDOR-safe pattern.
-        corpus = own_row(
+        corpus = cls.own_row(
             Corpus.objects.all(),
             corpus_id,
             user,
@@ -159,9 +173,9 @@ class CorpusAccessTokenService(BaseService):
 
         # A legal hold does not stop this: it takes a right away, and the hold does not
         # stop the uploads that the token lets in.
-        corpora = owned_rows(Corpus.objects.all(), user, admins=True)
+        corpora = cls.owned_rows(Corpus.objects.all(), user, admins=True)
         tokens = CorpusAccessToken.objects.filter(corpus__in=corpora)
-        token = one_of(tokens, token_id, user, PermissionTypes.UPDATE)
+        token = cls.one_of(tokens, token_id, user, PermissionTypes.UPDATE)
         if token is None:
             return ServiceResult.failure("Not found or permission denied.")
 
@@ -181,5 +195,7 @@ also_decides(
     "corpuses.Corpus",
     "issue upload tokens for it",
     "worker_uploads/services/corpus_access_token_service.py::create_token",
-    lambda user, corpus: owns(user, corpus, PermissionTypes.PERMISSION, admins=True),
+    lambda user, corpus: BaseService.owns(
+        user, corpus, PermissionTypes.PERMISSION, admins=True
+    ),
 )

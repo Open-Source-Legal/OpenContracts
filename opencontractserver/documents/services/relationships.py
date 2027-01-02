@@ -31,12 +31,10 @@ from django.db.models import (
     QuerySet,
 )
 
+from opencontractserver.annotations.services.label_service import LabelService
 from opencontractserver.enrichment.constants import DOC_REL_RUN_KEY
 from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services import BaseService
-from opencontractserver.shared.services.authorization import one_of, went_without
-from opencontractserver.shared.services.authorization.checked import checked
-from opencontractserver.shared.services.authorization.labels import can_use_label
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
 
@@ -199,7 +197,7 @@ class DocumentRelationshipService(BaseService):
             queryset = queryset.filter(relationship_type=relationship_type)
 
         # Eager load related objects (including nested creator FKs to avoid N+1)
-        return checked(queryset, user).select_related(
+        return cls.checked(queryset, user).select_related(
             "source_document__creator",
             "target_document__creator",
             "annotation_label",
@@ -278,7 +276,7 @@ class DocumentRelationshipService(BaseService):
             return rows.filter(pk=relationship_id).first()
         # Nobody changes one whose documents have left the corpus.
         current = cls.current_endpoints(DocumentRelationship.objects.all())
-        return one_of(rows, relationship_id, user, action, among=current)
+        return cls.one_of(rows, relationship_id, user, action, among=current)
 
     @classmethod
     def user_has_permission(
@@ -350,7 +348,9 @@ class DocumentRelationshipService(BaseService):
         )
         if len(set(paths.values_list("document_id", flat=True))) != 2:
             return ServiceResult.failure("Both documents must be in the same corpus")
-        if label_pk is not None and not can_use_label(user, corpus, label_pk):
+        if label_pk is not None and not LabelService.can_use_label(
+            user, corpus, label_pk
+        ):
             return ServiceResult.failure(cls.LABEL_NOT_FOUND)
         relationship = DocumentRelationship.objects.create(
             creator=user,
@@ -436,7 +436,9 @@ class DocumentRelationshipService(BaseService):
                 )
             relationship.corpus = corpus
         # Also for a label that stays: the other corpus may not have it.
-        if label_pk and not can_use_label(user, relationship.corpus, label_pk):
+        if label_pk and not LabelService.can_use_label(
+            user, relationship.corpus, label_pk
+        ):
             return ServiceResult.failure(cls.LABEL_NOT_FOUND)
         if data is not None:
             relationship.data = cls.edited_data(data, relationship)
@@ -461,7 +463,7 @@ class DocumentRelationshipService(BaseService):
         rows = cls.get_visible_relationships(user).filter(pk__in=relationship_pks)
         shown = {relationship.pk: relationship for relationship in rows}
         if hidden := {*relationship_pks} - shown.keys():
-            went_without(user, DocumentRelationship, hidden)
+            cls.went_without(user, DocumentRelationship, hidden)
             return ServiceResult.failure(cls.NOT_FOUND)
         for relationship in shown.values():
             if not cls.user_has_permission(user, relationship, "DELETE"):

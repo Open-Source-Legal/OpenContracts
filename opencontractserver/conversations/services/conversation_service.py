@@ -17,24 +17,13 @@ from django.utils import timezone
 
 from opencontractserver.constants.conversations import MAX_MESSAGE_LENGTH
 from opencontractserver.constants.truncation import MAX_DERIVED_MESSAGE_TITLE_CHARS
-from opencontractserver.shared.services import BaseService, ServiceResult
-from opencontractserver.shared.services.authorization import refused
+from opencontractserver.conversations.services.moderation_rules import ModerationRules
+from opencontractserver.shared.services import ServiceResult
 from opencontractserver.shared.services.authorization.corpuses import active_paths
-from opencontractserver.shared.services.authorization.discussions import (
-    can_edit_message,
-    can_remove,
-    can_undo,
-    changed_by,
-    postable,
-    readers,
-)
-from opencontractserver.shared.services.authorization.roles import (
-    is_creator,
-    owned_rows,
-)
+from opencontractserver.shared.services.authorization.discussions import readers
+from opencontractserver.shared.services.authorization.roles import is_creator
 from opencontractserver.shared.services.authorization.standard import (
     readable_but_for_walls,
-    shared_beyond,
 )
 from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
 from opencontractserver.types.enums import PermissionTypes
@@ -87,7 +76,7 @@ def asked_in(message: "ChatMessage", corpus_id: int | None) -> bool:
     return (message.data or {}).get("corpus_id", corpus_id) == corpus_id
 
 
-class ConversationService(BaseService):
+class ConversationService(ModerationRules):
     """Reading, writing and moderating conversations."""
 
     NOT_FOUND = "Conversation not found"
@@ -141,7 +130,7 @@ class ConversationService(BaseService):
         from opencontractserver.conversations.models import Conversation
 
         rows = Conversation.objects.filter(pk=conversation_id)
-        return postable(rows, user).exists()
+        return ConversationService.postable(rows, user).exists()
 
     @staticmethod
     def resumable(
@@ -155,7 +144,7 @@ class ConversationService(BaseService):
         """
         from opencontractserver.conversations.models import Conversation
 
-        rows = postable(Conversation.objects.all(), user)
+        rows = ConversationService.postable(Conversation.objects.all(), user)
         if document is not None:
             # Document chats have no corpus binding. A document thread can bind both,
             # in which case even a standalone resume must match.
@@ -185,7 +174,7 @@ class ConversationService(BaseService):
             | Q(conversation__chat_with_corpus__isnull=False)
         )
         # An agent writes in the name of the person it talks to.
-        mine = owned_rows(requests, user).first()
+        mine = cls.owned_rows(requests, user).first()
         here = corpus.pk if corpus is not None else None
         return mine if mine is not None and asked_in(mine, here) else None
 
@@ -369,7 +358,7 @@ class ConversationService(BaseService):
             return ServiceResult.failure(cls.NOT_FOUND)
 
         with transaction.atomic():
-            if postable(cls._held(conversation.pk), user).first() is None:
+            if cls.postable(cls._held(conversation.pk), user).first() is None:
                 return ServiceResult.failure(cls.LOCKED)
             message = ChatMessage(
                 conversation=conversation,
@@ -468,7 +457,7 @@ class ConversationService(BaseService):
     def get_message_for_edit(cls, user: Any, message_id: Any) -> Any | None:
         """Return a message ``user`` may edit, or ``None``.
 
-        ``discussions.py::can_edit_message`` is the rule.
+        ``moderation_rules.py::can_edit_message`` is the rule.
 
         Soft-deleted messages are returned too, so the caller can say so.
         """
@@ -486,9 +475,9 @@ class ConversationService(BaseService):
         )
         if message is None:
             return None
-        if can_edit_message(user, message):
+        if cls.can_edit_message(user, message):
             return message
-        refused(user, message, PermissionTypes.UPDATE)
+        cls.refused(user, message, PermissionTypes.UPDATE)
         return None
 
     @staticmethod
@@ -529,7 +518,7 @@ class ConversationService(BaseService):
         ``delete`` remove this message and record why. Only asks, and leaves no record.
         """
         if action == "soft_delete_message":
-            return can_remove(user, row)
+            return cls.can_remove(user, row)
         return row.can_moderate(user, action)
 
     @classmethod
@@ -565,7 +554,7 @@ class ConversationService(BaseService):
             if conversation is None:
                 return ServiceResult.failure(cls.NOT_FOUND)
             if not conversation.can_moderate(user, action):
-                refused(user, conversation, changed_by(action))
+                cls.refused(user, conversation, cls.changed_by(action))
                 return ServiceResult.failure(cls.NOT_FOUND)
             if not again and action in cls._STATES:
                 field, value = cls._STATES[action]
@@ -604,8 +593,8 @@ class ConversationService(BaseService):
             row = rows.filter(pk=pk).first()
             if row is None:
                 return ServiceResult.failure(cls.NOT_FOUND)
-            if not can_remove(user, row):
-                refused(user, row, PermissionTypes.DELETE)
+            if not cls.can_remove(user, row):
+                cls.refused(user, row, PermissionTypes.DELETE)
                 return ServiceResult.failure(cls.NOT_FOUND)
             if is_creator(user, row) and reason is None:
                 row.deleted_at = timezone.now()
@@ -652,15 +641,15 @@ class ConversationService(BaseService):
         if about is None:
             return ServiceResult.failure(cls.ACTION_NOT_FOUND)
         if not thread.can_moderate(user):
-            refused(user, about, PermissionTypes.UPDATE)
+            cls.refused(user, about, PermissionTypes.UPDATE)
             return ServiceResult.failure(cls.ACTION_NOT_FOUND)
         if action.action_type not in cls._INVERSE:
             return ServiceResult.failure(
                 f"Action type '{action.action_type}' cannot be rolled back"
             )
         inverse, method = cls._INVERSE[action.action_type]
-        if not can_undo(action, thread, user, method):
-            refused(user, about, PermissionTypes.UPDATE)
+        if not cls.can_undo(action, thread, user, method):
+            cls.refused(user, about, PermissionTypes.UPDATE)
             return ServiceResult.failure(
                 "You don't have permission to rollback this action"
             )
@@ -677,8 +666,8 @@ class ConversationService(BaseService):
                 getattr(target, method)(user, reason or "Rollback")
             )
 
-    @staticmethod
-    def is_private_chat_of(conversation_id: int | None, user_id: int) -> bool:
+    @classmethod
+    def is_private_chat_of(cls, conversation_id: int | None, user_id: int) -> bool:
         """Whether a conversation is a chat that only ``user_id`` can read.
 
         True when the user created it, it is an agent chat (not a discussion
@@ -697,9 +686,9 @@ class ConversationService(BaseService):
         chats = Conversation.objects.filter(
             conversation_type=ConversationTypeChoices.CHAT, is_public=False
         )
-        own = owned_rows(chats, resolve_user_for_user_can(user_id))
+        own = cls.owned_rows(chats, resolve_user_for_user_can(user_id))
         chat = own.filter(pk=conversation_id).first()
-        return chat is not None and not shared_beyond(chat, user_id)
+        return chat is not None and not cls.shared_beyond(chat, user_id)
 
     @staticmethod
     def has_messages_from_others(conversation: Any) -> bool:

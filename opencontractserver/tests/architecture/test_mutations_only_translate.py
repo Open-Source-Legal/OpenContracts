@@ -12,6 +12,7 @@ from opencontractserver.shared.architecture_audit import (
     access_decisions,
     iter_graphql_modules,
 )
+from opencontractserver.shared.services import BaseService
 from opencontractserver.tests.architecture.listed import assert_only
 
 # ``serializers.py`` checks what the mutations write, and ``core/mutations.py`` runs some.
@@ -67,6 +68,17 @@ def test_no_mutation_decides_about_access():
     )
 
 
+def test_the_guard_knows_every_question_of_a_service():
+    questions = {name for name in vars(BaseService) if not name.startswith("_")}
+    questions -= {"clamp_pagination", "log_action"}
+    unknown = [
+        name
+        for name in sorted(questions)
+        if not list(access_decisions(f"def f():\n    Service.{name}(row, user)"))
+    ]
+    assert not unknown, f"Add these to architecture_audit.py::_DECISIONS: {unknown}"
+
+
 @pytest.mark.parametrize(
     "body, found",
     [
@@ -79,8 +91,8 @@ def test_no_mutation_decides_about_access():
         ("look = BaseService.get_or_none", ["get_or_none"]),
         ("partial(may, user, corpus)", ["may"]),
         ("authorization.may(user, corpus, P.UPDATE)", ["authorization", "may"]),
-        ("roles.owns(user, corpus, P.UPDATE)", ["roles"]),
-        ("services.authorization.roles.owns(user, corpus)", ["authorization"]),
+        ("roles.owns(user, corpus, P.UPDATE)", ["owns", "roles"]),
+        ("services.authorization.roles.owns(user)", ["authorization", "owns"]),
         ("BaseService.retrieval_documents(user)", ["retrieval_documents"]),
         ("user.has_perm('corpuses.update_corpus')", ["has_perm"]),
         ("administers_authorities(user, Row, P.UPDATE)", ["administers_authorities"]),

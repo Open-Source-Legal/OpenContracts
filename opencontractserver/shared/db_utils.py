@@ -7,6 +7,9 @@ from typing import Any, Self
 from django.db import connection
 from django.db.models import Expression, QuerySet
 
+# What a query can raise for an ID that is none.
+MALFORMED_KEY = (ValueError, TypeError, OverflowError)
+
 
 def without_tree_walk(rows: QuerySet) -> QuerySet:
     """``rows`` without the recursive walk over the whole table of a tree model.

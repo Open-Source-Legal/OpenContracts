@@ -31,8 +31,8 @@ from django.db.models import BigIntegerField, Count, Manager, QuerySet
 from config.graphql.core.pages import answer_for_page, as_page, is_listed
 from opencontractserver.shared.QuerySets import CachedCountQuerySetMixin
 from opencontractserver.shared.request_memo import request_memo
-from opencontractserver.shared.services.authorization import not_found as note_not_found
-from opencontractserver.shared.services.authorization import opened
+from opencontractserver.shared.services.base import BaseService
+from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import (
     cursor_to_offset,
     from_global_id,
@@ -163,9 +163,7 @@ def type_name_for_instance(instance: Any) -> str | None:
 
 def visible_model_queryset(queryset: QuerySet, info: Any) -> QuerySet:
     """The rows of a connection that the model's policy shows to the viewer."""
-    from opencontractserver.shared.services.authorization.policies import visible
-
-    return visible(queryset, info.context.user)
+    return BaseService.allowed(queryset, info.context.user, PermissionTypes.READ)
 
 
 def apply_type_get_queryset(type_name: str, queryset: Any, info: Any) -> Any:
@@ -242,9 +240,9 @@ def get_node_from_global_id(
             # below, rather than surfacing a raw ``ValueError``.
             raise not_found
         if node is None:
-            note_not_found(info.context.user, entry.model, _pk)
+            BaseService.not_found(info.context.user, entry.model, _pk)
             raise not_found
-        opened(info.context.user, entry.model, node.pk)
+        BaseService.opened(info.context.user, entry.model, node.pk)
         return node
 
     queryset = apply_type_get_queryset(
@@ -253,13 +251,13 @@ def get_node_from_global_id(
     try:
         row = queryset.get(pk=_pk)
     except entry.model.DoesNotExist:  # type: ignore[attr-defined]
-        note_not_found(info.context.user, entry.model, _pk)
+        BaseService.not_found(info.context.user, entry.model, _pk)
         raise not_found
     except (ValueError, TypeError, OverflowError):
         # Malformed / out-of-range pk from untrusted input — treat as
         # not-found (graphene-django never surfaced a 500 here).
         raise not_found
-    opened(info.context.user, entry.model, row.pk)
+    BaseService.opened(info.context.user, entry.model, row.pk)
     return row
 
 

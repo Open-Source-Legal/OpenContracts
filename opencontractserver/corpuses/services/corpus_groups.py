@@ -21,7 +21,6 @@ from django.db import IntegrityError, transaction
 from django.db.models import Q
 
 from opencontractserver.shared.access_events import record_publication
-from opencontractserver.shared.services.authorization import went_without
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
@@ -78,7 +77,7 @@ class CorpusGroupService(BaseService):
             meant = Q(slug=ref_str)
         group = visible.filter(meant).order_by("pk").first()
         if group is None:
-            cls.none_of(CorpusGroup.objects.filter(meant), user)
+            cls.not_found(user, CorpusGroup.objects.filter(meant))
         return group
 
     @classmethod
@@ -134,7 +133,7 @@ class CorpusGroupService(BaseService):
         )
         missing = {str(pk) for pk in corpus_pks} - {str(c.pk) for c in corpora}
         if missing:
-            went_without(user, Corpus, missing)
+            cls.went_without(user, Corpus, missing)
             return ServiceResult.failure(
                 f"Corpora not found: {', '.join(sorted(missing))}"
             )

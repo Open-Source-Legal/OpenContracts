@@ -457,6 +457,9 @@ class CorpusIntelligenceSetupService(BaseService):
             CorpusAction,
             CorpusActionTrigger,
         )
+        from opencontractserver.corpuses.services.corpus_actions import (
+            CorpusActionService,
+        )
         from opencontractserver.corpuses.services.corpus_documents import (
             CorpusDocumentService,
         )
@@ -467,17 +470,13 @@ class CorpusIntelligenceSetupService(BaseService):
         )
         from opencontractserver.extracts.models import Datacell
         from opencontractserver.extracts.services import ExtractService
-        from opencontractserver.shared.services.authorization.corpus_actions import (
-            can_manage,
-            can_start,
-        )
         from opencontractserver.tasks.extract_orchestrator_tasks import run_extract
         from opencontractserver.utils.permissioning import (
             set_permissions_for_obj_to_user,
         )
 
         try:
-            if not can_manage(user, corpus):
+            if not CorpusActionService.can_manage(user, corpus):
                 return
             # A second installer must not duplicate an existing profile or
             # start filling another installer's schema by matching its name.
@@ -502,7 +501,7 @@ class CorpusIntelligenceSetupService(BaseService):
             if action_created:
                 set_permissions_for_obj_to_user(user, action, [PermissionTypes.CRUD])
 
-            if action.disabled or not can_start(user, action):
+            if action.disabled or not CorpusActionService.can_start(user, action):
                 return
 
             with transaction.atomic():

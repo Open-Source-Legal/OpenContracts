@@ -39,10 +39,7 @@ from opencontractserver.documents.models import Document
 from opencontractserver.documents.services import DocumentVersionService
 from opencontractserver.documents.versioning import import_document
 from opencontractserver.shared.audit_actor import acting_as, acting_for
-from opencontractserver.shared.services.authorization.corpuses import (
-    active_paths,
-    can_replace_document,
-)
+from opencontractserver.shared.services.authorization.corpuses import active_paths
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tests.test_worker_authority_sections import (
     _make_payload as section_payload,
@@ -323,7 +320,11 @@ class WhatIsRecordedTests(GrantAuditCase):
                 corpus,
                 lambda: DocumentLifecycleService.empty_trash(partner, corpus),
             ),
-            (P.UPDATE, document, lambda: can_replace_document(partner, path)),
+            (
+                P.UPDATE,
+                document,
+                lambda: DocumentVersionService.can_replace_document(partner, path),
+            ),
         ):
             with self.subTest(row=row._meta.label, action=action):
                 with self.assertLogs(logger, "INFO") as logs:

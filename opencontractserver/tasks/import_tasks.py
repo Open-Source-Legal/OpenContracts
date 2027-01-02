@@ -27,11 +27,15 @@ from opencontractserver.annotations.models import (
     DOC_TYPE_LABEL,
     TOKEN_LABEL,
 )
+from opencontractserver.annotations.services.label_service import LabelService
 from opencontractserver.constants.zip_import import (
     get_zip_max_sidecar_size_bytes,
     get_zip_max_single_file_size_bytes,
 )
 from opencontractserver.corpuses.models import Corpus, TemporaryFileHandle
+from opencontractserver.corpuses.services.import_destinations import (
+    ImportDestinationService,
+)
 from opencontractserver.corpuses.services.visibility import CorpusVisibilityService
 from opencontractserver.documents.document_service import DocumentService
 from opencontractserver.documents.models import (
@@ -42,16 +46,6 @@ from opencontractserver.pipeline.registry import get_allowed_mime_types
 from opencontractserver.pipeline.utils import resolve_convertible_upload
 from opencontractserver.shared.audit_actor import upload_token
 from opencontractserver.shared.services import BaseService
-from opencontractserver.shared.services.authorization.imports import (
-    annotated_import_target,
-    import_destination,
-    personal_destination,
-)
-from opencontractserver.shared.services.authorization.labels import (
-    can_ensure_label,
-    can_extend_labels,
-    offered_labels,
-)
 from opencontractserver.types.dicts import (
     OpenContractsAnnotatedDocumentImportType,
 )
@@ -130,7 +124,7 @@ def import_document_to_corpus(
 
         user_obj = User.objects.get(id=user_id, is_active=True)
         # Grants can change between enqueue and execution.
-        corpus_obj = annotated_import_target(
+        corpus_obj = ImportDestinationService.annotated_destination(
             user_obj, target_corpus_id, document_import_data
         )
         if corpus_obj is None:
@@ -142,7 +136,7 @@ def import_document_to_corpus(
         known: dict[str, dict[str, AnnotationLabel]] = {
             kind: {
                 label.text: label
-                for label in offered_labels(user_obj, corpus_obj).filter(
+                for label in LabelService.offered_labels(user_obj, corpus_obj).filter(
                     label_type=kind
                 )
             }
@@ -268,9 +262,9 @@ def process_documents_zip(
         # The zip's corpus if it names one, otherwise the user's personal corpus.
         # Importing straight into it avoids orphan standalone documents.
         if corpus_id is None:
-            target_corpus = personal_destination(user_obj)
+            target_corpus = ImportDestinationService.personal_destination(user_obj)
         else:
-            target_corpus = import_destination(user_obj, corpus_id)
+            target_corpus = ImportDestinationService.destination(user_obj, corpus_id)
         if make_public:
             error, make_public = _publication(user_obj, target_corpus)
             if error:
@@ -536,7 +530,7 @@ def create_relationships_from_parsed(
                 continue
             # Get or create the label for this relationship
             if rel.label not in label_cache:
-                if not can_ensure_label(
+                if not LabelService.can_ensure_label(
                     user, corpus, rel.label, LabelType.RELATIONSHIP_LABEL.value
                 ):
                     results["relationships_skipped"] += 1
@@ -845,7 +839,7 @@ def _import_zip(
             id=temporary_file_handle_id
         )
         user_obj = User.objects.get(id=user_id, is_active=True)
-        corpus_obj = import_destination(user_obj, corpus_id)
+        corpus_obj = ImportDestinationService.destination(user_obj, corpus_id)
         if make_public:
             error, make_public = _publication(user_obj, corpus_obj)
             if error:
@@ -908,7 +902,7 @@ def _import_zip(
             if (
                 manifest.annotation_sidecars
                 and manifest.labels_file
-                and not can_extend_labels(user_obj, corpus_obj)
+                and not LabelService.can_extend_labels(user_obj, corpus_obj)
             ):
                 results["completed"] = True
                 results["errors"].append("Permission denied for label set changes.")

@@ -17,7 +17,6 @@ from typing import TYPE_CHECKING, Any
 from django.db import transaction
 
 from opencontractserver.shared.access_events import record_publication
-from opencontractserver.shared.services.authorization.roles import administers
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
@@ -184,7 +183,7 @@ class AgentConfigurationService(BaseService):
             # passing both ``scope=GLOBAL`` and ``corpus_id`` learns they
             # can't create GLOBAL agents at all (rather than being told the
             # corpus argument is invalid for a scope they can't use anyway).
-            if not administers(user, AgentConfiguration, PermissionTypes.CREATE):
+            if not cls.administers(user, AgentConfiguration, PermissionTypes.CREATE):
                 return ServiceResult.failure(
                     "You must be a superuser to create global agents."
                 )

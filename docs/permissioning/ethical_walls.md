@@ -383,7 +383,7 @@ entry. `tests/architecture/test_unseen_lookups.py` finds the usual form, one cha
 | --- | --- |
 | a row by its ID | `BaseService.get_or_none`, `is_readable` |
 | the same among rows that are readable where they ask, such as those of a corpus | `BaseService.find` |
-| a row by an address | a query, and `BaseService.none_of` if it finds nothing |
+| a row by an address | a query, and `BaseService.not_found` if it finds nothing |
 | several rows at once | a query, and `authorization.not_found` for those that are missing |
 | what belongs to one row, such as the messages of a thread | a query, and `not_found` for that row; it says nothing if they can read it |
 

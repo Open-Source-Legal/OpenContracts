@@ -23,29 +23,13 @@ from opencontractserver.analyzer.services.run_input import vetted_run_input
 from opencontractserver.constants.document_processing import (
     MAX_PROCESSING_ERROR_LENGTH,
 )
-from opencontractserver.shared.services.authorization import (
-    one_of,
-    refused,
-    went_without,
-)
-from opencontractserver.shared.services.authorization.corpus_actions import (
-    applies_to,
-    can_manage,
-    can_use_resource,
-    configuration_allowed,
-)
+from opencontractserver.corpuses.services.corpus_actions import CorpusActionService
 from opencontractserver.shared.services.authorization.corpuses import (
     documents_in_corpus,
 )
 from opencontractserver.shared.services.authorization.ethical_walls import walled
 from opencontractserver.shared.services.authorization.other_rules import also_decides
-from opencontractserver.shared.services.authorization.roles import (
-    administers,
-    site_admin,
-)
-from opencontractserver.shared.services.authorization.standard import (
-    is_locked_by_other,
-)
+from opencontractserver.shared.services.authorization.roles import site_admin
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.shared.user_can_mixin import is_deactivated
@@ -140,7 +124,9 @@ class AnalysisLifecycleService(BaseService):
         """
         from opencontractserver.analyzer.models import Analysis
 
-        return administers(user, Analysis, PermissionTypes.PERMISSION, pk=analysis_pk)
+        return BaseService.administers(
+            user, Analysis, PermissionTypes.PERMISSION, pk=analysis_pk
+        )
 
     @classmethod
     def publishable(cls, user: Any, analysis_pk: Any) -> ServiceResult[Analysis]:
@@ -157,7 +143,7 @@ class AnalysisLifecycleService(BaseService):
         analysis = cls.get_or_none(Analysis, analysis_pk, user)
         if analysis is None or walled(user, analysis, publish):
             if analysis is not None:
-                refused(user, analysis, publish)
+                cls.refused(user, analysis, publish)
             return ServiceResult.failure(
                 "Analysis not found or you don't have permission to publish it."
             )
@@ -203,7 +189,7 @@ class AnalysisLifecycleService(BaseService):
         from opencontractserver.corpuses.models import Corpus
 
         update = PermissionTypes.UPDATE
-        corpus = one_of(cls.filter_visible(Corpus, user), corpus_pk, user, update)
+        corpus = cls.one_of(cls.filter_visible(Corpus, user), corpus_pk, user, update)
         if corpus is None or cls._runs_as_admin(user, corpus):
             return corpus
         return None if cls.require_permission(corpus, user, update) else corpus
@@ -262,7 +248,7 @@ class AnalysisLifecycleService(BaseService):
 
         if document_pk is not None:
             readable = cls.filter_visible(Document, user)
-            if one_of(readable, document_pk, user, PermissionTypes.READ) is None:
+            if cls.one_of(readable, document_pk, user, PermissionTypes.READ) is None:
                 return ServiceResult.failure(not_found_msg)
 
         # ``None`` is everything in the corpus. So is an empty list for the task.
@@ -281,8 +267,10 @@ class AnalysisLifecycleService(BaseService):
                 return ServiceResult.failure(not_found_msg)
 
         analyzer = Analyzer.objects.filter(pk=analyzer_pk).first()
-        if analyzer is None or not can_use_resource(user, analyzer, corpus_pk):
-            went_without(user, Analyzer, [analyzer_pk])
+        if analyzer is None or not CorpusActionService.can_use_resource(
+            user, analyzer, corpus_pk
+        ):
+            cls.went_without(user, Analyzer, [analyzer_pk])
             return ServiceResult.failure(not_found_msg)
         try:
             run_input = vetted_run_input(user, analyzer, analysis_input_data, run_scope)
@@ -327,11 +315,11 @@ class AnalysisLifecycleService(BaseService):
         except ValueError:
             return False
         if corpus is None:
-            return can_use_resource(user, analyzer, None)
+            return CorpusActionService.can_use_resource(user, analyzer, None)
         if not cls.is_readable(Corpus, corpus.pk, user):
             return False
         if action is not None and (
-            action.disabled or not applies_to(action, corpus.pk)
+            action.disabled or not CorpusActionService.applies_to(action, corpus.pk)
         ):
             return False
         # An agent chooses the analyzer itself. Any other action names it.
@@ -339,11 +327,11 @@ class AnalysisLifecycleService(BaseService):
             return (
                 action.analyzer_id == analyzer.pk
                 and cls._installer_may_change(action, corpus)
-                and configuration_allowed(action)
+                and CorpusActionService.configuration_allowed(action)
             )
-        return can_use_resource(user, analyzer, corpus.pk) and cls._may_change(
-            user, corpus
-        )
+        return CorpusActionService.can_use_resource(
+            user, analyzer, corpus.pk
+        ) and cls._may_change(user, corpus)
 
     @staticmethod
     def documents_of_corpus(analysis: Analysis) -> list[Any]:
@@ -450,7 +438,7 @@ class AnalysisLifecycleService(BaseService):
             return cls._may_change(user, corpus)
         installer = action.creator
         return (
-            can_manage(installer, action.corpus)
+            CorpusActionService.can_manage(installer, action.corpus)
             and (site_admin(installer) or not action.run_on_all_corpuses)
             and cls._installer_may_change(action, corpus)
         )
@@ -567,7 +555,7 @@ class AnalysisLifecycleService(BaseService):
         if analysis is None:
             return ServiceResult.failure(cls._DELETE_NOT_FOUND_MSG)
 
-        if is_locked_by_other(user, analysis):
+        if cls.is_locked_by_other(user, analysis):
             return ServiceResult.failure(
                 "Specified object is locked by another user. Cannot be deleted."
             )

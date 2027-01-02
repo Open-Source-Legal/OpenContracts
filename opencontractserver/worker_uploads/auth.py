@@ -18,9 +18,11 @@ from rest_framework import authentication, exceptions, permissions
 from rest_framework.views import APIView
 
 from opencontractserver.shared.audit_actor import acting_with
-from opencontractserver.shared.services.authorization.imports import worker_may
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.worker_uploads.models import CorpusAccessToken, hash_token
+from opencontractserver.worker_uploads.services.corpus_access_token_service import (
+    CorpusAccessTokenService,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +63,7 @@ class WorkerTokenAuthentication(authentication.BaseAuthentication):
 
         user, token = self._authenticate_token(parts[1])
         reads = request.method in permissions.SAFE_METHODS
-        if not worker_may(
+        if not CorpusAccessTokenService.worker_may(
             token, PermissionTypes.READ if reads else PermissionTypes.UPDATE
         ):
             raise exceptions.PermissionDenied(WORKER_REFUSED)
@@ -138,7 +140,7 @@ def require_live_token(
             f"Corpus {corpus_id} has no creator, or an inactive one; "
             "cannot process this upload."
         )
-    if not worker_may(token, PermissionTypes.UPDATE):
+    if not CorpusAccessTokenService.worker_may(token, PermissionTypes.UPDATE):
         raise TokenRefused(WORKER_REFUSED)
     return token
 

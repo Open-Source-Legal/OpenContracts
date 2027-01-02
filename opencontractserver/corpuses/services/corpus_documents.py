@@ -17,15 +17,11 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from django.db.models import QuerySet
+from django.db.models import Q, QuerySet
 
 from opencontractserver.shared.services.authorization import corpuses as access
-from opencontractserver.shared.services.authorization import (
-    ethical_walls,
-    may,
-    opened,
-    went_without,
-)
+from opencontractserver.shared.services.authorization import ethical_walls
+from opencontractserver.shared.services.authorization.other_rules import also_decides
 from opencontractserver.shared.services.authorization.roles import is_creator
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
@@ -49,6 +45,18 @@ class CorpusDocumentService(BaseService):
     ``get_corpus_documents`` / ``get_corpus_documents_visible_to_user``
     read semantics.
     """
+
+    @classmethod
+    def can_open(cls, user: UserOrAnonymous, document: Document) -> bool:
+        """READ on the document itself, or on a corpus that has it now."""
+        from opencontractserver.documents.models import Document, DocumentPath
+
+        # The paths of this document only. PostgreSQL does not see by itself that the
+        # others make no difference.
+        paths = DocumentPath.objects.filter(document=document)
+        here = access.readable_paths(user, among=paths).values("document_id")
+        shown = Q(pk__in=here) | cls.by_own_rights(Document, user)
+        return Document.objects.filter(shown, pk=document.pk).exists()
 
     @classmethod
     def _check_document_in_corpus(
@@ -98,7 +106,7 @@ class CorpusDocumentService(BaseService):
         from opencontractserver.documents.models import Document
 
         if ethical_walls.walled(user, document, PermissionTypes.READ):
-            went_without(user, Document, [document.pk])
+            cls.went_without(user, Document, [document.pk])
             return False
         return cls._check_document_in_corpus(document, corpus)
 
@@ -191,7 +199,7 @@ class CorpusDocumentService(BaseService):
         """
         from opencontractserver.documents.models import Document
 
-        if not may(user, corpus, PermissionTypes.READ):
+        if cls.require_permission(corpus, user, PermissionTypes.READ):
             return Document.objects.none()
 
         # Corpus READ stands in for document READ here (corpus-as-gate), but
@@ -244,7 +252,7 @@ class CorpusDocumentService(BaseService):
         """
         from opencontractserver.documents.models import Document
 
-        if not may(user, corpus, PermissionTypes.READ):
+        if cls.require_permission(corpus, user, PermissionTypes.READ):
             return Document.objects.none()
 
         # Corpus READ confirmed (the corpus side of MIN). Now intersect with
@@ -299,9 +307,9 @@ class CorpusDocumentService(BaseService):
             named = Document.objects.filter(
                 pk__in=filed.values("document_id"), slug=slug
             )
-            cls.none_of(named, user)
+            cls.not_found(user, named)
             raise
-        opened(user, Document, document.pk)
+        cls.opened(user, Document, document.pk)
         return document
 
     @classmethod
@@ -415,7 +423,7 @@ class CorpusDocumentService(BaseService):
             Requires corpus UPDATE permission AND document READ permission
         """
         # Check corpus write permission
-        if not may(user, corpus, PermissionTypes.UPDATE):
+        if cls.require_permission(corpus, user, PermissionTypes.UPDATE):
             return (
                 None,
                 "",
@@ -503,7 +511,7 @@ class CorpusDocumentService(BaseService):
         from opencontractserver.documents.models import Document
 
         # Check corpus write permission
-        if not may(user, corpus, PermissionTypes.UPDATE):
+        if cls.require_permission(corpus, user, PermissionTypes.UPDATE):
             return (
                 0,
                 [],
@@ -517,9 +525,11 @@ class CorpusDocumentService(BaseService):
         # filter. Closes the N+1 the previous per-doc shim loop introduced.
         documents = list(cls.filter_visible(Document, user).filter(pk__in=document_ids))
         left_out = set(document_ids) - {doc.pk for doc in documents}
-        went_without(user, Document, left_out)
+        cls.went_without(user, Document, left_out)
         covered = access.covered_documents(user)
-        went_without(user, Document, left_out, PermissionTypes.CREATE, among=covered)
+        cls.went_without(
+            user, Document, left_out, PermissionTypes.CREATE, among=covered
+        )
 
         added_count = 0
         added_ids = []
@@ -565,7 +575,7 @@ class CorpusDocumentService(BaseService):
         Permissions:
             Requires corpus DELETE permission, and no wall around the document
         """
-        if not may(user, corpus, PermissionTypes.DELETE):
+        if cls.require_permission(corpus, user, PermissionTypes.DELETE):
             return (
                 False,
                 "Permission denied: You do not have delete access to this corpus",
@@ -636,12 +646,12 @@ class CorpusDocumentService(BaseService):
         )
         from opencontractserver.documents.models import Document
 
-        if not may(user, corpus, PermissionTypes.DELETE):
+        if cls.require_permission(corpus, user, PermissionTypes.DELETE):
             return 0, "Permission denied: You do not have delete access to this corpus"
 
         shown = cls.get_corpus_documents(user, corpus).filter(pk__in=document_ids)
         found = set(shown.order_by().values_list("pk", flat=True))
-        went_without(user, Document, set(document_ids) - found)
+        cls.went_without(user, Document, set(document_ids) - found)
         try:
             removed = DocumentLifecycleService.bulk_soft_delete_documents(
                 corpus, found, user
@@ -656,3 +666,11 @@ class CorpusDocumentService(BaseService):
             user.pk,
         )
         return removed, ""
+
+
+also_decides(
+    "documents.Document",
+    "open it, by itself or in a corpus",
+    "corpuses/services/corpus_documents.py::can_open",
+    CorpusDocumentService.can_open,
+)

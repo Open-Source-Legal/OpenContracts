@@ -42,7 +42,7 @@ OTHERS = {
         "shared_beyond",
         "shared_with",
     },
-    "compares two accounts": {"may_do_more"},
+    "is what the API calls some rights": {"rights_by_name"},
     "is about a lock": {"is_locked_by_other"},
     "describes the policies": {
         "policy_for",
@@ -120,28 +120,9 @@ def test_nothing_is_a_second_name():
     assert not hits, f"Call what these call: {hits}"
 
 
-# What ``corpuses.py`` has besides the five questions about the documents of a corpus.
-ABOUT_SOMETHING_ELSE = {
-    # Conditions of a query.
-    "on_one_of",
-    "shown_in",
-    "without_deleted_documents",
-    # One document, and publishing.
-    "can_open",
-    "can_replace_document",
-    "check_publication",
-    "document_record_error",
-    "version_tree_owner_id",
-    # Folders, the shared memory, moderators.
-    "can_access_folder",
-    "folder_paths",
-    "folder_paths_in",
-    "folder_that_has_to_stay",
-    "folders_in",
-    "can_change_memory",
-    "can_read_memory",
-    "can_view_moderators",
-}
+# What ``corpuses.py`` has besides the five questions about the documents of a corpus: conditions
+# of a query.
+ABOUT_SOMETHING_ELSE = {"on_one_of", "shown_in", "without_deleted_documents"}
 
 
 def test_documents_in_a_corpus_are_five_questions():

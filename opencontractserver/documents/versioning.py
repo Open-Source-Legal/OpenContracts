@@ -39,13 +39,9 @@ from django.db.models import Q
 from opencontractserver.constants.document_processing import TEXT_MIMETYPES
 from opencontractserver.corpuses.models import Corpus, CorpusFolder
 from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.documents.services.versions import DocumentVersionService
 from opencontractserver.enrichment.constants import DOC_REL_RUN_KEY
 from opencontractserver.shared.access_events import record_publication
-from opencontractserver.shared.services.authorization import refused
-from opencontractserver.shared.services.authorization.corpuses import (
-    can_replace_document,
-    version_tree_owner_id,
-)
 from opencontractserver.shared.services.authorization.ethical_walls import walled
 from opencontractserver.shared.services.authorization.wall_cover import (
     copy_walls,
@@ -319,7 +315,7 @@ def add_version(
         parent=old_doc,
         is_current=True,
         is_public=corpus.is_public or is_public,
-        creator_id=version_tree_owner_id(old_doc),
+        creator_id=DocumentVersionService.tree_owner_id(old_doc),
     )
     _record_if_opened(new_doc, corpus)
     copy_grants(old_doc, new_doc)
@@ -493,7 +489,7 @@ def import_document(
         )
 
         if current_path:
-            if not can_replace_document(
+            if not DocumentVersionService.can_replace_document(
                 user, current_path, whoever_wrote_it=not require_update
             ):
                 raise PermissionError(
@@ -836,7 +832,7 @@ def permanently_delete_document(
     # DELETE on the corpus is the caller's to check. A screen or a legal hold
     # on the document itself stands whatever the corpus allows.
     if walled(user, document, PermissionTypes.DELETE):
-        refused(user, document, PermissionTypes.DELETE)
+        BaseService.refused(user, document, PermissionTypes.DELETE)
         return False, "You do not have permission to delete this document"
     # Its relationships go with it, and the document at the other end can be on hold.
     if kept := BaseService.require_deletable(document, user):

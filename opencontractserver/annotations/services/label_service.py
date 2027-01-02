@@ -14,20 +14,16 @@ from typing import Any
 from django.db import transaction
 
 from opencontractserver.annotations.models import AnnotationLabel, LabelSet
-from opencontractserver.shared.services.authorization import refused, went_without
-from opencontractserver.shared.services.authorization.labels import (
-    label_reaches_beyond,
-    unscreened_labels,
-)
+from opencontractserver.annotations.services.label_rules import LabelRules
+from opencontractserver.shared.services.authorization.labels import label_reaches_beyond
 from opencontractserver.shared.services.authorization.other_rules import also_decides
-from opencontractserver.shared.services.authorization.roles import is_creator, owns
-from opencontractserver.shared.services.base import BaseService
+from opencontractserver.shared.services.authorization.roles import is_creator
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 
-class LabelService(BaseService):
+class LabelService(LabelRules):
     """Update and delete checks for labels, in one place for every caller.
 
     Whoever may update a label set adds labels to it and takes them out.
@@ -66,10 +62,10 @@ class LabelService(BaseService):
             if not is_creator(user, label):
                 return ServiceResult.failure(cls.NOT_FOUND)
             return ServiceResult.failure(cls.READ_ONLY % action.value.lower())
-        if not owns(user, label, action):
+        if not cls.owns(user, label, action):
             return ServiceResult.failure(cls.NOT_FOUND)
         if label_reaches_beyond(user, label, action):
-            refused(user, label, action)
+            cls.refused(user, label, action)
             return ServiceResult.failure(cls.IN_USE)
         return ServiceResult.success(label)
 
@@ -90,7 +86,7 @@ class LabelService(BaseService):
                 delete = PermissionTypes.DELETE
                 open_ones = AnnotationLabel.objects.filter(read_only=False)
                 for pk in wanted - set(ids):
-                    refused(user, AnnotationLabel, delete, pk=pk, among=open_ones)
+                    cls.refused(user, AnnotationLabel, delete, pk=pk, among=open_ones)
                 return ServiceResult.failure(cls.NOT_FOUND)
             labels = []
             for label_id in ids:
@@ -137,9 +133,9 @@ class LabelService(BaseService):
         if label_set is None:
             return ServiceResult.failure(cls.SET_NOT_FOUND)
         wanted = set(label_pks)
-        shown = unscreened_labels(user, label_set).filter(pk__in=wanted)
+        shown = cls.unscreened_labels(user, label_set).filter(pk__in=wanted)
         members = set(shown.values_list("pk", flat=True))
-        went_without(user, AnnotationLabel, wanted - members)
+        cls.went_without(user, AnnotationLabel, wanted - members)
         label_set.annotation_labels.remove(*members)
         return ServiceResult.success(None)
 

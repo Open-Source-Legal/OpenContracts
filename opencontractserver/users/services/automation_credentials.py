@@ -20,12 +20,9 @@ from opencontractserver.constants.users import (
 )
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.shared.access_events import record_credential
-from opencontractserver.shared.services.authorization import one_of, refused
 from opencontractserver.shared.services.authorization.other_rules import also_decides
-from opencontractserver.shared.services.authorization.roles import (
-    owned_rows,
-    site_admin,
-)
+from opencontractserver.shared.services.authorization.roles import site_admin
+from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.users.models import AutomationCredential
 from opencontractserver.utils.ids import from_global_id
@@ -117,7 +114,7 @@ def management_scopes(actor):
 
 
 def _management_corpuses(actor):
-    return owned_rows(Corpus.objects.all(), actor, admins=True)
+    return BaseService.owned_rows(Corpus.objects.all(), actor, admins=True)
 
 
 def _managed_credentials(actor):
@@ -130,7 +127,7 @@ def _require_issuance(actor, *, user_id, scopes, corpus_ids):
     try:
         _check_issuance(actor, user_id=user_id, scopes=scopes, corpus_ids=corpus_ids)
     except PermissionDenied:
-        refused(actor, AutomationCredential, PermissionTypes.CREATE)
+        BaseService.refused(actor, AutomationCredential, PermissionTypes.CREATE)
         raise
 
 
@@ -197,7 +194,7 @@ def mint_for_user(actor, *, user_id, all_corpuses, corpus_ids, expires_days, **k
     require_management(actor)
     # Retain the optional ID for existing API clients, never as a principal selector.
     if user_id is not None and str(user_id) != str(actor.pk):
-        refused(actor, AutomationCredential, PermissionTypes.CREATE)
+        BaseService.refused(actor, AutomationCredential, PermissionTypes.CREATE)
         raise PermissionDenied(DENIED)
     if (all_corpuses and corpus_ids is not None) or (
         not all_corpuses and not corpus_ids
@@ -301,7 +298,9 @@ def _validate(credential):
 
 
 def _credential(rows, credential_id, actor):
-    return one_of(rows, credential_id, actor, PermissionTypes.UPDATE, required=True)
+    return BaseService.one_of(
+        rows, credential_id, actor, PermissionTypes.UPDATE, required=True
+    )
 
 
 @transaction.atomic
@@ -380,7 +379,7 @@ def require_scope(user, scope, corpus_id=None):
 
 def log_out_of_scope(user):
     """A write that the credential of ``user`` is not for. Its scopes are its rights."""
-    refused(user, user.automation_credential, "use")
+    BaseService.refused(user, user.automation_credential, "use")
 
 
 def require_import(user, kind, metadata):

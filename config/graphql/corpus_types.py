@@ -68,8 +68,8 @@ from opencontractserver.corpuses.models import (
     CorpusVote,
 )
 from opencontractserver.corpuses.services import CorpusDocumentService
+from opencontractserver.corpuses.services.folders import FolderCRUDService
 from opencontractserver.shared.request_memo import request_memo
-from opencontractserver.shared.services.authorization.corpuses import folder_paths_in
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.utils.auth import is_authenticated_user
 from opencontractserver.utils.ids import from_global_id
@@ -339,11 +339,11 @@ def _resolve_CorpusType_annotation_count(root, info):
     """
     if hasattr(root, "_annotation_count") and root._annotation_count is not None:
         return root._annotation_count
-    from opencontractserver.shared.services.authorization.annotations import (
-        count_attached,
+    from opencontractserver.annotations.services.annotation_service import (
+        AnnotationService,
     )
 
-    return count_attached(info.context.user, root.pk)
+    return AnnotationService.count_attached(info.context.user, root.pk)
 
 
 @strawberry.type(name="CorpusType")
@@ -1947,7 +1947,7 @@ def _resolve_CorpusFolderType_path(root, info):
 
     def load(folders: list[Any]) -> dict[Any, str]:
         corpus_ids = {folder.corpus_id for folder in folders}
-        return folder_paths_in(info.context.user, corpus_ids)
+        return FolderCRUDService.folder_paths_in(info.context.user, corpus_ids)
 
     return answer_for_page(root, info, "path", load)
 

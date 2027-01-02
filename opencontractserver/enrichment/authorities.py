@@ -34,6 +34,7 @@ from opencontractserver.corpuses.services.corpus_documents import CorpusDocument
 from opencontractserver.corpuses.services.paths import CorpusPathService
 from opencontractserver.corpuses.services.visibility import CorpusVisibilityService
 from opencontractserver.documents.models import Document
+from opencontractserver.documents.services.versions import DocumentVersionService
 from opencontractserver.documents.versioning import matches_stored_or_original_content
 from opencontractserver.enrichment import constants as C
 from opencontractserver.enrichment.authority_sources import (
@@ -42,11 +43,7 @@ from opencontractserver.enrichment.authority_sources import (
 )
 from opencontractserver.shared.QuerySets import is_live
 from opencontractserver.shared.services import BaseService
-from opencontractserver.shared.services.authorization import refused
-from opencontractserver.shared.services.authorization.corpuses import (
-    active_paths,
-    can_replace_document,
-)
+from opencontractserver.shared.services.authorization.corpuses import active_paths
 from opencontractserver.shared.services.authorization.roles import is_authority_admin
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.files import read_field_file_text
@@ -1243,13 +1240,13 @@ class AuthorityCorpusBootstrapper:
     def _is_replaceable(user, corpus: Corpus, document: Document) -> bool:
         paths = active_paths(corpus.pk).filter(document=document)
         return any(
-            can_replace_document(user, path, attempt=False)
+            DocumentVersionService.can_replace_document(user, path, attempt=False)
             for path in paths.select_related("document")
         )
 
     @staticmethod
     def _refuse(user, document: Document, key: str) -> None:
-        refused(user, document, PermissionTypes.UPDATE)
+        BaseService.refused(user, document, PermissionTypes.UPDATE)
         logger.warning(
             "Authority section %s stays as it is: user %s may not replace document %s",
             key,

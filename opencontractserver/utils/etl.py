@@ -25,17 +25,15 @@ from opencontractserver.annotations.models import (
     AnnotationLabel,
     Relationship,
 )
+from opencontractserver.annotations.services.annotation_service import AnnotationService
+from opencontractserver.annotations.services.label_service import LabelService
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.enrichment.services import CorpusReferenceService
-from opencontractserver.shared.services.authorization.annotations import (
-    corpus_rows,
-    export_rows,
-)
+from opencontractserver.shared.services.authorization.annotations import corpus_rows
 from opencontractserver.shared.services.authorization.corpuses import (
     documents_in_corpus,
 )
-from opencontractserver.shared.services.authorization.labels import offered_labels
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.dicts import (
     AnnotationLabelPythonType,
@@ -99,7 +97,9 @@ def build_label_lookups(
         (Annotation, "annotation_label_id"),
         (Relationship, "relationship_label_id"),
     ):
-        own = export_rows(model, user, corpus_id, analysis_ids, annotation_filter_mode)
+        own = AnnotationService.export_rows(
+            model, user, corpus_id, analysis_ids, annotation_filter_mode
+        )
         # Every mode exports the parser output of the documents, and an import
         # skips a row whose label is missing from the archive.
         parsed = corpus_rows(model, user, corpus_id).filter(
@@ -122,7 +122,11 @@ def build_label_lookups(
         try:
             corpus = BaseService.get_or_none(Corpus, corpus_id, user)
             if corpus is not None and corpus.label_set is not None:
-                found.update(offered_labels(user, corpus).values_list("pk", flat=True))
+                found.update(
+                    LabelService.offered_labels(user, corpus).values_list(
+                        "pk", flat=True
+                    )
+                )
         except Exception as e:
             logger.warning(
                 "Could not augment label lookup with labelset labels for "
@@ -267,7 +271,7 @@ def build_document_export(
 
         annotated_pdf_bytes = io.BytesIO()
         doc_annotations = (
-            export_rows(
+            AnnotationService.export_rows(
                 Annotation, user, corpus_id, analysis_ids, annotation_filter_mode
             )
             .filter(document=doc)

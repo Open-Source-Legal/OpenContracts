@@ -60,7 +60,6 @@ from opencontractserver.documents.models import (
     PendingDocumentAnnotations,
 )
 from opencontractserver.shared.services import BaseService
-from opencontractserver.shared.services.authorization.roles import owned_rows
 from opencontractserver.types.dicts import (
     CorpusFolderExport,
     DocumentPathExport,
@@ -471,14 +470,16 @@ def _setup_corpus_and_labels(
     Returns:
         Tuple of (corpus_obj, label_set, label_lookup, doc_label_lookup)
     """
-    from opencontractserver.shared.services.authorization.imports import (
-        import_destination,
+    from opencontractserver.corpuses.services.import_destinations import (
+        ImportDestinationService,
     )
 
     corpus_obj: Corpus | None = None
     if seed_corpus_id is not None:
         try:
-            corpus_obj = import_destination(user_obj, seed_corpus_id, annotated=True)
+            corpus_obj = ImportDestinationService.destination(
+                user_obj, seed_corpus_id, annotated=True
+            )
         except Corpus.DoesNotExist:
             raise PermissionError("Corpus not found or permission denied.")
 
@@ -1696,7 +1697,7 @@ def _import_corpus(
             # Nobody asked for a second copy of each document, for a fork or for an
             # archive that becomes a corpus. It would be in the library of whoever did
             # this, out of reach of the walls around the corpus.
-            mine = owned_rows(Document.objects.all(), user_obj)
+            mine = BaseService.owned_rows(Document.objects.all(), user_obj)
             mine.filter(pk__in=imported.standalone).delete()
 
         if take_article:

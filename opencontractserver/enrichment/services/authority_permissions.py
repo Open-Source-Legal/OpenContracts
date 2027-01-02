@@ -17,10 +17,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from opencontractserver.analyzer.models import Analyzer
-from opencontractserver.shared.services.authorization import refused
 from opencontractserver.shared.services.authorization.roles import (
     is_authority_admin,
 )
+from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
@@ -41,7 +41,7 @@ def administers_authorities(
     """``is_authority_admin`` before a write. The other arguments are for ``refused``."""
     allowed = is_authority_admin(user)
     if not allowed:
-        refused(user, subject, action, pk=pk, in_any_case=True)
+        BaseService.refused(user, subject, action, pk=pk, in_any_case=True)
     return allowed
 
 
@@ -61,5 +61,5 @@ def may_use_llm_tier(
         run_scope is None or is_authority_admin(run_scope.installer)
     )
     if not allowed:
-        refused(user, Analyzer, "use")
+        BaseService.refused(user, Analyzer, "use")
     return allowed

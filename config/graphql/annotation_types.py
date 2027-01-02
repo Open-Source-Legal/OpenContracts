@@ -72,13 +72,9 @@ from opencontractserver.annotations.models import (
     NoteRevision,
     Relationship,
 )
+from opencontractserver.annotations.services.label_service import LabelService
 from opencontractserver.enrichment.services.authority_mapping_service import (
     MANUAL as MANUAL_SOURCE,
-)
-from opencontractserver.shared.services.authorization.checked import is_checked
-from opencontractserver.shared.services.authorization.labels import (
-    shown_by_label_sets,
-    unscreened_labels,
 )
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.tree_traversal import TreeTraversalService
@@ -1109,7 +1105,7 @@ def _get_queryset_AnnotationType(queryset, info):
     # so the join is added here regardless of which path produced the qs.
     fk_joins = ("annotation_label", "corpus")
 
-    if is_checked(queryset, info.context.user):
+    if BaseService.is_checked(queryset, info.context.user):
         if is_loaded(queryset):
             return queryset
         return queryset.select_related(*fk_joins)
@@ -1155,7 +1151,7 @@ def _resolve_AnnotationLabelType_my_permissions(root, info):
     user = getattr(info.context, "user", None)
 
     def load(labels: list[Any]) -> dict[Any, bool]:
-        return dict.fromkeys(shown_by_label_sets(user, labels), True)
+        return dict.fromkeys(LabelService.shown_by_label_sets(user, labels), True)
 
     shown = root.is_public or (
         user is not None and answer_for_page(root, info, "shown by label sets", load)
@@ -1498,7 +1494,7 @@ def _resolve_LabelSetType_corpus_count(root, info):
 
 
 def _resolve_LabelSetType_all_annotation_labels(root, info):
-    return unscreened_labels(info.context.user, root)
+    return LabelService.unscreened_labels(info.context.user, root)
 
 
 @strawberry.type(name="LabelSetType")

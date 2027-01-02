@@ -25,13 +25,8 @@ from opencontractserver.conversations.models import (
     MessageStateChoices,
     MessageTypeChoices,
 )
-from opencontractserver.shared.services.authorization.corpus_actions import (
-    RunScope,
-    applies_to,
-    claim_agent_job,
-    runnable_tools,
-    tools_needing_approval,
-)
+from opencontractserver.corpuses.services.corpus_actions import CorpusActionService
+from opencontractserver.shared.services.authorization.corpus_actions import RunScope
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.text_stream import PacedText
 
@@ -491,7 +486,7 @@ def run_agent_corpus_action(
         f"doc={document_id}, user={user_id}, execution={execution_id}"
     )
 
-    job = claim_agent_job(
+    job = CorpusActionService.claim_agent_job(
         corpus_action_id, user_id, execution_id, document_id=document_id, manual=force
     )
     if job is None:
@@ -624,8 +619,8 @@ def _unattended_tools(
     On a ``public`` document or corpus nothing runs that needs approval. The agent
     leaves such tools out as well: here, so that its instructions don't offer them.
     """
-    runnable = runnable_tools(action, names)
-    refused = tools_needing_approval(runnable) if public else set()
+    runnable = CorpusActionService.runnable_tools(action, names)
+    refused = CorpusActionService.tools_needing_approval(runnable) if public else set()
     usable = [
         name for name in runnable if scope.allows_tool(name) and name not in refused
     ]
@@ -888,7 +883,7 @@ async def _run_agent_corpus_action_async(
     if target_corpus_id != action.corpus_id:
         from opencontractserver.corpuses.models import Corpus
 
-        if not applies_to(action, target_corpus_id):
+        if not CorpusActionService.applies_to(action, target_corpus_id):
             raise PermissionError("Action is outside the authorized corpus.")
         # Use the triggering corpus for the prompt and tools. The action
         # instance is local to this invocation and is never saved.
@@ -1096,7 +1091,7 @@ def run_agent_thread_action(
         f"conversation={conversation_id}, message={message_id}, user={user_id}"
     )
 
-    job = claim_agent_job(
+    job = CorpusActionService.claim_agent_job(
         corpus_action_id,
         user_id,
         execution_id,
@@ -1179,7 +1174,7 @@ async def _run_agent_thread_action_async(
         id=conversation_id
     )
     target = conversation.chat_with_corpus
-    if target is None or not applies_to(action, target.pk):
+    if target is None or not CorpusActionService.applies_to(action, target.pk):
         raise PermissionError("Thread is outside the authorized corpus.")
 
     message = None

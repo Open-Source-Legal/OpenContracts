@@ -19,6 +19,7 @@ from opencontractserver.annotations.models import (
     StructuralAnnotationSet,
 )
 from opencontractserver.corpuses.models import Corpus, CorpusFolder
+from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.extracts.models import Extract
 from opencontractserver.shared.db_utils import without_tree_walk
@@ -27,7 +28,6 @@ from opencontractserver.shared.services.authorization.actions import (
     VERBS,
     components,
 )
-from opencontractserver.shared.services.authorization.corpuses import can_open
 from opencontractserver.shared.services.authorization.standard import (
     get_users_permissions_for_obj,
     is_locked_by_other,
@@ -405,7 +405,7 @@ class TreeWalkTests(TestCase):
         """PostgreSQL reads the whole table of paths if that is only said outside."""
         document = Document.objects.create(title="Lease", creator=self.owner)
         with CaptureQueriesContext(connection) as captured:
-            self.assertTrue(can_open(self.owner, document))
+            self.assertTrue(CorpusDocumentService.can_open(self.owner, document))
         paths = captured[-1]["sql"].partition('FROM "documents_documentpath"')[2]
         self.assertIn(
             f'"document_id" = {document.pk}', paths.partition(' OR "documents_doc')[0]

@@ -17,11 +17,11 @@ from django.test.utils import CaptureQueriesContext
 from config.graphql.schema import schema
 from config.graphql.testing import Client
 from opencontractserver.annotations.models import Annotation, AnnotationLabel, LabelSet
+from opencontractserver.annotations.services.annotation_service import AnnotationService
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.services.authorization.annotations import (
     attached_corpus_annotations,
-    count_attached,
 )
 from opencontractserver.users.models import User
 from opencontractserver.utils.ids import to_global_id
@@ -869,7 +869,9 @@ class TestCorpusListCounts(TestCase):
                 with self.subTest(user=str(user), corpus=corpus.title):
                     shown = attached_corpus_annotations(user, corpus.pk).distinct()
                     self.assertEqual(shown.count(), count)
-                    self.assertEqual(count_attached(user, corpus.pk), count)
+                    self.assertEqual(
+                        AnnotationService.count_attached(user, corpus.pk), count
+                    )
                     node = nodes[to_global_id("CorpusType", corpus.pk)]
                     self.assertEqual(node["annotationCount"], count)
 

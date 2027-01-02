@@ -31,6 +31,7 @@ from opencontractserver.corpuses.services import (
     DocumentLifecycleService,
     FolderCRUDService,
 )
+from opencontractserver.corpuses.services.corpus_actions import CorpusActionService
 from opencontractserver.documents.models import Document
 from opencontractserver.enrichment.services import EnrichmentService
 from opencontractserver.enrichment.services.authority_permissions import (
@@ -46,10 +47,7 @@ from opencontractserver.llms.tools.tool_factory import (
     build_inject_params_for_context,
 )
 from opencontractserver.llms.tools.tool_registry import ToolFunctionRegistry
-from opencontractserver.shared.services.authorization.corpus_actions import (
-    RunScope,
-    runnable_tools,
-)
+from opencontractserver.shared.services.authorization.corpus_actions import RunScope
 from opencontractserver.tasks.agent_tasks import (
     run_agent_corpus_action,
     run_agent_thread_action,
@@ -98,7 +96,7 @@ class RunnableToolsTests(SimpleTestCase):
             pre_authorized_tools=authorized,
             agent_config=SimpleNamespace(permission_required_tools=marked),
         )
-        return runnable_tools(action, names)
+        return CorpusActionService.runnable_tools(action, names)
 
     def test_configured_tools_run_when_nothing_is_listed(self):
         names = ["get_thread_messages", "lock_thread"]
@@ -134,7 +132,9 @@ class RunnableToolsTests(SimpleTestCase):
 
     def test_an_inline_action_has_no_agent_config(self):
         action = SimpleNamespace(pre_authorized_tools=None, agent_config=None)
-        self.assertEqual(runnable_tools(action, ["lock_thread"]), ["lock_thread"])
+        self.assertEqual(
+            CorpusActionService.runnable_tools(action, ["lock_thread"]), ["lock_thread"]
+        )
 
 
 class RunScopeTests(TestCase):

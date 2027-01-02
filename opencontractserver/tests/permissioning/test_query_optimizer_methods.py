@@ -296,12 +296,9 @@ class AnnotationServiceTestCase(TestCase):
             denied,
             {"total_source_annotations": 0, "by_label": {}, "pages_with_sources": []},
         )
-        from opencontractserver.shared.services.authorization.sources import (
-            extract_annotation_ids,
-        )
 
         self.assertFalse(
-            extract_annotation_ids(
+            ExtractService.extract_annotation_ids(
                 self.superuser, self.extract.pk, self.doc1.pk
             ).exists()
         )
@@ -309,7 +306,7 @@ class AnnotationServiceTestCase(TestCase):
             self.superuser, self.extract, [PermissionTypes.READ]
         )
         self.assertTrue(
-            extract_annotation_ids(
+            ExtractService.extract_annotation_ids(
                 self.superuser, self.extract.pk, self.doc1.pk
             ).exists()
         )

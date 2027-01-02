@@ -19,10 +19,9 @@ from opencontractserver.annotations.models import Annotation
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.QuerySets import is_live, on_documents
-from opencontractserver.types.enums import AnnotationFilterMode
 from opencontractserver.types.enums import PermissionTypes as P
 
-from . import ethical_walls, refused, went_without
+from . import ethical_walls
 from .corpuses import (
     ROW_CORPUS,
     active_paths,
@@ -33,7 +32,7 @@ from .corpuses import (
     shown_in,
     without_deleted_documents,
 )
-from .sources import analyses_by_own_rights, analysis_details, source_visible
+from .sources import analyses_by_own_rights, source_visible
 from .standard import rows_by_own_rights
 
 
@@ -64,48 +63,6 @@ def _about(document) -> Q:
             structural_set_id=document.structural_annotation_set_id,
         )
     return rows
-
-
-def valid_endpoints(user, document, corpus, ids):
-    """A relationship may link visible annotations in its own document scope."""
-    if document is None or corpus is None:
-        return False
-    ids = set(ids)
-    visible = Annotation.objects.visible_to_user(user).filter(
-        _about(document), shown_in(corpus.pk), pk__in=ids
-    )
-    if visible.count() == len(ids):
-        return True
-    went_without(user, Annotation, ids)
-    return False
-
-
-def creation_parents(
-    user,
-    corpus_pk: int | str,
-    document_pk: int | str,
-):
-    """Load both authorized parents in one query, without document fan-outs.
-
-    A refusal is recorded on the document, whichever of the two is the reason.
-    """
-    try:
-        path = (
-            creation_paths(user, corpus_pk)
-            .filter(document_id=document_pk)
-            .select_related("document", "corpus")
-            .first()
-        )
-    except (ValueError, TypeError, OverflowError):
-        return None
-    if path is None:
-        filed = active_paths(corpus_pk).values("document_id")
-        among = Document.objects.filter(pk__in=filed)
-        refused(user, Document, P.CREATE, pk=document_pk, among=among)
-        went_without(user, Document, [document_pk])
-        went_without(user, Corpus, [corpus_pk])
-        return None
-    return path.document, path.corpus
 
 
 def document_rows(
@@ -192,12 +149,6 @@ def _count(rows, total):
     return Coalesce(Subquery(grouped.annotate(_total=total).values("_total")), 0)
 
 
-def count_attached(user, corpus_pk) -> int:
-    """``attached_count`` of one corpus."""
-    corpus = Corpus.objects.without_tree_fields().filter(pk=corpus_pk)
-    return corpus.annotate(_n=attached_count(user)).values_list("_n", flat=True).get()
-
-
 def shared_structure(user):
     """Parser output that all copies of a document share, where one can be read."""
     copies = rows_by_own_rights(Document, user).filter(
@@ -267,23 +218,3 @@ def browse_annotations(rows, user):
     if getattr(user, "is_authenticated", False):
         return shown
     return shown.filter(structural=True)
-
-
-def export_rows(model, user, corpus_id, analysis_ids, mode):
-    """Select labels and their rows from the same live, source-visible scope."""
-    mode = AnnotationFilterMode(mode)
-    rows = corpus_rows(model, user, corpus_id).filter(corpus_id=corpus_id)
-    manual = Q(analysis__isnull=True)
-    if mode == AnnotationFilterMode.CORPUS_LABELSET_ONLY:
-        return rows.filter(manual)
-
-    # The analysis field selects a mode independently of created_by_analysis,
-    # which controls source privacy even for annotations in manual mode.
-    selected = Q(
-        analysis__in=analysis_details(user).filter(
-            analyzed_corpus_id=corpus_id, pk__in=analysis_ids or []
-        )
-    )
-    if mode == AnnotationFilterMode.CORPUS_LABELSET_PLUS_ANALYSES:
-        selected |= manual
-    return rows.filter(selected)

@@ -3,13 +3,10 @@
 from typing import Any, NamedTuple
 
 from opencontractserver.annotations.models import Note
+from opencontractserver.annotations.services.annotation_service import AnnotationService
 from opencontractserver.documents.models import Document
 from opencontractserver.shared.services import BaseService, ServiceResult
-from opencontractserver.shared.services.authorization.annotations import (
-    creation_parents,
-)
 from opencontractserver.shared.services.authorization.other_rules import also_decides
-from opencontractserver.shared.services.authorization.roles import owns
 from opencontractserver.types.enums import PermissionTypes
 
 
@@ -46,8 +43,9 @@ class NoteService(BaseService):
         Without one it takes CREATE on the document. The parent is a note that they can
         read, on the same document and in the same corpus.
         """
+        document: Document | None
         if corpus_id is not None:
-            parents = creation_parents(user, corpus_id, document_id)
+            parents = AnnotationService.creation_parents(user, corpus_id, document_id)
             if parents is None:
                 return ServiceResult.failure(cls.CORPUS_NOT_FOUND)
             document, corpus = parents
@@ -88,7 +86,7 @@ class NoteService(BaseService):
         With the same content as before, nothing is saved.
         """
         note = cls.get_or_none(Note, note_pk, user, PermissionTypes.UPDATE)
-        if note is None or not owns(user, note, PermissionTypes.UPDATE):
+        if note is None or not cls.owns(user, note, PermissionTypes.UPDATE):
             return ServiceResult.failure(cls.NOT_FOUND)
         if title is not None:
             note.title = title
@@ -104,5 +102,5 @@ also_decides(
     "change its text",
     "annotations/services/note_service.py::update_note",
     lambda user, note: NoteService.user_has(note, user, PermissionTypes.UPDATE)
-    and owns(user, note, PermissionTypes.UPDATE),
+    and BaseService.owns(user, note, PermissionTypes.UPDATE),
 )

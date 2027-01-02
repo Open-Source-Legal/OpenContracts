@@ -20,6 +20,7 @@ from opencontractserver.annotations.services import NoteService
 from opencontractserver.annotations.services.label_service import LabelService
 from opencontractserver.badges.models import Badge, UserBadge
 from opencontractserver.badges.services import BadgeService
+from opencontractserver.conversations.models import ChatMessage, Conversation
 from opencontractserver.conversations.services import ModeratorService
 from opencontractserver.corpuses.models import (
     Corpus,
@@ -83,11 +84,22 @@ EXPECTED: dict[str, dict[str, set[str]]] = {
         "issue API keys for it": {"owner", "admin"},
         "appoint its moderators": {"owner"},
         "delete it, with what it knows about its documents": {"owner", "editor"},
+        "run its actions": {"owner", "editor"},
+        "read its memory": {"owner", "editor", "reader"},
+        "change its memory": {"owner", "editor"},
+        "see its moderators": {"owner", "admin"},
+        "add labels to its label set": {"owner"},  # The set is not for the editor.
+        "upload to it": {"owner", "editor"},
+        "upload to it with annotations": {"owner", "editor"},
     },
-    "corpuses.CorpusAction": {"change it": {"owner"}},
+    # The editor sees the action, but not what it has been told.
+    "corpuses.CorpusAction": {"change it": {"owner"}, "start it": {"owner"}},
     "corpuses.CorpusFolder": {"delete it with the folders in it": {"owner", "editor"}},
     "documents.Document": {
         "put an earlier version back": {"owner", "editor"},
+        "replace it": {"owner", "editor"},
+        "open it, by itself or in a corpus": {"owner", "editor", "reader"},
+        "change its metadata and its summary in a corpus": {"owner", "editor"},
         # It is in a corpus, and not in the trash.
         "delete it for good, while no corpus has it": set(),
         "get it back from the trash of a corpus": set(),
@@ -112,6 +124,15 @@ EXPECTED: dict[str, dict[str, set[str]]] = {
         "take it back from somebody": {"owner", "editor"},
     },
     "research.ResearchReport": {"cancel it": {"owner"}},
+    "conversations.Conversation": {
+        "write in it": {"owner", "editor", "reader"},
+        "moderate it": {"owner", "admin"},
+        "delete it": {"owner", "admin"},
+    },
+    "conversations.ChatMessage": {
+        "edit it": {"owner", "admin"},
+        "delete it": {"owner", "admin"},
+    },
 }
 
 
@@ -141,7 +162,17 @@ class ServiceRuleTests(TestCase):
         for person, rights in ((editor, [P.CRUD]), (reader, [P.READ])):
             grant(person, corpus, rights)
             grant(person, document, rights)
+        thread = Conversation.objects.create(
+            title="Rents",
+            conversation_type="thread",
+            chat_with_corpus=corpus,
+            creator=owner,
+        )
         cls.rows = {
+            "conversations.Conversation": thread,
+            "conversations.ChatMessage": ChatMessage.objects.create(
+                conversation=thread, msg_type="HUMAN", content="Hello", creator=owner
+            ),
             "corpuses.Corpus": corpus,
             "corpuses.CorpusAction": CorpusAction.objects.create(
                 name="Sum up",

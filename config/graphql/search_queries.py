@@ -52,14 +52,11 @@ from opencontractserver.constants.annotations import (
     SEMANTIC_SEARCH_MAX_OFFSET,
 )
 from opencontractserver.constants.search import ANNOTATION_TEXT_FIELDS
+from opencontractserver.conversations.services.mentions import MentionService
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.documents.services import DocumentAddressService
 from opencontractserver.shared.db_portability import full_text_q
-from opencontractserver.shared.services.authorization.mentions import (
-    mentionable_corpuses,
-    mentionable_documents,
-)
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.users.models import User
 from opencontractserver.utils.ids import from_global_id
@@ -84,7 +81,7 @@ def _resolve_Query_search_corpuses_for_mention(
 
     See: docs/permissioning/mention_permissioning_spec.md
     """
-    qs = mentionable_corpuses(info.context.user)
+    qs = MentionService.corpuses(info.context.user)
 
     if text_search:
         qs = qs.filter(
@@ -159,7 +156,7 @@ def _resolve_Query_search_documents_for_mention(
 
     See: docs/permissioning/mention_permissioning_spec.md
     """
-    qs = mentionable_documents(info.context.user)
+    qs = MentionService.documents(info.context.user)
 
     if text_search:
         qs = qs.filter(

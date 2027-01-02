@@ -287,7 +287,7 @@ class CorpusAccessToken(models.Model):
         Reads ``worker_account__user``, ``issued_by`` and ``corpus``. Select them along
         with the token.
         """
-        from opencontractserver.shared.services.authorization.roles import owns
+        from opencontractserver.shared.services.base import BaseService
 
         if not self.is_active:
             return self.REVOKED
@@ -295,7 +295,7 @@ class CorpusAccessToken(models.Model):
             return self.ACCOUNT_INACTIVE
         if self.expires_at and timezone.now() >= self.expires_at:
             return self.EXPIRED
-        if self.issued_by is not None and not owns(
+        if self.issued_by is not None and not BaseService.owns(
             self.issued_by,
             self.corpus,
             PermissionTypes.READ,

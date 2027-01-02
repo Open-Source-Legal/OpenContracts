@@ -27,18 +27,49 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from opencontractserver.shared.services.authorization import may, not_found, refused
+from opencontractserver.shared.services.authorization import (
+    may,
+    not_found,
+    one_of,
+    opened,
+    refused,
+    went_without,
+)
+from opencontractserver.shared.services.authorization.checked import (
+    checked,
+    is_checked,
+    readable_by,
+)
 from opencontractserver.shared.services.authorization.deletion import reaching_a_hold
+from opencontractserver.shared.services.authorization.ethical_walls import unwalled
 from opencontractserver.shared.services.authorization.lookups import (
     find,
     is_readable,
     lookup,
     lookup_all,
 )
-from opencontractserver.shared.services.authorization.policies import allowed, rights
+from opencontractserver.shared.services.authorization.policies import (
+    allowed,
+    published,
+    rights,
+    rights_by_name,
+)
 from opencontractserver.shared.services.authorization.retrieval import (
     retrievable,
     source_documents,
+)
+from opencontractserver.shared.services.authorization.roles import (
+    administers,
+    own_row,
+    owned_rows,
+    owns,
+)
+from opencontractserver.shared.services.authorization.standard import (
+    by_own_rights,
+    has_own_rights,
+    is_locked_by_other,
+    shared_beyond,
+    shared_with,
 )
 from opencontractserver.types.enums import PermissionTypes
 
@@ -46,7 +77,45 @@ logger = logging.getLogger(__name__)
 
 
 class BaseService:
-    """Base class for all service-layer services."""
+    """Base class for all service-layer services.
+
+    The questions below without a text of their own are explained where they are answered.
+    """
+
+    # Before a write that takes a role, or to have made the row (``authorization/roles.py``).
+    administers = staticmethod(administers)
+    owns = staticmethod(owns)
+    own_row = staticmethod(own_row)
+    owned_rows = staticmethod(owned_rows)
+
+    # What the audit trail has to know from a service that decides with a query of its own
+    # (``authorization/__init__.py``). The lookups and gates here say it by themselves.
+    one_of = staticmethod(one_of)
+    refused = staticmethod(refused)
+    not_found = staticmethod(not_found)
+    went_without = staticmethod(went_without)
+    opened = staticmethod(opened)
+
+    # Rows that a service has chosen for somebody (``authorization/checked.py``).
+    checked = staticmethod(checked)
+    is_checked = staticmethod(is_checked)
+    readable_by = staticmethod(readable_by)
+
+    # What a row itself gives somebody: as author, by a grant or by the public flag. For a
+    # rule that is stricter than that of the model. A list or a check of its own takes
+    # ``filter_visible`` and ``user_has`` (``authorization/standard.py``).
+    by_own_rights = staticmethod(by_own_rights)
+    has_own_rights = staticmethod(has_own_rights)
+
+    # What the API calls the ``rights`` to a row (``authorization/policies.py``).
+    rights_by_name = staticmethod(rights_by_name)
+
+    # About a row, whoever asks (``authorization/standard.py``, ``policies.py``).
+    is_locked_by_other = staticmethod(is_locked_by_other)
+    shared_beyond = staticmethod(shared_beyond)
+    shared_with = staticmethod(shared_with)
+    published = staticmethod(published)
+    unwalled = staticmethod(unwalled)
 
     @staticmethod
     def get_or_none(
@@ -88,12 +157,6 @@ class BaseService:
         """``get_or_none`` among ``rows``, the ones that ``user`` can read where they ask:
         the documents of a corpus, or a queryset that loads more along with the row."""
         return find(rows, pk, user)
-
-    @staticmethod
-    def none_of(rows: Any, user: Any) -> None:
-        """For a lookup by address that gave ``user`` nothing. ``rows`` are all that the
-        address can mean, whoever may read them (``authorization/lookups.py``)."""
-        not_found(user, rows)
 
     @staticmethod
     def filter_visible(model: Any, user: Any, **kwargs: Any) -> Any:
