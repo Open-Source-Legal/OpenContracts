@@ -223,9 +223,8 @@ LITEPARSE_API_KEY_HEADER = "X-API-Key"
 # a mismatch means the service image and OpenContracts disagree on the wire
 # shape, so conversion refuses rather than misreading fields.
 LITEPARSE_RESPONSE_SCHEMA_VERSION = 1
-# LiteParse block kind → structural annotation label. Names follow
-# ``LlamaParseParser.ELEMENT_TYPE_MAPPING`` so downstream consumers (e.g.
-# ``research/constants.py::RESEARCH_HEADER_ANCHOR_LABELS``) recognise them.
+# LiteParse block kind → structural annotation label. Downstream consumers match
+# on these names (e.g. ``research/constants.py::RESEARCH_HEADER_ANCHOR_LABELS``).
 LITEPARSE_BLOCK_LABELS = {
     "heading": "Section Header",
     "paragraph": "Paragraph",

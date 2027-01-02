@@ -49,6 +49,10 @@ list it. The adapter keeps four things in OpenContracts:
   `ingest_doc` retries on, or as `FileConversionError` for the converter,
   which `convert_document_to_pdf` retries on.
 
+A parser's diagnostics, such as a page the service could not parse, are logged as
+warnings (`DocChipperParser.parse_with_doc_chipper`). The export has no place for
+them.
+
 `opencontractserver/tests/test_doc_chipper_adapters.py` pins each of these for
 parsers, and `test_doc_chipper_components.py` for the other families.
 

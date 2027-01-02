@@ -1,2 +1,2 @@
 # LlamaParse document parsing
-llama-parse>=0.5.0
+llama-cloud>=2.0,<3

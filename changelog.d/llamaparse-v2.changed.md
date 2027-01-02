@@ -1,0 +1,6 @@
+- **The LlamaParse parser uses the v2 API** through `llama-cloud` and `doc-chipper` 0.5.0. `llama-parse` is deprecated and its maintenance ended in May 2026 (`requirements/ingestors/llama_cloud.txt`, `opencontractserver/pipeline/parsers/llamaparse_parser.py`).
+  - New settings `tier` (`LLAMAPARSE_TIER`) and `version` (`LLAMAPARSE_VERSION`). The default tier, `cost_effective`, costs 3 credits a page, like the v1 default. `version` defaults to `latest`; pin a date for production.
+  - `num_workers` and `verbose` are gone, with `LLAMAPARSE_NUM_WORKERS` and `LLAMAPARSE_VERBOSE`. Values already stored are ignored.
+  - Tables, lists, page headers and page footers now get annotations. `Title`, `Section Header`, `Paragraph` and `Figure` no longer appear on newly parsed documents, because v2 reports them as headings, text and images.
+  - A bad key, tier or version fails a document at once with LlamaParse's reason, instead of after retries.
+- **Diagnostics from Doc Chipper parsers are logged** as warnings with the document and page (`opencontractserver/pipeline/base/doc_chipper.py::DocChipperParser.parse_with_doc_chipper`).
