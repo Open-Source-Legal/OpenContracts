@@ -141,13 +141,11 @@ class DocumentService:
         Returns:
             (mime_type, error_message) - mime_type is None if validation fails
         """
-        import filetype
-
         from opencontractserver.pipeline.utils import resolve_convertible_upload
         from opencontractserver.utils.files import is_plaintext_content
+        from opencontractserver.utils.mime_sniffing import sniff_mime_type
 
-        kind = filetype.guess(file_bytes)
-        sniffed_mime = kind.mime if kind is not None else None
+        sniffed_mime = sniff_mime_type(file_bytes)
         if sniffed_mime is None and is_plaintext_content(file_bytes):
             sniffed_mime = "text/plain"
 

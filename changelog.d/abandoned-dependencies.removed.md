@@ -1,0 +1,7 @@
+- **Seven abandoned dependencies.**
+  - `filetype` (last release 2022): uploads are identified by `opencontractserver/utils/mime_sniffing.py::sniff_mime_type`, which reads the first 8 KB. Compared with `filetype` on 1,047 files, no file moves into or out of an accepted type. A `.tar` file, and text that starts with `BM` or `MZ`, is now reported as unknown instead of under a guessed name.
+  - `drf-extra-fields` (2023): only `Base64ImageField` was used. It is now `opencontractserver/shared/serializer_fields.py::Base64ImageField`, which accepts JPEG, PNG, GIF and WebP by content.
+  - `django-cprofile-middleware` (2020): dropped from `config/settings/local.py`. django-silk already profiles local requests.
+  - `react-countup` (archived) and `react-cool-inview` (2022): replaced by `frontend/src/components/widgets/data-display/CountUp.tsx` and `frontend/src/hooks/useInView.ts`.
+  - `actions/create-release` (archived): `.github/workflows/bump-version.yml` runs `gh release create`.
+  - `garland/aws-cli-docker:1.16.140` (2019): deleted with `compose/production/aws`. No compose file built that image, so its two scripts, which copied Postgres backups to and from S3, could not be run.

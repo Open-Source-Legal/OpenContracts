@@ -40,15 +40,12 @@ jobs:
           git add frontend/src/assets/configurations/constants.ts
           git commit -m "chore: bump VERSION_TAG → ${TAG}"
           git tag "${TAG}"
-          git push --follow-tags
+          # Name the tag: --follow-tags skips it, because it is not annotated.
+          git push --atomic origin HEAD "refs/tags/${TAG}"
 
       # 🏷️ publish a GitHub release for that tag
       - name: Create GitHub Release
-        uses: actions/create-release@v1
-        with:
-          tag_name:    ${{ github.event.inputs.tag }}
-          release_name: ${{ github.event.inputs.tag }}
-          draft:        false
-          prerelease:   false
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.inputs.tag }}
+        run: gh release create "${TAG}" --verify-tag --title "${TAG}" --notes ""

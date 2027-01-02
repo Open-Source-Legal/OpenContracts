@@ -83,10 +83,7 @@ DEBUG = env.bool("DJANGO_DEBUG", False)
 # Your stuff...
 # ------------------------------------------------------------------------------
 if DEBUG and USE_SILK:
-    MIDDLEWARE += [
-        "django_cprofile_middleware.middleware.ProfilerMiddleware",
-        "silk.middleware.SilkyMiddleware",
-    ]
+    MIDDLEWARE += ["silk.middleware.SilkyMiddleware"]
     SILKY_PYTHON_PROFILER = True
 
 # In local dev, use simple static file serving (no manifest required).

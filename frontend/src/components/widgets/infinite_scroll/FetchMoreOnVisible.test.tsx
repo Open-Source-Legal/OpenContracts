@@ -16,7 +16,7 @@ let mockUseInViewState: MockUseInViewState = {
   entry: undefined,
 };
 
-vi.mock("react-cool-inview", () => ({
+vi.mock("../../../hooks/useInView", () => ({
   useInView: () => ({
     observe: vi.fn(),
     inView: mockUseInViewState.inView,

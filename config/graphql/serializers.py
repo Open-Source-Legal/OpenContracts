@@ -4,7 +4,6 @@ from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.validators import URLValidator
 from django.db import transaction
-from drf_extra_fields.fields import Base64ImageField
 from rest_framework import serializers
 
 from opencontractserver.annotations.models import Annotation, AnnotationLabel, LabelSet
@@ -13,6 +12,7 @@ from opencontractserver.corpuses.models import Corpus, CorpusCategory
 from opencontractserver.corpuses.services import CorpusService, CorpusVisibilityService
 from opencontractserver.corpuses.services.labels import CorpusLabelService
 from opencontractserver.documents.models import Document
+from opencontractserver.shared.serializer_fields import Base64ImageField
 
 User = get_user_model()
 

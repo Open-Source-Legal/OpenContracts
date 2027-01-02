@@ -35,11 +35,12 @@ from django.core.files.uploadedfile import UploadedFile
 from django.db import DatabaseError, models, transaction
 from django.db.models.functions import Coalesce
 from django.utils import timezone
-from filetype import filetype
 
 from opencontractserver.constants.document_processing import (
     CAML_ARTICLE_TITLE,
     MARKDOWN_MIME_TYPE,
+    MIME_SNIFF_BYTES,
+    ZIP_MAGIC_PREFIXES,
 )
 from opencontractserver.constants.zip_import import (
     BULK_UPLOAD_OWNER_CACHE_PREFIX,
@@ -79,6 +80,7 @@ from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.users.services.automation_credentials import require_import
 from opencontractserver.utils.files import is_plaintext_content
 from opencontractserver.utils.ids import from_global_id
+from opencontractserver.utils.mime_sniffing import sniff_mime_type
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 if TYPE_CHECKING:
@@ -279,12 +281,6 @@ def _import_target(
     return corpus, owner
 
 
-# Standard ZIP local-file-header signatures. ``PK\x03\x04`` is the normal
-# header; ``PK\x05\x06`` is an empty archive; ``PK\x07\x08`` is a spanned
-# archive. We accept any of them so legitimate edge-case archives still pass.
-_ZIP_MAGIC_PREFIXES: tuple[bytes, ...] = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")
-
-
 def _peek_zip_magic(zip_source: File | bytes) -> bool:
     """
     Return True iff ``zip_source`` begins with a recognised ZIP magic
@@ -308,15 +304,7 @@ def _peek_zip_magic(zip_source: File | bytes) -> bool:
                     "subsequent write will be truncated: %s",
                     exc,
                 )
-    return any(head.startswith(prefix) for prefix in _ZIP_MAGIC_PREFIXES)
-
-
-# Bytes sampled from the head of a streamed single-document upload for MIME
-# detection. ``detect_mime_type`` only inspects a binary signature (filetype:
-# <=261 bytes) and a plaintext sample (``is_plaintext_content``: first 1024
-# bytes), so a header this size yields the exact same verdict as sniffing the
-# whole file — while keeping peak memory negligible for a multi-GB upload.
-DOCUMENT_MIME_SNIFF_BYTES = 8192
+    return head.startswith(ZIP_MAGIC_PREFIXES)
 
 
 def _stage_archive(zip_source: File | bytes, name: str) -> TemporaryFileHandle:
@@ -371,14 +359,14 @@ def detect_mime_type(file_bytes: bytes, filename: str | None) -> str | None:
 
     Returns the MIME string, or ``None`` if undetectable.
     """
-    kind = filetype.guess(file_bytes)
+    kind = sniff_mime_type(file_bytes)
     if kind is None:
         if is_plaintext_content(file_bytes):
             if filename and filename.lower().endswith((".caml", ".md", ".markdown")):
                 return "text/markdown"
             return "text/plain"
         return None
-    return kind.mime
+    return kind
 
 
 def check_usage_cap(user) -> None:
@@ -529,7 +517,7 @@ def import_document_for_user(
         # Narrows file_obj for _read_stream_header without an ``assert`` (which
         # ``python -O`` strips). The exactly-one-of guard above guarantees this
         # branch runs whenever file_bytes is None.
-        sniff_bytes = _read_stream_header(file_obj, DOCUMENT_MIME_SNIFF_BYTES)
+        sniff_bytes = _read_stream_header(file_obj, MIME_SNIFF_BYTES)
     else:  # pragma: no cover - unreachable given the exactly-one-of guard above
         raise AssertionError("exactly one of file_bytes or file_obj must be set")
     kind = detect_mime_type(sniff_bytes, filename)

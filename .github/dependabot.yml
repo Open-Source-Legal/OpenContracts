@@ -12,7 +12,6 @@ updates:
     directories:
       - "/frontend"
       - "/compose/local/django"
-      - "/compose/production/aws"
       - "/compose/production/django"
       - "/compose/production/postgres"
       - "/compose/production/traefik"

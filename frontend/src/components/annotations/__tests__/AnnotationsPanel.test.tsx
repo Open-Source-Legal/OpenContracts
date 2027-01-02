@@ -70,8 +70,8 @@ vi.mock("@os-legal/ui", () => ({
   }) => <span data-testid="chip">{children}</span>,
 }));
 
-// Mock react-cool-inview to avoid IntersectionObserver issues
-vi.mock("react-cool-inview", () => ({
+// Mock useInView to avoid IntersectionObserver issues
+vi.mock("../../../hooks/useInView", () => ({
   useInView: () => ({
     observe: vi.fn(),
     unobserve: vi.fn(),

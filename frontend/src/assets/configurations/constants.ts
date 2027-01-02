@@ -393,6 +393,9 @@ export const WS_ERROR_CONTEXT_EXHAUSTED = "CONTEXT_EXHAUSTED";
 /** Nobody can answer this request for approval any more. */
 export const WS_ERROR_REQUEST_CLOSED = "REQUEST_CLOSED";
 
+/** How long the numbers on the corpus dashboards take to count up. */
+export const COUNT_UP_DURATION_MS = 1500;
+
 // Chat send/scroll tuning constants (used by ChatTray's stream/send handler hooks)
 /**
  * Debounce window (ms) for the chat-send lock. After a user-initiated send,

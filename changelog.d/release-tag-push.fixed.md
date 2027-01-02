@@ -1,0 +1,1 @@
+- **The version bump workflow pushes its tag** (`.github/workflows/bump-version.yml`). `git push --follow-tags` skips lightweight tags, so the tag only ever existed because `actions/create-release` created it. The workflow now pushes the commit and the tag together, and creates the release from that tag.

@@ -15,7 +15,6 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import styled from "styled-components";
-import CountUp from "react-countup";
 import {
   BarChart,
   Bar,
@@ -36,6 +35,7 @@ import {
 import { MOBILE_VIEW_BREAKPOINT } from "../../assets/configurations/constants";
 import { OS_LEGAL_COLORS } from "../../assets/configurations/osLegalStyles";
 import useWindowDimensions from "../hooks/WindowDimensionHook";
+import { CountUp } from "../widgets/data-display/CountUp";
 
 // Map of icon identifiers to lucide-react components
 const ICON_MAP: Record<string, LucideIcon> = {
@@ -76,7 +76,7 @@ const StatisticWithAnimation = ({
       </StatisticIconWrapper>
       <StatisticContent>
         <StatisticValue>
-          <CountUp end={value} duration={1.5} />
+          <CountUp end={value} />
         </StatisticValue>
         <StatisticLabel>{label}</StatisticLabel>
       </StatisticContent>
