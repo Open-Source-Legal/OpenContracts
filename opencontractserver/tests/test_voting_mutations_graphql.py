@@ -6,6 +6,8 @@ Tests the GraphQL mutations for voting on messages:
 - RemoveVoteMutation
 """
 
+from types import SimpleNamespace
+
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 
@@ -16,8 +18,10 @@ from opencontractserver.conversations.models import (
     Conversation,
     MessageVote,
 )
+from opencontractserver.conversations.services import DiscussionVoteService
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.types.enums import PermissionTypes
+from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 User = get_user_model()
@@ -670,3 +674,85 @@ class VotingMutationsTestCase(TestCase):
         # Both should fail
         self.assertFalse(result_no_permission["data"]["removeVote"]["ok"])
         self.assertFalse(result_not_found["data"]["removeVote"]["ok"])
+
+
+class VoteCountsInTheAnswerTestCase(TestCase):
+    """The counts that come back with a vote are the ones that the database holds.
+
+    The frontend writes them into its cache, so an old count would stay on the screen.
+    """
+
+    def setUp(self):
+        author, self.voter, somebody_else = (
+            User.objects.create_user(username=name, password="testpass123")
+            for name in ("counts_author", "counts_voter", "counts_somebody_else")
+        )
+        corpus = Corpus.objects.create(
+            title="Public Corpus", creator=author, is_public=True
+        )
+        thread = Conversation.objects.create(
+            title="Public Thread",
+            conversation_type="thread",
+            chat_with_corpus=corpus,
+            creator=author,
+            is_public=True,
+        )
+        self.message = ChatMessage.objects.create(
+            conversation=thread, msg_type="HUMAN", content="Counted", creator=author
+        )
+        # One vote that stays, so that no count is right only because it is zero.
+        MessageVote.objects.create(
+            message=self.message, vote_type="upvote", creator=somebody_else
+        )
+
+    def _stored(self):
+        return ChatMessage.objects.values_list("upvote_count", "downvote_count").get(
+            pk=self.message.pk
+        )
+
+    def _assert_answer(self, field, expected, **arguments):
+        """Run the mutation. Its answer and the database both have to say ``expected``."""
+        arguments["messageId"] = to_global_id("MessageType", self.message.pk)
+        given = ", ".join(f'{name}: "{value}"' for name, value in arguments.items())
+        result = Client(schema).execute(
+            f"mutation {{ {field}({given}) "
+            "{ ok message obj { upvoteCount downvoteCount } } }",
+            context_value=SimpleNamespace(user=self.voter, META={}),
+        )
+        self.assertIsNone(result.get("errors"))
+        answer = result["data"][field]
+        self.assertTrue(answer["ok"], answer["message"])
+        counts = (answer["obj"]["upvoteCount"], answer["obj"]["downvoteCount"])
+        self.assertEqual(self._stored(), expected)
+        self.assertEqual(counts, expected)
+
+    def test_first_vote(self):
+        self._assert_answer("voteMessage", (2, 0), voteType="upvote")
+
+    def test_changed_vote(self):
+        self._assert_answer("voteMessage", (2, 0), voteType="upvote")
+        self._assert_answer("voteMessage", (1, 1), voteType="downvote")
+        self._assert_answer("voteMessage", (2, 0), voteType="upvote")
+
+    def test_same_vote_again(self):
+        self._assert_answer("voteMessage", (1, 1), voteType="downvote")
+        self._assert_answer("voteMessage", (1, 1), voteType="downvote")
+
+    def test_removed_vote(self):
+        self._assert_answer("voteMessage", (1, 1), voteType="downvote")
+        self._assert_answer("removeVote", (1, 0))
+        # There is nothing left to remove.
+        self._assert_answer("removeVote", (1, 0))
+
+    def test_the_service_returns_the_counted_message(self):
+        """Without GraphQL, for other callers of the service."""
+        pk = self.message.pk
+        for vote in (
+            lambda: DiscussionVoteService.vote_on_message(self.voter, pk, "upvote"),
+            lambda: DiscussionVoteService.vote_on_message(self.voter, pk, "downvote"),
+            lambda: DiscussionVoteService.take_back_from_message(self.voter, pk),
+        ):
+            message = vote().value.subject
+            self.assertEqual(
+                (message.upvote_count, message.downvote_count), self._stored()
+            )
