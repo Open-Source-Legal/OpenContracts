@@ -6,9 +6,12 @@ else the table in the guide.
 
 import ast
 import re
+from importlib import import_module
 
-from opencontractserver.documents.document_service import DocumentService
-from opencontractserver.shared.architecture_audit import GRAPHQL_DIR
+from opencontractserver.shared.architecture_audit import (
+    GRAPHQL_DIR,
+    iter_production_modules,
+)
 from opencontractserver.shared.services import BaseService, authorization
 from opencontractserver.shared.services.authorization.explain import load_service_rules
 
@@ -173,14 +176,14 @@ def test_the_guide_says_which_function_to_call():
 
 def test_the_catalogue_has_every_service():
     """And nothing that is gone. ``…Rules`` are part of the service that inherits them."""
-    load_service_rules()
     services = {
-        each.__name__: each
-        for each in _subclasses(BaseService)
-        if "tests" not in each.__module__ and each.__name__.endswith("Service")
-    } | {
-        "DocumentService": DocumentService
-    }  # Inherits nothing.
+        name: getattr(import_module(".".join(module.parts)), name)
+        for path in iter_production_modules()
+        for name in re.findall(
+            r"^class (\w+Service)\b", path.read_text(encoding="utf-8"), re.M
+        )
+        if (module := path.relative_to(ROOT).with_suffix(""))
+    }
     rows = re.findall(
         r"^\| `\w+` \| (.*?) \| (.*) \|$", PATTERNS.read_text(encoding="utf-8"), re.M
     )
