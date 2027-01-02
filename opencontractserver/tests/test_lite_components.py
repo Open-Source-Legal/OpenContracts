@@ -602,6 +602,7 @@ NON_SEEDING_DATA_MIGRATIONS = frozenset("""
     research.0006_researchreport_source_records
     research.0007_hide_saved_run_chats
     sites.0003_set_site_domain_and_name
+    conversations.0022_count_votes_on_threads
     corpuses.0027_grant_permission_to_corpus_creators
     corpuses.0028_fix_grant_permission_to_corpus_creators
     corpuses.0039_remove_corpus_documents_m2m
