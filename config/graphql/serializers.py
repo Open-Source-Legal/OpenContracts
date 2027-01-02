@@ -11,8 +11,8 @@ from opencontractserver.annotations.models import Annotation, AnnotationLabel, L
 from opencontractserver.constants.permissioning import REFERENCE_NOT_FOUND
 from opencontractserver.corpuses.models import Corpus, CorpusCategory
 from opencontractserver.corpuses.services import CorpusService, CorpusVisibilityService
+from opencontractserver.corpuses.services.labels import CorpusLabelService
 from opencontractserver.documents.models import Document
-from opencontractserver.shared.services.authorization.labels import can_use_label
 
 User = get_user_model()
 
@@ -272,7 +272,7 @@ class AnnotationSerializer(serializers.ModelSerializer):
         if row is not None and row.annotation_label_id == value.pk:
             return value
         user, corpus = self.context["request"].user, row.corpus if row else None
-        if not can_use_label(user, corpus, value.pk):
+        if not CorpusLabelService.can_use(user, corpus, value.pk):
             raise serializers.ValidationError(REFERENCE_NOT_FOUND)
         return value
 

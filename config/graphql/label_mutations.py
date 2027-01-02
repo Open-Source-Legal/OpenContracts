@@ -52,9 +52,6 @@ from config.graphql.ratelimits import RateLimited, RateLimits, graphql_ratelimit
 from config.graphql.serializers import LabelsetSerializer
 from opencontractserver.annotations.models import AnnotationLabel, LabelSet
 from opencontractserver.annotations.services import LabelService
-from opencontractserver.shared.services.authorization import went_without
-from opencontractserver.shared.services.authorization.labels import unscreened_labels
-from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id, to_global_id
 from opencontractserver.utils.permissioning import (
@@ -303,26 +300,13 @@ def m_delete_labelset(
     )
 
 
-def validate_new_label(
-    user, **values: str | None
-) -> tuple[LabelInputSerializer | None, str]:
-    """A new label of the user's own, ready to save, or why no label can be like that.
+def new_label(user, **values: str | None) -> LabelInputSerializer:
+    """A new label of the user's own, that is yet to be checked and saved.
 
     A value that is empty takes the model's default, except the text.
     """
     given = {name: value for name, value in values.items() if value}
-    serializer = LabelInputSerializer(data={**given, "creator_id": user.id})
-    try:
-        serializer.is_valid(raise_exception=True)
-    except ValidationError as error:
-        return None, format_validation_error(error)
-    return serializer, ""
-
-
-def _create_label(user, **values: str | None) -> tuple[AnnotationLabel | None, str]:
-    """Create a label of the user's own, or say why it cannot be created."""
-    label, error = validate_new_label(user, **values)
-    return (label.save() if label is not None else None), error
+    return LabelInputSerializer(data={**given, "creator_id": user.id})
 
 
 def m_create_annotation_label(
@@ -337,7 +321,7 @@ def m_create_annotation_label(
 ) -> CreateLabelMutation | None:
     require_authenticated(info)
     _write_medium_rate_gate(None, info)
-    label, error = _create_label(
+    label = new_label(
         info.context.user,
         **strip_unset(
             {
@@ -349,12 +333,14 @@ def m_create_annotation_label(
             }
         ),
     )
-    if label is None:
-        return CreateLabelMutation(ok=False, message=error)
+    try:
+        label.is_valid(raise_exception=True)
+    except ValidationError as error:
+        return CreateLabelMutation(ok=False, message=format_validation_error(error))
     return CreateLabelMutation(
         ok=True,
         message="Success",
-        obj_id=to_global_id("AnnotationLabelType", label.pk),
+        obj_id=to_global_id("AnnotationLabelType", label.save().pk),
     )
 
 
@@ -456,67 +442,42 @@ def _mutate_CreateLabelForLabelsetMutation(
     """
     # @login_required — inlined (mutate stub takes ``payload_cls`` first).
     require_authenticated(info)
-    ok = False
-    obj = None
-    obj_id = None
-
-    # Unified IDOR-safe message: missing pk, malformed pk, no READ, and
-    # no UPDATE all collapse to a single response so the caller cannot
-    # enumerate which labelsets exist.
-    not_found_msg = (
-        "Failed to create label for labelset due to error: "
-        "LabelSet matching query does not exist."
-    )
+    failed = "Failed to create label for labelset due to error: "
 
     try:
-        labelset_pk = from_global_id(labelset_id)[1]
-    except Exception:
-        logger.warning(
-            "CreateLabelForLabelsetMutation: malformed labelset_id=%s",
-            labelset_id,
+        label, error = LabelService.add_to_set(
+            info.context.user,
+            from_global_id(labelset_id)[1],
+            new_label(
+                info.context.user,
+                text=text,
+                description=description,
+                color=color,
+                icon=icon,
+                label_type=label_type,
+            ),
         )
-        return payload_cls(obj=None, obj_id=None, message=not_found_msg, ok=False)
+    except ValidationError as invalid:
+        return payload_cls(
+            obj=None, obj_id=None, message=format_validation_error(invalid), ok=False
+        )
+    except Exception as e:
+        logger.exception("CreateLabelForLabelsetMutation failed")
+        return payload_cls(obj=None, obj_id=None, message=f"{failed}{e}", ok=False)
 
-    # Permission check runs before validation so a non-owner cannot
-    # distinguish "reached validation" from "denied" via different
-    # error messages (IDOR mitigation — see
-    # docs/permissioning/consolidated_permissioning_guide.md).
-    # Phase D rule (#1658): READ is a precondition for UPDATE — the
-    # IDOR-safe lookup helper enforces it; the explicit UPDATE check
-    # below layers the write permission on top via the service layer.
-    labelset = BaseService.get_or_none(
-        LabelSet, labelset_pk, info.context.user, PermissionTypes.UPDATE
-    )
-    if labelset is None:
+    if error:
         logger.warning(
             "CreateLabelForLabelsetMutation: labelset not found or "
             "permission denied (labelset_id=%s)",
             labelset_id,
         )
-        return payload_cls(obj=None, obj_id=None, message=not_found_msg, ok=False)
-
-    try:
-        obj, error = _create_label(
-            info.context.user,
-            text=text,
-            description=description,
-            color=color,
-            icon=icon,
-            label_type=label_type,
-        )
-        if obj is None:
-            return payload_cls(obj=None, obj_id=None, message=error, ok=False)
-        obj_id = to_global_id("AnnotationLabelType", obj.id)
-
-        labelset.annotation_labels.add(obj)
-        ok = True
-        message = "SUCCESS"
-
-    except Exception as e:
-        logger.exception("CreateLabelForLabelsetMutation failed")
-        message = f"Failed to create label for labelset due to error: {e}"
-
-    return payload_cls(obj=obj, obj_id=obj_id, message=message, ok=ok)
+        return payload_cls(obj=None, obj_id=None, message=failed + error, ok=False)
+    return payload_cls(
+        obj=label,
+        obj_id=to_global_id("AnnotationLabelType", label.pk),
+        message="SUCCESS",
+        ok=True,
+    )
 
 
 def m_create_annotation_label_for_labelset(
@@ -561,16 +522,9 @@ def _mutate_RemoveLabelsFromLabelsetMutation(
     """
     # @login_required — inlined (mutate stub takes ``payload_cls`` first).
     require_authenticated(info)
-    ok = False
-
-    # Unified IDOR-safe message — see CreateLabelForLabelsetMutation.
-    not_found_msg = (
-        "Error removing label(s) from labelset: "
-        "LabelSet matching query does not exist."
-    )
+    failed = "Error removing label(s) from labelset: "
 
     try:
-        labelset_pk = from_global_id(labelset_id)[1]
         label_pks = [int(from_global_id(gid)[1]) for gid in label_ids]
     except Exception:
         logger.warning(
@@ -579,33 +533,24 @@ def _mutate_RemoveLabelsFromLabelsetMutation(
             labelset_id,
             label_ids,
         )
-        return payload_cls(message=not_found_msg, ok=False)
+        return payload_cls(message=failed + LabelService.SET_NOT_FOUND, ok=False)
 
-    user = info.context.user
-    # Phase D rule (#1658): READ is a precondition for UPDATE.
-    labelset = BaseService.get_or_none(
-        LabelSet, labelset_pk, user, PermissionTypes.UPDATE
-    )
-    if labelset is None:
+    try:
+        result = LabelService.remove_from_set(
+            info.context.user, from_global_id(labelset_id)[1], label_pks
+        )
+    except Exception as e:
+        logger.exception("RemoveLabelsFromLabelsetMutation failed")
+        return payload_cls(message=f"{failed}{e}", ok=False)
+
+    if not result.ok:
         logger.warning(
             "RemoveLabelsFromLabelsetMutation: labelset not found or "
             "permission denied (labelset_id=%s)",
             labelset_id,
         )
-        return payload_cls(message=not_found_msg, ok=False)
-
-    try:
-        shown = unscreened_labels(user, labelset).filter(pk__in=label_pks)
-        members = set(shown.values_list("pk", flat=True))
-        went_without(user, AnnotationLabel, set(label_pks) - members)
-        labelset.annotation_labels.remove(*members)
-        ok = True
-        message = "Success"
-    except Exception as e:
-        logger.exception("RemoveLabelsFromLabelsetMutation failed")
-        message = f"Error removing label(s) from labelset: {e}"
-
-    return payload_cls(message=message, ok=ok)
+        return payload_cls(message=failed + result.error, ok=False)
+    return payload_cls(message="Success", ok=True)
 
 
 def m_remove_annotation_labels_from_labelset(

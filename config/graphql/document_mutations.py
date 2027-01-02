@@ -33,10 +33,7 @@ import logging
 from typing import Annotated
 
 import strawberry
-from celery import chain, chord, group
 from django.conf import settings
-from django.db import transaction
-from django.utils import timezone
 from graphql import GraphQLError
 
 from config.graphql import enums
@@ -47,7 +44,7 @@ from config.graphql.core.relay import (
     register_type,
 )
 from config.graphql.core.scalars import GenericScalar
-from config.graphql.document_types import INGESTION_SOURCE_GLOBAL_ID_TYPE
+from config.graphql.ingestion_source_mutations import ingestion_source_pk
 from config.graphql.ratelimits import (
     RateLimited,
     RateLimits,
@@ -57,51 +54,28 @@ from config.graphql.ratelimits import (
 )
 from config.graphql.serializers import DocumentSerializer
 from config.telemetry import record_event
-from opencontractserver.analyzer.models import Analysis
-from opencontractserver.corpuses.models import Corpus
+from opencontractserver.corpuses.services import DocumentLifecycleService
 from opencontractserver.document_imports.services import (
     check_usage_cap,
+    import_annotated_document_for_user,
     import_document_for_user,
     import_documents_zip_for_user,
 )
 from opencontractserver.documents.document_service import DocumentService
-from opencontractserver.documents.models import Document, DocumentPath, IngestionSource
+from opencontractserver.documents.models import Document
 from opencontractserver.documents.services import (
     DocumentSummaryService,
     DocumentVersionService,
+    IngestionSourceService,
 )
 from opencontractserver.extracts.services import ExtractService
 from opencontractserver.shared.services import ServiceResult
-from opencontractserver.shared.services.authorization import went_without
-from opencontractserver.shared.services.authorization.corpuses import readable_paths
-from opencontractserver.shared.services.authorization.imports import (
-    annotated_import_target,
-)
-from opencontractserver.shared.services.authorization.roles import own_row
-from opencontractserver.shared.services.authorization.sources import analysis_details
-from opencontractserver.shared.services.base import BaseService
-from opencontractserver.tasks import (
-    build_label_lookups_task,
-    burn_doc_annotations,
-    import_document_to_corpus,
-    package_annotated_docs,
-)
-from opencontractserver.tasks.doc_tasks import convert_doc_to_funsd
-from opencontractserver.tasks.export_tasks import (
-    on_demand_post_processors,
-    package_funsd_exports,
-)
-from opencontractserver.tasks.export_tasks_v2 import package_corpus_export_v2
 from opencontractserver.types.dicts import OpenContractsAnnotatedDocumentImportType
-from opencontractserver.types.enums import (
-    AnnotationFilterMode,
-    ExportType,
-    PermissionTypes,
-)
+from opencontractserver.types.enums import AnnotationFilterMode
 from opencontractserver.users.models import UserExport
+from opencontractserver.users.services.exports import UserExportService
 from opencontractserver.utils.etl import is_dict_instance_of_typed_dict
 from opencontractserver.utils.ids import from_global_id
-from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 logger = logging.getLogger(__name__)
 
@@ -349,23 +323,17 @@ def _mutate_UploadDocument(payload_cls, root, info, **kwargs):
         # can hand a fully-built lineage dict to the shared service.
         lineage_kwargs: dict = {}
         if ingestion_source_id is not None:
-            try:
-                type_name, source_pk = from_global_id(ingestion_source_id)
-                if type_name != INGESTION_SOURCE_GLOBAL_ID_TYPE:
-                    raise IngestionSource.DoesNotExist
-                ingestion_source = own_row(
-                    IngestionSource.objects.all(),
-                    source_pk,
-                    user,
-                    PermissionTypes.UPDATE,
-                )
-                if ingestion_source is None:
-                    raise IngestionSource.DoesNotExist
-                lineage_kwargs["ingestion_source"] = ingestion_source
-            except (IngestionSource.DoesNotExist, ValueError, TypeError):
+            source_pk = ingestion_source_pk(ingestion_source_id)
+            source = (
+                None
+                if source_pk is None
+                else IngestionSourceService.for_upload(user, source_pk)
+            )
+            if source is None:
                 return UploadDocument(
-                    message="Ingestion source not found", ok=False, document=None
+                    message=IngestionSourceService.NOT_FOUND, ok=False, document=None
                 )
+            lineage_kwargs["ingestion_source"] = source
         if external_id is not None:
             lineage_kwargs["external_id"] = external_id
         if ingestion_metadata is not None:
@@ -408,17 +376,9 @@ def _mutate_UploadDocument(payload_cls, root, info, **kwargs):
         # is GraphQL-only; the REST endpoint does not expose extract linking.
         if add_to_extract_id is not None:
             try:
-                with transaction.atomic():
-                    extract = ExtractService.editable_for_documents(
-                        user, from_global_id(add_to_extract_id)[1]
-                    )
-                    if not ExtractService.filter_documents_in_scope(
-                        user,
-                        extract.corpus,
-                        Document.objects.filter(pk=document.pk),
-                    ).exists():
-                        raise ValueError("The document is not in the extract's corpus")
-                    extract.documents.add(document)
+                ExtractService.add_upload(
+                    user, from_global_id(add_to_extract_id)[1], document
+                )
             except Exception as e:
                 message = f"Adding to extract failed due to error: {e}"
 
@@ -822,56 +782,14 @@ def _mutate_RetryDocumentProcessing(payload_cls, root, info, **kwargs):
     # Decorator applied to an inner function — see _mutate_UploadDocument.
     @login_required
     def mutate(root, info, document_id) -> RetryDocumentProcessing:
-        from opencontractserver.documents.models import DocumentProcessingStatus
-        from opencontractserver.tasks.doc_tasks import retry_document_processing
-
         try:
-            # Decode global ID
-            doc_pk = from_global_id(document_id)[1]
-
-            # Fetch the document with IDOR protection — get_or_none
-            # collapses 'document doesn't exist' and 'caller can't READ it'
-            # into the same None return so the response can't be used to
-            # enumerate document existence.
-            document = BaseService.get_or_none(
-                Document, doc_pk, info.context.user, wanted_for=PermissionTypes.UPDATE
+            result = DocumentService.retry_processing(
+                info.context.user, from_global_id(document_id)[1]
             )
-            if document is None:
-                return RetryDocumentProcessing(
-                    ok=False, message="Document not found", document=None
-                )
-
-            # Check document is in failed state
-            if document.processing_status != DocumentProcessingStatus.FAILED:
-                return RetryDocumentProcessing(
-                    ok=False,
-                    message="Document is not in a failed state and cannot be retried",
-                    document=None,
-                )
-
-            # Check user has UPDATE permission (the service-layer helper
-            # delegates to the manager which handles creator/superuser
-            # short-circuits internally).
-            if BaseService.require_permission(
-                document,
-                info.context.user,
-                PermissionTypes.UPDATE,
-            ):
-                return RetryDocumentProcessing(
-                    ok=False,
-                    message="You don't have permission to retry processing for this document",
-                    document=None,
-                )
-
-            # Trigger the retry task
-            retry_document_processing.delay(
-                user_id=info.context.user.id, doc_id=document.id
-            )
-
             return RetryDocumentProcessing(
-                ok=True,
-                message="Document reprocessing has been queued",
-                document=document,
+                ok=result.ok,
+                message=result.error or "Document reprocessing has been queued",
+                document=result.value,
             )
 
         except Exception as e:
@@ -908,63 +826,16 @@ def _mutate_RestoreDeletedDocument(payload_cls, root, info, **kwargs):
     @login_required
     @graphql_ratelimit(rate=RateLimits.WRITE_MEDIUM)
     def mutate(root, info, document_id, corpus_id) -> RestoreDeletedDocument:
-        from opencontractserver.corpuses.services import DocumentLifecycleService
-
-        user = info.context.user
-        not_found_msg = "Document or corpus not found, or you do not have permission."
-
         try:
-            doc_pk = from_global_id(document_id)[1]
-            corpus_pk = from_global_id(corpus_id)[1]
-
-            # IDOR-safe fetch via the service layer.
-            document = BaseService.get_or_none(
-                Document, doc_pk, user, wanted_for=PermissionTypes.UPDATE
+            result = DocumentLifecycleService.restore_by_id(
+                info.context.user,
+                from_global_id(document_id)[1],
+                from_global_id(corpus_id)[1],
             )
-            if document is None:
-                return RestoreDeletedDocument(
-                    ok=False, message=not_found_msg, document=None
-                )
-
-            corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
-            if corpus is None:
-                return RestoreDeletedDocument(
-                    ok=False, message=not_found_msg, document=None
-                )
-
-            # Find the deleted path entry
-            deleted_path = (
-                DocumentPath.objects.filter(
-                    document=document, corpus=corpus, is_deleted=True, is_current=True
-                )
-                .order_by("-created")
-                .first()
-            )
-
-            if not deleted_path:
-                return RestoreDeletedDocument(
-                    ok=False,
-                    message="Document is not currently in a deleted state in this corpus.",
-                    document=None,
-                )
-
-            # Delegate to service - handles permission checks and restoration
-            success, error = DocumentLifecycleService.restore_document(
-                user=user,
-                document_path=deleted_path,
-            )
-
-            if not success:
-                return RestoreDeletedDocument(
-                    ok=False,
-                    message=error,
-                    document=None,
-                )
-
             return RestoreDeletedDocument(
-                ok=True,
-                message="Document restored successfully",
-                document=document,
+                ok=result.ok,
+                message=result.error or "Document restored successfully",
+                document=result.value,
             )
 
         except Exception as e:
@@ -1055,37 +926,14 @@ def _mutate_PermanentlyDeleteDocument(payload_cls, root, info, **kwargs):
     @login_required
     @graphql_ratelimit(rate=RateLimits.WRITE_MEDIUM)
     def mutate(root, info, document_id, corpus_id) -> PermanentlyDeleteDocument:
-        from opencontractserver.corpuses.services import DocumentLifecycleService
-
-        user = info.context.user
-        not_found_msg = "Document or corpus not found, or you do not have permission."
-
         try:
-            doc_pk = from_global_id(document_id)[1]
-            corpus_pk = from_global_id(corpus_id)[1]
-
-            # IDOR-safe fetch via the service layer.
-            document = BaseService.get_or_none(
-                Document, doc_pk, user, wanted_for=PermissionTypes.DELETE
+            result = DocumentLifecycleService.permanently_delete_by_id(
+                info.context.user,
+                from_global_id(document_id)[1],
+                from_global_id(corpus_id)[1],
             )
-            if document is None:
-                return PermanentlyDeleteDocument(ok=False, message=not_found_msg)
-
-            corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
-            if corpus is None:
-                return PermanentlyDeleteDocument(ok=False, message=not_found_msg)
-
-            success, error = DocumentLifecycleService.permanently_delete_document(
-                user=user,
-                document=document,
-                corpus=corpus,
-            )
-
-            if not success:
-                return PermanentlyDeleteDocument(ok=False, message=error)
-
             return PermanentlyDeleteDocument(
-                ok=True, message="Document permanently deleted"
+                ok=result.ok, message=result.error or "Document permanently deleted"
             )
 
         except Exception as e:
@@ -1126,40 +974,18 @@ def _mutate_EmptyTrash(payload_cls, root, info, **kwargs):
     @login_required
     @graphql_ratelimit(rate=RateLimits.WRITE_MEDIUM)
     def mutate(root, info, corpus_id) -> EmptyTrash:
-        from opencontractserver.corpuses.services import DocumentLifecycleService
-
-        user = info.context.user
-
         try:
-            corpus_pk = from_global_id(corpus_id)[1]
-            # Service-layer fetch guarantees the corpus exists AND is visible
-            # to the caller; the lifecycle service enforces write/DELETE
-            # permission afterwards.
-            corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
-            if corpus is None:
-                raise Corpus.DoesNotExist
-
-            deleted_count, error = DocumentLifecycleService.empty_trash(
-                user=user,
-                corpus=corpus,
+            deleted_count, error = DocumentLifecycleService.empty_trash_by_id(
+                info.context.user, from_global_id(corpus_id)[1]
             )
-
-            if error:
-                # Partial success case - some deleted but with errors
-                return EmptyTrash(
-                    ok=deleted_count > 0,
-                    message=error,
-                    deleted_count=deleted_count,
-                )
-
             return EmptyTrash(
-                ok=True,
-                message=f"Successfully deleted {deleted_count} document(s) from trash",
+                # With an error some of it may be gone all the same.
+                ok=not error or deleted_count > 0,
+                message=error
+                or f"Successfully deleted {deleted_count} document(s) from trash",
                 deleted_count=deleted_count,
             )
 
-        except Corpus.DoesNotExist:
-            return EmptyTrash(ok=False, message="Corpus not found", deleted_count=0)
         except Exception as e:
             logger.error(f"Failed to empty trash: {str(e)}")
             return EmptyTrash(
@@ -1192,41 +1018,17 @@ def _mutate_EmptyCorpus(payload_cls, root, info, **kwargs):
     @login_required
     @graphql_ratelimit(rate=RateLimits.WRITE_MEDIUM)
     def mutate(root, info, corpus_id) -> EmptyCorpus:
-        from opencontractserver.corpuses.services import DocumentLifecycleService
-
-        user = info.context.user
-
         try:
-            corpus_pk = from_global_id(corpus_id)[1]
-            # Service-layer fetch guarantees the corpus exists AND is visible
-            # to the caller; the lifecycle service enforces DELETE permission.
-            corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
-            if corpus is None:
-                raise Corpus.DoesNotExist
-
-            trashed_count, error = DocumentLifecycleService.empty_corpus(
-                user=user,
-                corpus=corpus,
+            trashed_count, error = DocumentLifecycleService.empty_corpus_by_id(
+                info.context.user, from_global_id(corpus_id)[1]
             )
-
-            if error:
-                return EmptyCorpus(
-                    ok=False,
-                    message=error,
-                    trashed_count=trashed_count,
-                )
-
             return EmptyCorpus(
-                ok=True,
-                message=(
-                    f"Moved {trashed_count} document(s) to trash and removed all "
-                    "folders"
-                ),
+                ok=not error,
+                message=error
+                or f"Moved {trashed_count} document(s) to trash and removed all folders",
                 trashed_count=trashed_count,
             )
 
-        except Corpus.DoesNotExist:
-            return EmptyCorpus(ok=False, message="Corpus not found", trashed_count=0)
         except Exception as e:
             # Keep the full detail (table/constraint names, paths) in the log, but
             # return a generic message so internal specifics never reach the client.
@@ -1272,19 +1074,11 @@ def _mutate_UploadAnnotatedDocument(payload_cls, root, info, **kwargs):
             ):
                 raise GraphQLError("document_import_data is invalid...")
 
-            target_type, target_pk = from_global_id(target_corpus_id)
-            corpus = annotated_import_target(
-                info.context.user, target_pk, received_json
+            result = import_annotated_document_for_user(
+                user=info.context.user, corpus_id=target_corpus_id, data=received_json
             )
-            if target_type != "CorpusType" or corpus is None:
-                return UploadAnnotatedDocument(
-                    ok=False, message="Corpus not found or import not permitted."
-                )
-            import_document_to_corpus.s(
-                target_corpus_id=corpus.pk,
-                user_id=info.context.user.id,
-                document_import_data=received_json,
-            ).apply_async()
+            if not result.ok:
+                return UploadAnnotatedDocument(ok=False, message=result.error)
 
         except Exception as e:
             ok = False
@@ -1351,169 +1145,31 @@ def _mutate_StartCorpusExport(payload_cls, root, info, **kwargs):
         :param analyses_ids: Optional list of GraphQL IDs for analyses to filter by
         :return: The StartCorpusExport GraphQL object
         """
-        post_processors = post_processors or []
-        input_kwargs = input_kwargs or {}
+        UserExportService.check_usage_cap(info.context.user)
 
-        # Usage checks, permission checks, etc
-        if (
-            info.context.user.is_usage_capped
-            and not settings.USAGE_CAPPED_USER_CAN_EXPORT_CORPUS
-        ):
-            raise PermissionError(
-                "By default, new users cannot create exports. Please contact the admin to "
-                "authorize your account."
-            )
+        analysis_pks: list[int] = []
+        for global_id in analyses_ids or []:
+            try:
+                analysis_pks.append(int(from_global_id(global_id)[1]))
+            except (ValueError, TypeError):  # If invalid, just skip for safety
+                pass
 
         try:
-            # Prepare a new UserExport row
-            started = timezone.now()
-            date_str = started.strftime("%m/%d/%Y, %H:%M:%S")
-            corpus_pk = from_global_id(corpus_id)[1]
-
-            # Verify corpus visibility and READ permission before creating export.
-            corpus = BaseService.get_or_none(Corpus, corpus_pk, info.context.user)
-            if corpus is None:
-                return StartCorpusExport(
-                    ok=False, message="Corpus not found", export=None
-                )
-
-            # Only OPEN_CONTRACTS packaging runs post-processors. Refuse rather
-            # than drop them: one may be there to redact the documents.
-            if export_format != ExportType.OPEN_CONTRACTS.value and (
-                corpus.post_processors or post_processors
-            ):
-                reason = (
-                    "This corpus has post-processors configured"
-                    if corpus.post_processors
-                    else "This export requests post-processors"
-                )
-                return StartCorpusExport(
-                    ok=False,
-                    message=f"{reason}, which only the OpenContracts format runs.",
-                    export=None,
-                )
-
-            export = UserExport.objects.create(
-                creator=info.context.user,
-                name=f"Export Corpus PK {corpus_pk} on {date_str}",
-                started=started,
-                format=export_format,
-                backend_lock=True,
-                post_processors=post_processors,
-                input_kwargs=input_kwargs,
-            )
-            logger.info(f"Export created: {export}")
-
-            set_permissions_for_obj_to_user(
+            result = UserExportService.start(
                 info.context.user,
-                export,
-                [PermissionTypes.CRUD],
+                from_global_id(corpus_id)[1],
+                export_format=export_format,
+                post_processors=post_processors or [],
+                input_kwargs=input_kwargs or {},
+                analysis_pks=analysis_pks,
+                annotation_filter_mode=annotation_filter_mode,
+                include_conversations=include_conversations,
+                include_action_trail=include_action_trail,
             )
-
-            # For chaining, we convert analyses_ids from GraphQL global IDs -> PKs (if any).
-            analysis_pk_list: list[int] = []
-            if analyses_ids is not None:
-                for g_id in analyses_ids:
-                    try:
-                        _, pk_str = from_global_id(g_id)
-                        analysis_pk_list.append(int(pk_str))
-                    except Exception:  # If invalid, just skip for safety
-                        pass
-
-            if analysis_pk_list:
-                named = set(analysis_pk_list)
-                analysis_pk_list = list(
-                    analysis_details(info.context.user, corpus.pk)
-                    .filter(pk__in=named)
-                    .values_list("pk", flat=True)
-                )
-                went_without(info.context.user, Analysis, named - set(analysis_pk_list))
-
-            # TODO(#816): refactor export path to use collect_corpus_objects
-            # Collect the readable doc_ids in the corpus via DocumentPath
-            doc_ids = readable_paths(info.context.user, corpus_pk).values_list(
-                "document_id", flat=True
-            )
-            logger.info(f"Doc ids: {list(doc_ids)}")
-
-            # Build the Celery chain: label lookups -> burn doc annotations -> package -> optional post-proc
-            if export_format == ExportType.OPEN_CONTRACTS.value:
-                chain(
-                    build_label_lookups_task.si(
-                        corpus_pk,
-                        analysis_pk_list if analysis_pk_list else None,
-                        annotation_filter_mode,
-                        export_id=export.pk,
-                    ),
-                    chain(
-                        chord(
-                            group(
-                                burn_doc_annotations.s(
-                                    doc_id,
-                                    corpus_pk,
-                                    analysis_pk_list if analysis_pk_list else None,
-                                    annotation_filter_mode,
-                                    export_id=export.pk,
-                                )
-                                for doc_id in doc_ids
-                            ),
-                            package_annotated_docs.s(
-                                export.id,
-                                corpus_pk,
-                                analysis_pk_list if analysis_pk_list else None,
-                                annotation_filter_mode,
-                            ),
-                        ),
-                        on_demand_post_processors.si(
-                            export.id,
-                            corpus_pk,
-                        ),
-                    ),
-                ).apply_async()
-
-                ok = True
-                message = "SUCCESS"
-
-            elif export_format == ExportType.OPEN_CONTRACTS_V2.value:
-                package_corpus_export_v2.delay(
-                    export_id=export.id,
-                    corpus_pk=int(corpus_pk),
-                    include_conversations=include_conversations,
-                    include_action_trail=include_action_trail,
-                    analysis_pk_list=analysis_pk_list if analysis_pk_list else None,
-                    annotation_filter_mode=annotation_filter_mode,
-                )
-                ok = True
-                message = "SUCCESS"
-
-            elif export_format == ExportType.FUNSD:
-                chain(
-                    chord(
-                        group(
-                            convert_doc_to_funsd.s(
-                                info.context.user.id,
-                                doc_id,
-                                corpus_pk,
-                                analysis_pk_list if analysis_pk_list else None,
-                                annotation_filter_mode,
-                                export_id=export.pk,
-                            )
-                            for doc_id in doc_ids
-                        ),
-                        package_funsd_exports.s(
-                            export.id,
-                            corpus_pk,
-                            analysis_pk_list if analysis_pk_list else None,
-                        ),
-                    ),
-                    on_demand_post_processors.si(export.id, corpus_pk),
-                ).apply_async()
-
-                ok = True
-                message = "SUCCESS"
-            else:
-                ok = False
-                message = "Unknown Format"
+            if result.value is None:
+                return StartCorpusExport(ok=False, message=result.error, export=None)
+            export, ok = result.value
+            message = "SUCCESS" if ok else "Unknown Format"
 
             record_event(
                 "export_started",

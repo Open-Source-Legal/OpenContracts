@@ -1,4 +1,5 @@
-"""Document relationship service — permission-aware ``DocumentRelationship`` queries.
+"""Document relationship service — permission-aware ``DocumentRelationship`` queries
+and changes.
 
 ``DocumentRelationship`` inherits permissions from ``source_document`` +
 ``target_document`` + ``corpus`` (same model as annotation Relationships).
@@ -31,12 +32,16 @@ from django.db.models import (
 from opencontractserver.enrichment.constants import DOC_REL_RUN_KEY
 from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services import BaseService
-from opencontractserver.shared.services.authorization import one_of
+from opencontractserver.shared.services.authorization import one_of, went_without
 from opencontractserver.shared.services.authorization.checked import checked
+from opencontractserver.shared.services.authorization.labels import can_use_label
+from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
     from opencontractserver.documents.models import DocumentRelationship
+
+UNCHANGED: Any = object()
 
 
 def _without_run(data: Any) -> Any:
@@ -46,7 +51,13 @@ def _without_run(data: Any) -> Any:
 
 
 class DocumentRelationshipService(BaseService):
-    """Permission-aware queries for ``DocumentRelationship`` objects."""
+    """Permission-aware queries for ``DocumentRelationship`` objects, and changes."""
+
+    NOT_FOUND = "Document relationship not found"
+    NOT_ALLOWED = "You don't have permission to %s this document relationship"
+    CORPUS_NOT_FOUND = "Corpus not found"
+    LABEL_NOT_FOUND = "Annotation label not found"
+    LABEL_REQUIRED = "annotation_label_id is required for RELATIONSHIP type"
 
     @staticmethod
     def shown_data(relationship: "DocumentRelationship") -> Any:
@@ -291,3 +302,166 @@ class DocumentRelationshipService(BaseService):
         return action is not None and not cls.require_permission(
             doc_relationship, user, action
         )
+
+    @classmethod
+    def create(
+        cls,
+        user: Any,
+        *,
+        source_pk: Any,
+        target_pk: Any,
+        corpus_pk: Any,
+        relationship_type: str,
+        label_pk: Any = None,
+        data: Any = None,
+    ) -> "ServiceResult[DocumentRelationship]":
+        """Link two documents of a corpus. That takes CREATE on both, and on the corpus.
+
+        The label is one that ``user`` may put on something in the corpus. Notes can do
+        without.
+        """
+        from opencontractserver.corpuses.models import Corpus
+        from opencontractserver.documents.models import (
+            Document,
+            DocumentPath,
+            DocumentRelationship,
+        )
+
+        if error := cls._type_error(relationship_type):
+            return ServiceResult.failure(error)
+        if relationship_type == "RELATIONSHIP" and label_pk is None:
+            return ServiceResult.failure(cls.LABEL_REQUIRED)
+        create = PermissionTypes.CREATE
+        corpus = cls.get_or_none(Corpus, corpus_pk, user, create)
+        if corpus is None:
+            return ServiceResult.failure(cls.CORPUS_NOT_FOUND)
+        source = cls.get_or_none(Document, source_pk, user, create)
+        if source is None:
+            return ServiceResult.failure("Source document not found")
+        target = cls.get_or_none(Document, target_pk, user, create)
+        if target is None:
+            return ServiceResult.failure("Target document not found")
+        # A document can have several paths in a corpus.
+        paths = DocumentPath.objects.live(
+            corpus_id=corpus.pk, document_id__in=[source.pk, target.pk]
+        )
+        if len(set(paths.values_list("document_id", flat=True))) != 2:
+            return ServiceResult.failure("Both documents must be in the same corpus")
+        if label_pk is not None and not can_use_label(user, corpus, label_pk):
+            return ServiceResult.failure(cls.LABEL_NOT_FOUND)
+        relationship = DocumentRelationship.objects.create(
+            creator=user,
+            source_document_id=source.pk,
+            target_document_id=target.pk,
+            relationship_type=relationship_type,
+            annotation_label_id=label_pk,
+            corpus_id=corpus.pk,
+            data=cls.edited_data(data) or {},
+        )
+        return ServiceResult.success(relationship)
+
+    @staticmethod
+    def _type_error(relationship_type: str) -> str:
+        """What is wrong with this type, or ``""``."""
+        from opencontractserver.documents.models import DocumentRelationship
+
+        valid_types = [
+            value for value, _ in DocumentRelationship.RELATIONSHIP_TYPE_CHOICES
+        ]
+        if relationship_type in valid_types:
+            return ""
+        return f"Invalid relationship_type. Must be one of: {valid_types}"
+
+    @classmethod
+    def _to_change(
+        cls, user: Any, relationship_pk: int, action: PermissionTypes
+    ) -> "ServiceResult[DocumentRelationship]":
+        """The relationship, if ``user`` may do this to it. Its readers hear why not."""
+        relationship = cls.get_relationship_by_id(user, relationship_pk, action=action)
+        if relationship is None:
+            return ServiceResult.failure(cls.NOT_FOUND)
+        if not cls.user_has_permission(user, relationship, action.value):
+            return ServiceResult.failure(cls.NOT_ALLOWED % action.value.lower())
+        return ServiceResult.success(relationship)
+
+    @classmethod
+    def update(
+        cls,
+        user: Any,
+        relationship_pk: int,
+        *,
+        relationship_type: str | None = None,
+        label_pk: Any = UNCHANGED,
+        corpus_pk: Any = UNCHANGED,
+        data: Any = None,
+    ) -> "ServiceResult[DocumentRelationship]":
+        """Change what is given. ``label_pk=None`` takes the label off.
+
+        To move it, ``user`` needs UPDATE on the other corpus, which has to have both
+        documents. The label has to be one for there.
+        """
+        from opencontractserver.corpuses.models import Corpus
+        from opencontractserver.corpuses.services import CorpusDocumentService
+
+        update = PermissionTypes.UPDATE
+        found = cls._to_change(user, relationship_pk, update)
+        relationship = found.value
+        if relationship is None:
+            return found
+        if relationship_type is not None:
+            if error := cls._type_error(relationship_type):
+                return ServiceResult.failure(error)
+            relationship.relationship_type = relationship_type
+        if label_pk is not UNCHANGED:
+            relationship.annotation_label_id = label_pk
+        label_pk = relationship.annotation_label_id
+        if relationship.relationship_type == "RELATIONSHIP" and not label_pk:
+            return ServiceResult.failure(cls.LABEL_REQUIRED)
+        if corpus_pk is None:
+            return ServiceResult.failure(
+                "Corpus is required for document relationships"
+            )
+        if corpus_pk is not UNCHANGED:
+            corpus = cls.get_or_none(Corpus, corpus_pk, user, update)
+            if corpus is None:
+                return ServiceResult.failure(cls.CORPUS_NOT_FOUND)
+            ends = [relationship.source_document_id, relationship.target_document_id]
+            documents = CorpusDocumentService.get_corpus_documents(user, corpus)
+            if documents.filter(pk__in=ends).count() != 2:
+                return ServiceResult.failure(
+                    "Both documents must be in the specified corpus"
+                )
+            relationship.corpus = corpus
+        # Also for a label that stays: the other corpus may not have it.
+        if label_pk and not can_use_label(user, relationship.corpus, label_pk):
+            return ServiceResult.failure(cls.LABEL_NOT_FOUND)
+        if data is not None:
+            relationship.data = cls.edited_data(data, relationship)
+        relationship.full_clean()
+        relationship.save()
+        return ServiceResult.success(relationship)
+
+    @classmethod
+    def delete(cls, user: Any, relationship_pk: int) -> ServiceResult[None]:
+        """Delete a relationship. The documents stay as they are."""
+        found = cls._to_change(user, relationship_pk, PermissionTypes.DELETE)
+        if found.value is None:
+            return ServiceResult.failure(found.error)
+        found.value.delete()
+        return ServiceResult.success(None)
+
+    @classmethod
+    def delete_all(cls, user: Any, relationship_pks: list[int]) -> ServiceResult[int]:
+        """Delete all of these, or none. The value is how many were named."""
+        from opencontractserver.documents.models import DocumentRelationship
+
+        rows = cls.get_visible_relationships(user).filter(pk__in=relationship_pks)
+        shown = {relationship.pk: relationship for relationship in rows}
+        if hidden := {*relationship_pks} - shown.keys():
+            went_without(user, DocumentRelationship, hidden)
+            return ServiceResult.failure(cls.NOT_FOUND)
+        for relationship in shown.values():
+            if not cls.user_has_permission(user, relationship, "DELETE"):
+                return ServiceResult.failure(cls.NOT_FOUND)
+        DocumentRelationship.objects.filter(pk__in=relationship_pks).delete()
+        return ServiceResult.success(len(relationship_pks))

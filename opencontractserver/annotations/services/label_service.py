@@ -1,4 +1,5 @@
-"""``AnnotationLabel`` service: changing labels that other content carries.
+"""``AnnotationLabel`` service: changing labels that other content carries, and which
+labels a label set has.
 
 A label has one creator, but sits in shared label sets and on other people's
 annotations. Renaming it renames it there too, and deleting it deletes every
@@ -12,9 +13,12 @@ from typing import Any
 
 from django.db import transaction
 
-from opencontractserver.annotations.models import AnnotationLabel
-from opencontractserver.shared.services.authorization import refused
-from opencontractserver.shared.services.authorization.labels import label_reaches_beyond
+from opencontractserver.annotations.models import AnnotationLabel, LabelSet
+from opencontractserver.shared.services.authorization import refused, went_without
+from opencontractserver.shared.services.authorization.labels import (
+    label_reaches_beyond,
+    unscreened_labels,
+)
 from opencontractserver.shared.services.authorization.roles import is_creator, owns
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
@@ -22,9 +26,13 @@ from opencontractserver.types.enums import PermissionTypes
 
 
 class LabelService(BaseService):
-    """Update and delete checks for labels, in one place for every caller."""
+    """Update and delete checks for labels, in one place for every caller.
+
+    Whoever may update a label set adds labels to it and takes them out.
+    """
 
     NOT_FOUND = "Label not found"
+    SET_NOT_FOUND = "LabelSet matching query does not exist."
     READ_ONLY = "Cannot %s read-only labels"
     IN_USE = "This label is in a label set or on content that you cannot change."
 
@@ -85,3 +93,41 @@ class LabelService(BaseService):
                 cls.log_action("Deleted", label, user)
                 label.delete()
         return ServiceResult.success(len(labels))
+
+    @classmethod
+    def add_to_set(
+        cls, user: Any, label_set_pk: Any, label: Any
+    ) -> ServiceResult[AnnotationLabel]:
+        """Create a label in a label set. ``label`` is a serializer with what it is to be.
+
+        Raises what that raises if there can be no label like this.
+        """
+        label_set = cls.get_or_none(
+            LabelSet, label_set_pk, user, PermissionTypes.UPDATE
+        )
+        if label_set is None:
+            return ServiceResult.failure(cls.SET_NOT_FOUND)
+        label.is_valid(raise_exception=True)
+        added = label.save()
+        label_set.annotation_labels.add(added)
+        return ServiceResult.success(added)
+
+    @classmethod
+    def remove_from_set(
+        cls, user: Any, label_set_pk: Any, label_pks: Iterable[int]
+    ) -> ServiceResult[None]:
+        """Take labels out of a label set. They are not deleted.
+
+        One that is not in it, or that is behind a wall, makes no difference.
+        """
+        label_set = cls.get_or_none(
+            LabelSet, label_set_pk, user, PermissionTypes.UPDATE
+        )
+        if label_set is None:
+            return ServiceResult.failure(cls.SET_NOT_FOUND)
+        wanted = set(label_pks)
+        shown = unscreened_labels(user, label_set).filter(pk__in=wanted)
+        members = set(shown.values_list("pk", flat=True))
+        went_without(user, AnnotationLabel, wanted - members)
+        label_set.annotation_labels.remove(*members)
+        return ServiceResult.success(None)

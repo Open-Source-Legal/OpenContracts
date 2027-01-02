@@ -146,6 +146,7 @@ class AgentConfigurationService(BaseService):
         badge_config: dict[str, Any] | None = None,
         avatar_url: str | None = None,
         corpus: Corpus | None = None,
+        corpus_pk: Any = None,
         is_public: bool = True,
         preferred_llm: str | None = None,
     ) -> ServiceResult[AgentConfiguration]:
@@ -155,13 +156,17 @@ class AgentConfigurationService(BaseService):
         - ``CORPUS`` scope: requires ``corpus`` and CRUD permission on it.
         - ``GLOBAL`` scope: superuser only.
 
-        The corpus's READ/CRUD pre-checks are the caller's responsibility
-        when the corpus is fetched via global-id decoding; this method
-        enforces the corpus CRUD gate redundantly so an internal caller is
-        also safe. Returns a ``ServiceResult`` whose value is the created
+        ``corpus_pk`` is for a caller that has not loaded the corpus. It takes CRUD
+        whatever the scope is. Returns a ``ServiceResult`` whose value is the created
         agent on success.
         """
         from opencontractserver.agents.models import AgentConfiguration
+        from opencontractserver.corpuses.models import Corpus
+
+        if corpus_pk is not None:
+            corpus = cls.get_or_none(Corpus, corpus_pk, user, PermissionTypes.CRUD)
+            if corpus is None:
+                return ServiceResult.failure("Corpus not found")
 
         if scope not in ("GLOBAL", "CORPUS"):
             return ServiceResult.failure("Scope must be GLOBAL or CORPUS.")
@@ -171,7 +176,6 @@ class AgentConfigurationService(BaseService):
                 return ServiceResult.failure(
                     "corpus_id is required for CORPUS scope agents."
                 )
-            # Defence in depth: re-check CRUD on the corpus.
             if cls.require_permission(corpus, user, PermissionTypes.CRUD):
                 return ServiceResult.failure("Corpus not found")
         else:  # GLOBAL

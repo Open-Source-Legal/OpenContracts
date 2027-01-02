@@ -1,6 +1,6 @@
-"""Notes: where somebody may write one."""
+"""Notes: where somebody may write one, and who changes it."""
 
-from typing import Any
+from typing import Any, NamedTuple
 
 from opencontractserver.annotations.models import Note
 from opencontractserver.documents.models import Document
@@ -8,12 +8,22 @@ from opencontractserver.shared.services import BaseService, ServiceResult
 from opencontractserver.shared.services.authorization.annotations import (
     creation_parents,
 )
+from opencontractserver.shared.services.authorization.roles import owns
 from opencontractserver.types.enums import PermissionTypes
+
+
+class NoteEdit(NamedTuple):
+    """A note, its version, and whether that is a new one."""
+
+    note: Note
+    version: int
+    is_new: bool
 
 
 class NoteService(BaseService):
     """Writing notes, for GraphQL and for agents."""
 
+    NOT_FOUND = "Note not found or you do not have permission to update it."
     DOCUMENT_NOT_FOUND = "Document not found."
     CORPUS_NOT_FOUND = "Corpus not found."
     PARENT_NOT_FOUND = "Parent note not found."
@@ -67,3 +77,22 @@ class NoteService(BaseService):
             creator=user,
         )
         return ServiceResult.success(note)
+
+    @classmethod
+    def update_note(
+        cls, user: Any, note_pk: Any, *, content: str, title: str | None = None
+    ) -> ServiceResult[NoteEdit]:
+        """Write ``content`` as the next version of a note. Only its author may.
+
+        With the same content as before, nothing is saved.
+        """
+        note = cls.get_or_none(Note, note_pk, user, PermissionTypes.UPDATE)
+        if note is None or not owns(user, note, PermissionTypes.UPDATE):
+            return ServiceResult.failure(cls.NOT_FOUND)
+        if title is not None:
+            note.title = title
+        revision = note.version_up(new_content=content, author=user)
+        if revision is None:
+            return ServiceResult.success(NoteEdit(note, note.revisions.count(), False))
+        note.refresh_from_db()
+        return ServiceResult.success(NoteEdit(note, revision.version, True))

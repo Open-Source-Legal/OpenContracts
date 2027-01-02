@@ -8,18 +8,15 @@ centralises the field validation, unique-name enforcement, and ORM access so
 (per CLAUDE.md rule 7: user-context code reaches models through the service
 layer rather than composing ORM calls inline).
 
-Categories are global, admin-provisioned structural data with no per-object
-object permissions, so there is no ``visible_to_user`` gate here — the
-*authorization* decision (superuser-only) stays at the GraphQL boundary,
-consistent with the pipeline-settings mutations. This service owns the
-*business rules* (validation, uniqueness, persistence).
+Categories are part of the installation. Everybody sees all of them, and site
+administrators make, change and delete them.
 """
 
 from __future__ import annotations
 
 import logging
 import re
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from opencontractserver.constants.corpus_categories import (
     DEFAULT_CATEGORY_COLOR,
@@ -29,8 +26,10 @@ from opencontractserver.constants.corpus_categories import (
     MAX_CATEGORY_NAME_LENGTH,
 )
 from opencontractserver.corpuses.models import CorpusCategory
+from opencontractserver.shared.services.authorization.roles import administers
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
+from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
     from opencontractserver.users.models import User
@@ -43,6 +42,9 @@ HEX_COLOR_PATTERN = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
 class CorpusCategoryService(BaseService):
     """Create / update / delete corpus categories (global structural data)."""
+
+    FOR_ADMINISTRATORS = "Only superusers can manage corpus categories."
+    NOT_FOUND = "Category not found."
 
     @staticmethod
     def _validate_fields(
@@ -86,15 +88,16 @@ class CorpusCategoryService(BaseService):
         return None
 
     @classmethod
-    def get_category_or_none(cls, category_pk: str | int) -> CorpusCategory | None:
-        """Fetch a category by primary key, or ``None`` if it does not exist.
-
-        Plain (non-permission-scoped) lookup: categories are global structural
-        data and the caller is already superuser-gated, so there is no
-        per-object visibility filter to apply. Lives here so the GraphQL layer
-        never touches ``CorpusCategory.objects`` directly.
-        """
-        return CorpusCategory.objects.filter(pk=category_pk).first()
+    def _category_to_change(
+        cls, user: User, category_pk: Any, action: PermissionTypes
+    ) -> ServiceResult[CorpusCategory]:
+        """The category with this ID. ``None`` is the ID of something else."""
+        if not administers(user, CorpusCategory, action, pk=category_pk):
+            return ServiceResult.failure(cls.FOR_ADMINISTRATORS)
+        category = CorpusCategory.objects.filter(pk=category_pk).first()
+        if category is None:
+            return ServiceResult.failure(cls.NOT_FOUND)
+        return ServiceResult.success(category)
 
     @classmethod
     def create_category(
@@ -108,6 +111,8 @@ class CorpusCategoryService(BaseService):
         sort_order: int | None = None,
     ) -> ServiceResult[CorpusCategory]:
         """Create a new category after validation + unique-name enforcement."""
+        if not administers(user, CorpusCategory, PermissionTypes.CREATE):
+            return ServiceResult.failure(cls.FOR_ADMINISTRATORS)
         error = cls._validate_fields(
             name=name, description=description, icon=icon, color=color
         )
@@ -134,6 +139,16 @@ class CorpusCategoryService(BaseService):
         return ServiceResult.success(category)
 
     @classmethod
+    def update_category_by_id(
+        cls, user: User, category_pk: Any, **changes: Any
+    ) -> ServiceResult[CorpusCategory]:
+        """``update_category`` for the category with this ID."""
+        found = cls._category_to_change(user, category_pk, PermissionTypes.UPDATE)
+        if found.value is None:
+            return found
+        return cls.update_category(user, found.value, **changes)
+
+    @classmethod
     def update_category(
         cls,
         user: User,
@@ -145,7 +160,7 @@ class CorpusCategoryService(BaseService):
         color: str | None = None,
         sort_order: int | None = None,
     ) -> ServiceResult[CorpusCategory]:
-        """Apply a partial update to ``category``.
+        """Apply a partial update to ``category``, which ``update_category_by_id`` looked up.
 
         Only the provided (non-``None``) fields are written, via
         ``update_fields`` to avoid full-row writes. The unique-name constraint
@@ -203,13 +218,17 @@ class CorpusCategoryService(BaseService):
     def delete_category(
         cls,
         user: User,
-        category: CorpusCategory,
+        category_pk: Any,
     ) -> ServiceResult[None]:
         """Delete a category.
 
         The ``Corpus.categories`` M2M through-rows are cleaned up automatically
         by Django; the corpuses themselves are untouched.
         """
+        found = cls._category_to_change(user, category_pk, PermissionTypes.DELETE)
+        if found.value is None:
+            return ServiceResult.failure(found.error)
+        category = found.value
         cls.log_action("Deleted", category, user, name=category.name)
         category.delete()
         return ServiceResult.success(None)

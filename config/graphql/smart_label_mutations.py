@@ -31,23 +31,18 @@ import logging
 from typing import Annotated
 
 import strawberry
-from django.db import transaction
+from rest_framework.serializers import ValidationError
 
 from config.graphql._util import strip_unset
 from config.graphql.core.auth import require_authenticated
+from config.graphql.core.mutations import format_validation_error
 from config.graphql.core.relay import (
     register_type,
 )
-from config.graphql.label_mutations import validate_new_label
+from config.graphql.label_mutations import new_label
 from config.graphql.ratelimits import RateLimited
-from opencontractserver.annotations.models import AnnotationLabel
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.shared.services.authorization.labels import (
-    can_extend_labels,
-    offered_labels,
-)
-from opencontractserver.shared.services.base import BaseService
-from opencontractserver.types.enums import PermissionTypes
+from opencontractserver.corpuses.services.labels import CorpusLabelService
 from opencontractserver.utils.ids import from_global_id
 
 logger = logging.getLogger(__name__)
@@ -122,7 +117,6 @@ class SmartLabelListMutation:
 register_type("SmartLabelListMutation", SmartLabelListMutation, model=None)
 
 
-@transaction.atomic
 def _mutate_SmartLabelSearchOrCreateMutation(
     payload_cls,
     root,
@@ -145,137 +139,70 @@ def _mutate_SmartLabelSearchOrCreateMutation(
     # breaking the ``(root, info)`` convention core.auth expects).
     require_authenticated(info)
     user = info.context.user
-    labels = []
-    labelset = None
-    labelset_created = False
-    label_created = False
-    message = "Success"
-    ok = True
 
-    try:
-        # Get corpus
-        corpus_pk = from_global_id(corpus_id)[1]
-        corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
-        if corpus is None:
-            raise Corpus.DoesNotExist
-
-        # Check user has permission to update corpus
-        permission_error = BaseService.require_permission(
-            corpus,
-            user,
-            PermissionTypes.UPDATE,
-            error_message="You don't have permission to update this corpus",
+    def failure(message):
+        return payload_cls(
+            ok=False,
+            message=message,
+            labels=[],
+            labelset=None,
+            labelset_created=False,
+            label_created=False,
         )
-        if permission_error:
-            return payload_cls(
-                ok=False,
-                message=permission_error,
-                labels=[],
-                labelset=None,
-                labelset_created=False,
-                label_created=False,
-            )
 
-        new_label = None
-        if create_if_not_found:
-            new_label, label_error = validate_new_label(
-                user,
-                text=search_term,
-                label_type=label_type,
-                color=color,
-                description=description,
-                icon=icon,
-            )
-            if new_label is None:
-                return payload_cls(
-                    ok=False,
-                    message=label_error,
-                    labels=[],
-                    labelset=None,
-                    labelset_created=False,
-                    label_created=False,
-                )
-            # Without the spaces around it, as it is saved.
-            search_term = new_label.validated_data["text"]
-
-        labelset = corpus.label_set
-
-        # Search for existing labels with case-insensitive partial match
-        if labelset:
-            labels = list(
-                offered_labels(user, corpus).filter(
-                    text__icontains=search_term, label_type=label_type
-                )
-            )
-
-        if labels:
-            message = f"Found {len(labels)} matching label(s)"
-
-        elif new_label is not None:
-            # The set can have this label already, but not for this user.
-            taken = (
-                labelset is not None
-                and labelset.annotation_labels.filter(
-                    text=search_term, label_type=label_type
-                ).exists()
-            )
-            # Asked first, because it leaves the record of a refusal.
-            if not can_extend_labels(user, corpus) or taken:
-                return payload_cls(
-                    ok=False,
-                    message="Label set not found or permission denied.",
-                    labels=[],
-                    labelset=None,
-                    labelset_created=False,
-                    label_created=False,
-                )
-            # Creates a set for the corpus if it has none, or only the default.
-            labels = list(
-                corpus.ensure_labels_and_labelset(
-                    label_data={search_term: new_label.validated_data},
-                    creator_id=user.pk,
-                    set_title=labelset_title or f"{corpus.title} Labels",
-                    set_description=labelset_description
-                    or f"Labels for {corpus.title}",
-                ).values()
-            )
-            label_created = True
-            labelset_created = corpus.label_set != labelset
-            labelset = corpus.label_set
-
-            if labelset_created:
-                message = (
-                    f"Created labelset '{labelset.title}' and label '{search_term}'"
-                )
-            else:
-                message = f"Created label '{search_term}'"
-            logger.info(f"{message} for corpus {corpus_id}")
-
-        elif labelset:
-            message = f"No labels found matching '{search_term}'"
-        else:
-            message = "No labelset configured for this corpus"
-
-    except Corpus.DoesNotExist:
-        ok = False
-        message = "Corpus not found or permission denied."
+    wanted = None
+    if create_if_not_found:
+        wanted = new_label(
+            user,
+            text=search_term,
+            label_type=label_type,
+            color=color,
+            description=description,
+            icon=icon,
+        )
+    try:
+        found, error = CorpusLabelService.find_or_add(
+            user,
+            from_global_id(corpus_id)[1],
+            text=search_term,
+            label_type=label_type,
+            new_label=wanted,
+            set_title=labelset_title,
+            set_description=labelset_description,
+        )
+    except ValidationError as invalid:
+        return failure(format_validation_error(invalid))
+    except Corpus.DoesNotExist:  # Somebody has deleted it meanwhile.
+        error = CorpusLabelService.CORPUS_NOT_FOUND
     except Exception as e:
-        ok = False
-        message = f"Error: {str(e)}"
         logger.error(f"SmartLabelSearchOrCreateMutation error: {e}", exc_info=True)
-        raise  # Re-raise to trigger transaction rollback
+        raise
+    if error == CorpusLabelService.CORPUS_NOT_FOUND:
+        return failure("Corpus not found or permission denied.")
+    if error:
+        return failure(error)
 
+    if found.label_is_new:
+        message = f"Created label '{found.labels[0].text}'"
+        if found.set_is_new:
+            message = (
+                f"Created labelset '{found.label_set.title}' "
+                f"and label '{found.labels[0].text}'"
+            )
+        logger.info(f"{message} for corpus {corpus_id}")
+    elif found.labels:
+        message = f"Found {len(found.labels)} matching label(s)"
+    elif found.label_set:
+        message = f"No labels found matching '{search_term}'"
+    else:
+        message = "No labelset configured for this corpus"
     return payload_cls(
-        ok=ok,
+        ok=True,
         message=message,
-        labels=labels,
-        labelset=(
-            labelset
-            if labelset and BaseService.user_has(labelset, user, PermissionTypes.READ)
-            else None
-        ),
-        labelset_created=labelset_created,
-        label_created=label_created,
+        labels=found.labels,
+        labelset=found.label_set if found.can_read_set else None,
+        labelset_created=found.set_is_new,
+        label_created=found.label_is_new,
     )
 
 
@@ -365,63 +292,36 @@ def _mutate_SmartLabelListMutation(
     """
     # @login_required — inlined (mutate stub takes ``payload_cls`` first).
     require_authenticated(info)
-    user = info.context.user
-    labels = []
-    has_labelset = False
-    can_create_labels = False
 
-    # IDOR-safe READ gate: only return label info for a corpus the user
-    # can actually read. ``get_or_none`` returns ``None`` for both
-    # not-found and not-permitted, so an unreadable (e.g. private) corpus
-    # is indistinguishable from a missing one. Without this gate any
-    # logged-in user could enumerate a private corpus's labelset taxonomy.
-    corpus_pk = from_global_id(corpus_id)[1]
-    corpus = BaseService.get_or_none(Corpus, corpus_pk, user, PermissionTypes.READ)
-    if corpus is None:
+    def failure(message):
         return payload_cls(
             ok=False,
-            message="Corpus not found",
+            message=message,
             labels=[],
             has_labelset=False,
             can_create_labels=False,
         )
 
     try:
-        # Check permissions (boolean flag for UI/response shape — use the
-        # BaseService bool helper instead of touching Tier-0 directly).
-        can_create_labels = BaseService.user_has(
-            corpus, user, PermissionTypes.UPDATE
-        ) and can_extend_labels(user, corpus, attempt=False)
-
-        # Check labelset
-        if corpus.label_set:
-            has_labelset = True
-
-            label_queryset = offered_labels(user, corpus)
-            if label_type:
-                label_queryset = label_queryset.filter(label_type=label_type)
-            labels = list(label_queryset)
-
-            message = f"Found {len(labels)} label(s)"
-        else:
-            message = "No labelset configured for this corpus"
-
-        return payload_cls(
-            ok=True,
-            message=message,
-            labels=labels,
-            has_labelset=has_labelset,
-            can_create_labels=can_create_labels,
+        offered, error = CorpusLabelService.list_offered(
+            info.context.user, from_global_id(corpus_id)[1], label_type=label_type
         )
     except Exception as e:
         logger.error(f"SmartLabelListMutation error: {e}", exc_info=True)
-        return payload_cls(
-            ok=False,
-            message=f"Error: {str(e)}",
-            labels=[],
-            has_labelset=False,
-            can_create_labels=False,
-        )
+        return failure(f"Error: {str(e)}")
+    if error:
+        return failure(error)
+    if offered.labels is None:
+        message = "No labelset configured for this corpus"
+    else:
+        message = f"Found {len(offered.labels)} label(s)"
+    return payload_cls(
+        ok=True,
+        message=message,
+        labels=offered.labels or [],
+        has_labelset=offered.labels is not None,
+        can_create_labels=offered.can_add,
+    )
 
 
 def m_smart_label_list(

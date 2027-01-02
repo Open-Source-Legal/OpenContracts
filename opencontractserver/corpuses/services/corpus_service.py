@@ -21,7 +21,7 @@ Part of issue #1716, service-layer centralization Phase 2B — see
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -58,6 +58,14 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+class Description(NamedTuple):
+    """The corpus, which version of its article it has now, and whether that is new."""
+
+    corpus: Corpus
+    version: int
+    is_new: bool
+
+
 class CorpusService(BaseService):
     """Corpus-row CRUD and corpus-level permission operations.
 
@@ -68,6 +76,9 @@ class CorpusService(BaseService):
 
     BUSY = "This corpus is still being processed. Try again when it has finished."
     NOT_YOURS_TO_CHANGE = "Corpus not found or you do not have permission to update it."
+    NOT_YOURS_TO_DELETE = "Corpus not found or you don't have permission to delete it."
+    NOT_YOURS_TO_FORK = "Corpus not found or you don't have permission to fork it."
+    NOT_YOURS_TO_PUBLISH = "Corpus not found or you don't have permission"
 
     @staticmethod
     def claim_lock(corpus_id: Any) -> bool:
@@ -149,6 +160,34 @@ class CorpusService(BaseService):
         return owns(user, corpus, change) and not cls.require_permission(
             corpus, user, change
         )
+
+    @classmethod
+    def update_description_by_id(
+        cls, user: User, corpus_pk: Any, new_content: str
+    ) -> ServiceResult[Description]:
+        """``update_description`` of the corpus with this ID."""
+        from opencontractserver.corpuses.models import Corpus
+        from opencontractserver.corpuses.services.corpus_documents import (
+            CorpusDocumentService,
+        )
+        from opencontractserver.documents.versioning import calculate_content_version
+
+        corpus = cls.get_or_none(Corpus, corpus_pk, user)
+        if corpus is None:
+            return ServiceResult.failure(cls.NOT_YOURS_TO_CHANGE)
+        written = cls.update_description(user, corpus, new_content)
+        if not written.ok:
+            return ServiceResult.failure(written.error)
+        article = written.value
+        if article is None:  # The text is the same as before.
+            articles = CorpusDocumentService.get_corpus_caml_articles(user, corpus)
+            article = articles.first()
+        else:
+            # Saving the article has updated what the corpus keeps of it.
+            corpus.refresh_from_db()
+        version = calculate_content_version(article) if article else 0
+        is_new = written.value is not None
+        return ServiceResult.success(Description(corpus, version, is_new))
 
     @classmethod
     def update_description(
@@ -319,6 +358,16 @@ class CorpusService(BaseService):
         return ServiceResult.success(None)
 
     @classmethod
+    def delete_corpus_by_id(cls, user: User, corpus_pk: Any) -> ServiceResult[None]:
+        """``delete_corpus`` for the corpus with this ID."""
+        from opencontractserver.corpuses.models import Corpus
+
+        corpus = cls.get_or_none(Corpus, corpus_pk, user)
+        if corpus is None:
+            return ServiceResult.failure(cls.NOT_YOURS_TO_DELETE)
+        return cls.delete_corpus(user, corpus)
+
+    @classmethod
     def delete_corpus(
         cls,
         user: User,
@@ -358,9 +407,7 @@ class CorpusService(BaseService):
             corpus,
             user,
             PermissionTypes.DELETE,
-            error_message=(
-                "Corpus not found or you don't have permission to delete it."
-            ),
+            error_message=cls.NOT_YOURS_TO_DELETE,
         )
         if error:
             return ServiceResult.failure(error)
@@ -409,6 +456,18 @@ class CorpusService(BaseService):
         return ServiceResult.success(current)
 
     @classmethod
+    def set_visibility_by_id(
+        cls, user: User, corpus_pk: Any, is_public: bool
+    ) -> ServiceResult[str]:
+        """``set_visibility`` of the corpus with this ID."""
+        from opencontractserver.corpuses.models import Corpus
+
+        corpus = cls.get_or_none(Corpus, corpus_pk, user)
+        if corpus is None:
+            return ServiceResult.failure(cls.NOT_YOURS_TO_PUBLISH)
+        return cls.set_visibility(user, corpus, is_public)
+
+    @classmethod
     def set_visibility(
         cls,
         user: User,
@@ -427,7 +486,7 @@ class CorpusService(BaseService):
             corpus,
             user,
             PermissionTypes.PERMISSION,
-            error_message="Corpus not found or you don't have permission",
+            error_message=cls.NOT_YOURS_TO_PUBLISH,
         )
         if error:
             return ServiceResult.failure(error)
@@ -497,6 +556,43 @@ class CorpusService(BaseService):
         return ServiceResult.success(
             "Making corpus public. This may take a moment for large corpuses."
         )
+
+    @classmethod
+    def fork(
+        cls, user: User, corpus_pk: Any, *, preferred_embedder: str | None = None
+    ) -> ServiceResult[Corpus]:
+        """Copy a corpus that ``user`` can read, for themselves.
+
+        ``fork_corpus`` fills the copy when the transaction has ended. With another
+        embedder its documents are embedded anew as they are added (issue #437).
+        """
+        from opencontractserver.corpuses.models import Corpus
+        from opencontractserver.tasks import fork_corpus
+        from opencontractserver.utils.corpus_collector import collect_corpus_objects
+
+        source = cls.get_or_none(Corpus, corpus_pk, user)
+        if source is None:
+            return ServiceResult.failure(cls.NOT_YOURS_TO_FORK)
+        if error := cls.embedder_error(preferred_embedder):
+            return ServiceResult.failure(error)
+        contents = collect_corpus_objects(source, include_metadata=True)
+        fork = cls.create_fork(user, source, preferred_embedder=preferred_embedder)
+
+        def fill() -> None:
+            fork_corpus.si(
+                fork.pk,
+                contents.document_ids,
+                contents.label_set_id,
+                contents.annotation_ids,
+                contents.folder_ids,
+                contents.relationship_ids,
+                user.pk,
+                contents.metadata_column_ids,
+                contents.metadata_datacell_ids,
+            ).apply_async()
+
+        transaction.on_commit(fill)
+        return ServiceResult.success(fork)
 
     @classmethod
     def create_fork(
@@ -572,6 +668,63 @@ class CorpusService(BaseService):
         if not PipelineSettings.get_instance().is_component_enabled(path):
             return f"Embedder '{path}' is not enabled."
         return ""
+
+    @classmethod
+    def re_embed(
+        cls, user: User, corpus_pk: Any, new_embedder: str
+    ) -> ServiceResult[int | None]:
+        """Give a corpus another embedder, and its annotations new embeddings.
+
+        Only its creator does. The value is ``None`` if the corpus had a different one. If
+        it has this embedder already, the value is the number of annotations that an
+        earlier run did not get to: the task goes on with them, and is not queued for 0.
+        """
+        from opencontractserver.corpuses.models import Corpus
+        from opencontractserver.tasks.corpus_tasks import reembed_corpus
+
+        corpus = cls.get_or_none(Corpus, corpus_pk, user)
+        if corpus is None or not cls.creator_may_change(user, corpus):
+            return ServiceResult.failure("Corpus not found")
+        if not new_embedder:
+            return ServiceResult.failure("Name the new embedder.")
+        if error := cls.embedder_error(new_embedder):
+            return ServiceResult.failure(error)
+        # The task sets the preferred embedder before it dispatches capped batches, so
+        # only a retry needs to check whether there is still work to do.
+        outstanding = None
+        if corpus.preferred_embedder == new_embedder:
+            outstanding = cls.count_annotations_missing_embeddings(corpus, new_embedder)
+            if not outstanding:
+                return ServiceResult.success(0)
+        # Of two requests at once, one gets the lock. The task releases it.
+        if not cls.claim_lock(corpus.pk):
+            return ServiceResult.failure(
+                "Corpus is currently locked by another operation. "
+                "Please wait for it to complete."
+            )
+        transaction.on_commit(
+            lambda: reembed_corpus.delay(
+                corpus_id=corpus.pk,
+                new_embedder_path=new_embedder,
+                user_id=user.pk,
+            )
+        )
+        return ServiceResult.success(outstanding)
+
+    @classmethod
+    def embedder_change_error(
+        cls, user: User, corpus_pk: Any, new_embedder: str
+    ) -> str:
+        """``assert_embedder_change_allowed``, before an update of the corpus.
+
+        ``""`` for whoever may not change it: the update itself refuses them.
+        """
+        from opencontractserver.corpuses.models import Corpus
+
+        corpus = cls.get_or_none(Corpus, corpus_pk, user)
+        if corpus is None or not cls.user_has(corpus, user, PermissionTypes.UPDATE):
+            return ""
+        return cls.assert_embedder_change_allowed(corpus, new_embedder)
 
     @classmethod
     def assert_embedder_change_allowed(

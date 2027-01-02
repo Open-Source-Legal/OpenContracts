@@ -60,14 +60,14 @@ SETS_THE_FLAG = {
         *["bulk_update"] * 2,
     ],
     # Starts out private, or is closed.
-    "config/graphql/corpus_mutations.py::_mutate_CreateCorpusAction": ["create"],
+    f"{_CORPUSES}/corpus_actions.py::_add_agent": ["create"],
     "opencontractserver/corpuses/models.py::get_or_create_personal_corpus": [
         "get_or_create"
     ],
     f"{_CORPUSES}/corpus_service.py::create_fork": ["assignment"],
     "opencontractserver/tasks/fork_tasks.py::fork_corpus": ["update"],
     # Nobody reads these without their corpus or document, whatever the flag says.
-    "config/graphql/badge_mutations.py::_mutate_CreateBadgeMutation": ["create"],
+    "opencontractserver/badges/services/badge_service.py::create": ["create"],
     f"{_CORPUSES}/folders.py::create_folder": ["create"],
     "opencontractserver/annotations/models.py::duplicate": ["create", "Annotation"],
     # An importer who may publish the corpus brings public conversations along.

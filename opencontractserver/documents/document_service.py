@@ -31,6 +31,7 @@ from opencontractserver.pipeline.registry import get_allowed_mime_types
 from opencontractserver.shared.access_events import record_publication
 from opencontractserver.shared.services.authorization import refused, went_without
 from opencontractserver.shared.services.base import BaseService
+from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
@@ -384,3 +385,38 @@ class DocumentService:
                 "This document cannot be deleted. It is filed in a corpus, or a "
                 "later version of it has to stay."
             )
+
+    @classmethod
+    def retry_processing(cls, user: User, document_pk: Any) -> ServiceResult[Document]:
+        """Queue a document again whose processing failed. That takes UPDATE.
+
+        Whoever can only read it hears first whether there is anything to retry.
+        """
+        from opencontractserver.documents.models import (
+            Document,
+            DocumentProcessingStatus,
+        )
+        from opencontractserver.tasks.doc_tasks import retry_document_processing
+
+        update = PermissionTypes.UPDATE
+        document = BaseService.get_or_none(
+            Document, document_pk, user, wanted_for=update
+        )
+        if document is None:
+            return ServiceResult.failure("Document not found")
+        if document.processing_status != DocumentProcessingStatus.FAILED:
+            return ServiceResult.failure(
+                "Document is not in a failed state and cannot be retried"
+            )
+        refusal = BaseService.require_permission(
+            document,
+            user,
+            update,
+            error_message=(
+                "You don't have permission to retry processing for this document"
+            ),
+        )
+        if refusal:
+            return ServiceResult.failure(refusal)
+        retry_document_processing.delay(user_id=user.id, doc_id=document.id)
+        return ServiceResult.success(document)

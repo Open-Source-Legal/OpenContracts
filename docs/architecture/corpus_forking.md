@@ -21,7 +21,7 @@ schema (Fieldset + manual-entry Columns + manual Datacells).
 | Component | File | Responsibility |
 |-----------|------|----------------|
 | Shell creation | `opencontractserver/corpuses/services/corpus_service.py` (`CorpusService.create_fork`) | The one place that decides which corpus settings a fork takes and which stay with the source |
-| GraphQL mutation | `config/graphql/corpus_mutations.py` (`StartCorpusFork`) | Permission check, optional `preferred_embedder` override, dispatch async task |
+| Fork for a person | `opencontractserver/corpuses/services/corpus_service.py` (`CorpusService.fork`), behind the mutation `StartCorpusFork` | Permission check, optional `preferred_embedder` override, dispatch async task |
 | Programmatic utility | `opencontractserver/utils/corpus_forking.py` (`build_fork_corpus_task`) | Same flow without GraphQL plumbing; returns a Celery signature for callers (tests) to apply |
 | Object collector | `opencontractserver/utils/corpus_collector.py` (`collect_corpus_objects`) | Single source of truth for which IDs the fork task receives (see #816) |
 | Fork task | `opencontractserver/tasks/fork_tasks.py` (`fork_corpus`) | Async Celery task that performs the clone inside one `transaction.atomic()` |

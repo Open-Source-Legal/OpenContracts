@@ -15,7 +15,7 @@ Split out of the former ``corpus_objs_service.py`` monolith — see
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from django.db.models import Q, QuerySet
 
@@ -28,6 +28,7 @@ from opencontractserver.shared.services.authorization import (
 )
 from opencontractserver.shared.services.authorization.roles import is_creator
 from opencontractserver.shared.services.base import BaseService
+from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
@@ -462,6 +463,24 @@ class CorpusDocumentService(BaseService):
             return None, "", f"Error adding document to corpus: {e}"
 
     @classmethod
+    def add_documents_to_corpus_by_id(
+        cls, user: User, corpus_pk: Any, document_ids: list[int]
+    ) -> ServiceResult[int]:
+        """``add_documents_to_corpus`` for the corpus with this ID, in none of its folders.
+
+        The value is the number of documents that were added.
+        """
+        from opencontractserver.corpuses.models import Corpus
+
+        corpus = cls.get_or_none(Corpus, corpus_pk, user)
+        if corpus is None:
+            return ServiceResult.failure(
+                "Corpus not found or you do not have permission to add documents to it"
+            )
+        added, _ids, error = cls.add_documents_to_corpus(user, document_ids, corpus)
+        return ServiceResult.failure(error) if error else ServiceResult.success(added)
+
+    @classmethod
     def add_documents_to_corpus(
         cls,
         user: User,
@@ -575,6 +594,25 @@ class CorpusDocumentService(BaseService):
         except Exception as e:
             logger.exception(f"Error removing document from corpus: {e}")
             return False, f"Error removing document from corpus: {e}"
+
+    @classmethod
+    def remove_documents_from_corpus_by_id(
+        cls, user: User, corpus_pk: Any, document_ids: list[int]
+    ) -> ServiceResult[int]:
+        """``remove_documents_from_corpus`` for the corpus with this ID.
+
+        The value is the number of documents that were removed.
+        """
+        from opencontractserver.corpuses.models import Corpus
+
+        corpus = cls.get_or_none(Corpus, corpus_pk, user)
+        if corpus is None:
+            return ServiceResult.failure(
+                "Corpus not found or you do not have permission to remove documents "
+                "from it"
+            )
+        removed, error = cls.remove_documents_from_corpus(user, document_ids, corpus)
+        return ServiceResult.failure(error) if error else ServiceResult.success(removed)
 
     @classmethod
     def remove_documents_from_corpus(

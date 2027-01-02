@@ -21,7 +21,7 @@ SEEN_OR_NOT_ASKED_FOR = {
     "config/graphql/og_metadata_queries.py"
     "::_resolve_Query_og_document_in_corpus_metadata",
     # The second try for a document that ``get_or_none`` did not find.
-    "config/graphql/corpus_folder_mutations.py::_mutate_MoveDocumentToFolderMutation",
+    "opencontractserver/corpuses/services/folder_documents.py::move_document_to_folder_by_id",
     # Checks a row again that the caller has already, or one that it points at.
     "config/graphql/document_types.py::_assert_user_can_read",
     "config/graphql/document_types.py::_resolve_DocumentType_has_version_history",

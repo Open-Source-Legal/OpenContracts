@@ -20,7 +20,7 @@ Split out of the former ``corpus_objs_service.py`` monolith — see
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from django.db import IntegrityError, transaction
 from django.db.models import QuerySet
@@ -28,9 +28,10 @@ from django.db.models import QuerySet
 from opencontractserver.corpuses.services.paths import CorpusPathService
 from opencontractserver.shared.db_utils import hold_row
 from opencontractserver.shared.services.authorization import corpuses as access
-from opencontractserver.shared.services.authorization import may
+from opencontractserver.shared.services.authorization import may, one_of, went_without
 from opencontractserver.shared.services.authorization.ethical_walls import walled_rows
 from opencontractserver.shared.services.base import BaseService
+from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
@@ -64,8 +65,32 @@ class FolderCRUDService(BaseService):
     """Folder CRUD, the folder tree, search, and bulk structure creation.
 
     Read methods require corpus READ; write methods require corpus UPDATE,
-    except ``delete_folder`` which requires corpus DELETE.
+    except ``delete_folder`` which requires corpus DELETE. The ``…_by_id`` methods do
+    the same for the rows that an ID names.
     """
+
+    NOT_FOUND = "Folder not found"
+
+    @classmethod
+    def _folder_to_change(cls, user: User, folder_pk: Any, action: Any) -> CorpusFolder:
+        """A folder of a corpus that ``user`` can read. Raises ``DoesNotExist``."""
+        from opencontractserver.corpuses.models import CorpusFolder
+
+        folders = cls.filter_visible(CorpusFolder, user).without_tree_fields()
+        return one_of(
+            folders.select_related("corpus"), folder_pk, user, action, required=True
+        )
+
+    @classmethod
+    def destination(cls, user: User, corpus: Corpus, folder_pk: Any) -> CorpusFolder:
+        """A folder of ``corpus`` to put something in. Raises ``DoesNotExist``."""
+        from opencontractserver.corpuses.models import CorpusFolder
+
+        try:
+            return access.folders_in(user, corpus.pk).get(pk=folder_pk)
+        except CorpusFolder.DoesNotExist:
+            went_without(user, CorpusFolder, [folder_pk])
+            raise
 
     @staticmethod
     def _hold_tree(folder: CorpusFolder) -> None:
@@ -274,6 +299,45 @@ class FolderCRUDService(BaseService):
         return folder
 
     @classmethod
+    def create_folder_by_id(
+        cls,
+        user: User,
+        corpus_pk: Any,
+        *,
+        name: str,
+        parent_pk: Any = None,
+        description: str = "",
+        color: str | None = None,
+        icon: str | None = None,
+        tags: list[str] | None = None,
+    ) -> ServiceResult[CorpusFolder]:
+        """``create_folder`` in the corpus and parent with these IDs."""
+        from opencontractserver.corpuses.models import Corpus, CorpusFolder
+
+        corpus = cls.get_or_none(Corpus, corpus_pk, user)
+        if corpus is None:
+            return ServiceResult.failure("Resource not found")
+        parent = None
+        if parent_pk is not None:
+            try:
+                parent = cls.destination(user, corpus, parent_pk)
+            except CorpusFolder.DoesNotExist:
+                return ServiceResult.failure("Resource not found")
+        folder, error = cls.create_folder(
+            user,
+            corpus,
+            name,
+            parent=parent,
+            description=description,
+            color=color,
+            icon=icon,
+            tags=tags,
+        )
+        if folder is None:
+            return ServiceResult.failure(error)
+        return ServiceResult.success(folder)
+
+    @classmethod
     def create_folder(
         cls,
         user: User,
@@ -372,6 +436,24 @@ class FolderCRUDService(BaseService):
             f"Created folder '{name}' (id={folder.id}) in corpus {corpus.id} by user {user.id}"
         )
         return folder, ""
+
+    @classmethod
+    def update_folder_by_id(
+        cls, user: User, folder_pk: Any, **changes: Any
+    ) -> ServiceResult[CorpusFolder]:
+        """``update_folder`` for the folder with this ID."""
+        from opencontractserver.corpuses.models import CorpusFolder
+
+        try:
+            folder = cls._folder_to_change(user, folder_pk, PermissionTypes.UPDATE)
+            changed, error = cls.update_folder(user, folder, **changes)
+            if changed:
+                folder.refresh_from_db()
+        except CorpusFolder.DoesNotExist:  # Or somebody has just deleted it.
+            return ServiceResult.failure(cls.NOT_FOUND)
+        return (
+            ServiceResult.success(folder) if changed else ServiceResult.failure(error)
+        )
 
     @classmethod
     def update_folder(
@@ -492,6 +574,25 @@ class FolderCRUDService(BaseService):
         return True, ""
 
     @classmethod
+    def move_folder_by_id(
+        cls, user: User, folder_pk: Any, new_parent_pk: Any = None
+    ) -> ServiceResult[CorpusFolder]:
+        """``move_folder`` for the folders with these IDs."""
+        from opencontractserver.corpuses.models import CorpusFolder
+
+        new_parent = None
+        try:
+            folder = cls._folder_to_change(user, folder_pk, PermissionTypes.UPDATE)
+            if new_parent_pk is not None:
+                new_parent = cls.destination(user, folder.corpus, new_parent_pk)
+            moved, error = cls.move_folder(user, folder, new_parent)
+            if moved:
+                folder.refresh_from_db()
+        except CorpusFolder.DoesNotExist:  # Or somebody has just deleted it.
+            return ServiceResult.failure(cls.NOT_FOUND)
+        return ServiceResult.success(folder) if moved else ServiceResult.failure(error)
+
+    @classmethod
     def move_folder(
         cls,
         user: User,
@@ -599,6 +700,22 @@ class FolderCRUDService(BaseService):
             f"Moved folder {folder.id} to parent {new_parent.id if new_parent else 'root'} by user {user.id}"
         )
         return True, ""
+
+    @classmethod
+    def delete_folder_by_id(
+        cls, user: User, folder_pk: Any, *, with_contents: bool = False
+    ) -> ServiceResult[None]:
+        """``delete_folder`` for the folder with this ID."""
+        from opencontractserver.corpuses.models import CorpusFolder
+
+        try:
+            folder = cls._folder_to_change(user, folder_pk, PermissionTypes.DELETE)
+            deleted, error = cls.delete_folder(
+                user, folder, move_children_to_parent=not with_contents
+            )
+        except CorpusFolder.DoesNotExist:  # Or somebody has just deleted it.
+            return ServiceResult.failure(cls.NOT_FOUND)
+        return ServiceResult.success(None) if deleted else ServiceResult.failure(error)
 
     @classmethod
     def delete_folder(

@@ -16,8 +16,10 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from opencontractserver.constants.conversations import MAX_MESSAGE_LENGTH
+from opencontractserver.constants.truncation import MAX_DERIVED_MESSAGE_TITLE_CHARS
 from opencontractserver.shared.services import BaseService, ServiceResult
 from opencontractserver.shared.services.authorization import refused
+from opencontractserver.shared.services.authorization.corpuses import active_paths
 from opencontractserver.shared.services.authorization.discussions import (
     can_edit_message,
     can_remove,
@@ -46,6 +48,7 @@ from opencontractserver.utils.permissioning import set_permissions_for_obj_to_us
 if TYPE_CHECKING:
     from opencontractserver.agents.models import AgentConfiguration
     from opencontractserver.conversations.models import ChatMessage, Conversation
+    from opencontractserver.documents.models import Document
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +58,25 @@ class SavedMessage(NamedTuple):
 
     message: "ChatMessage"
     mentions_linked: bool
+
+
+class FiledMessage(NamedTuple):
+    """A message as a file in the workspace of somebody, and the title it got."""
+
+    document: "Document"
+    title: str
+
+
+def _title_of(message: "ChatMessage") -> str:
+    """The first line of the text that says something, without the emphasis."""
+    for raw_line in (message.content or "").splitlines():
+        line = raw_line.strip().lstrip("#").strip()
+        line = line.replace("*", "").replace("`", "").strip()
+        if line:
+            if len(line) > MAX_DERIVED_MESSAGE_TITLE_CHARS:
+                line = line[:MAX_DERIVED_MESSAGE_TITLE_CHARS].rstrip() + "…"
+            return line
+    return f"Saved chat message {message.pk}"
 
 
 def asked_in(message: "ChatMessage", corpus_id: int | None) -> bool:
@@ -178,6 +200,139 @@ class ConversationService(BaseService):
 
         rows = Conversation.objects.select_for_update(of=("self",), no_key=True)
         return rows.filter(pk=conversation_id)
+
+    @classmethod
+    def start_thread(
+        cls,
+        user: Any,
+        *,
+        title: str,
+        content: str,
+        corpus_pk: Any = None,
+        document_pk: Any = None,
+        description: str | None = None,
+    ) -> "ServiceResult[Conversation]":
+        """Open a thread about a corpus, a document, or a document in a corpus.
+
+        ``user`` reads what it is about. The thread and its first message are saved
+        together, or not at all.
+        """
+        from opencontractserver.conversations.models import (
+            Conversation,
+            ConversationTypeChoices,
+        )
+        from opencontractserver.corpuses.models import Corpus
+        from opencontractserver.documents.models import Document
+
+        if corpus_pk is None and document_pk is None:
+            return ServiceResult.failure(
+                "Either corpus_id or document_id (or both) must be provided"
+            )
+        corpus = document = None
+        if corpus_pk is not None:
+            corpus = cls.get_or_none(Corpus, corpus_pk, user)
+            if corpus is None:
+                return ServiceResult.failure(
+                    "You do not have permission to create threads in this corpus"
+                )
+        if document_pk is not None:
+            document = cls.get_or_none(
+                Document, document_pk, user, wanted_for=PermissionTypes.COMMENT
+            )
+            if document is None or (
+                corpus is not None
+                and not active_paths(corpus.pk).filter(document=document).exists()
+            ):
+                return ServiceResult.failure(
+                    "You do not have permission to create threads for this document"
+                )
+
+        with transaction.atomic():
+            conversation = Conversation.objects.create(
+                title=title,
+                description=description or "",
+                conversation_type=ConversationTypeChoices.THREAD.value,
+                chat_with_corpus=corpus,
+                chat_with_document=document,
+                creator=user,
+            )
+            set_permissions_for_obj_to_user(
+                user, conversation, [PermissionTypes.CRUD], is_new=True
+            )
+            posted = cls.post_message(user, content, conversation_id=conversation.pk)
+            if not posted.ok:
+                transaction.set_rollback(True)
+                return ServiceResult.failure(posted.error)
+        return ServiceResult.success(conversation)
+
+    @classmethod
+    def save_to_workspace(
+        cls,
+        user: Any,
+        message_pk: Any,
+        *,
+        title: str | None = None,
+        folder_name: str | None = None,
+    ) -> "ServiceResult[FiledMessage]":
+        """File a message that ``user`` can read among their own documents.
+
+        Unlike a research report, the answer of an agent has no file of its own.
+        """
+        from opencontractserver.conversations.models import ChatMessage
+        from opencontractserver.corpuses.services import WorkspaceService
+
+        message = cls.get_or_none(ChatMessage, message_pk, user)
+        if message is None:
+            return ServiceResult.failure(cls.MESSAGE_NOT_FOUND)
+        if not (message.content or "").strip():
+            return ServiceResult.failure("This message has no content to save.")
+        title = (title or "").strip() or _title_of(message)
+        try:
+            document = WorkspaceService.save_markdown(
+                user=user,
+                title=title,
+                content=cls._workspace_markdown(user, message, title),
+                folder_name=(folder_name or "").strip() or None,
+            )
+        except Exception:
+            logger.exception(
+                "Failed to save chat message %s to the workspace of user %s",
+                message.pk,
+                user.pk,
+            )
+            return ServiceResult.failure(
+                "Could not save this message to your workspace."
+            )
+        return ServiceResult.success(FiledMessage(document, title))
+
+    @classmethod
+    def _workspace_markdown(cls, user: Any, message: "ChatMessage", title: str) -> str:
+        """The file: a header that says where the message is from, and its text.
+
+        Someone who reads it months later, outside the thread, would not know what it was
+        an answer to. People can keep reading a message of their own after they lose its
+        thread or corpus, so the header names only what ``user`` can still open. They
+        asked for neither, so the audit trail does not say that they were refused.
+        """
+        from opencontractserver.conversations.models import Conversation
+        from opencontractserver.corpuses.models import Corpus
+
+        conversation = cls.get_or_none(
+            Conversation, message.conversation_id, user, attempt=False
+        )
+        corpus = conversation and cls.get_or_none(
+            Corpus, conversation.chat_with_corpus_id, user, attempt=False
+        )
+        created = message.created or timezone.now()
+
+        header = [f"# {title}", ""]
+        if corpus is not None:
+            header.append(f"- **Corpus:** {corpus.title}")
+        if conversation is not None and conversation.title:
+            header.append(f"- **Conversation:** {conversation.title}")
+        header.append(f"- **Saved from chat:** {created.date().isoformat()}")
+        header.extend(["", "---", ""])
+        return "\n".join(header) + "\n" + (message.content or "")
 
     @classmethod
     def post_message(

@@ -32,7 +32,6 @@ from typing import Annotated
 
 import strawberry
 from django.db import transaction
-from django.utils import timezone
 
 from config.graphql._util import strip_unset
 from config.graphql.core.auth import require_authenticated
@@ -40,22 +39,12 @@ from config.graphql.core.relay import (
     register_type,
 )
 from config.graphql.ratelimits import RateLimits, graphql_ratelimit
-from opencontractserver.constants.truncation import MAX_DERIVED_MESSAGE_TITLE_CHARS
 from opencontractserver.conversations.models import (
     ChatMessage,
     Conversation,
-    MessageTypeChoices,
 )
 from opencontractserver.conversations.services import ConversationService
-from opencontractserver.corpuses.models import Corpus
-from opencontractserver.documents.models import Document
-from opencontractserver.shared.services.authorization.corpuses import active_paths
-from opencontractserver.shared.services.base import BaseService
-from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id, primary_key
-from opencontractserver.utils.permissioning import (
-    set_permissions_for_obj_to_user,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -194,93 +183,17 @@ def _mutate_CreateThreadMutation(
         message = ""
 
         try:
-            user = info.context.user
-            corpus = None
-            document = None
-
-            # At least one of corpus_id or document_id must be provided
-            if not corpus_id and not document_id:
-                return payload_cls(
-                    ok=False,
-                    message="Either corpus_id or document_id (or both) must be provided",
-                    obj=None,
-                )
-
-            # Resolve corpus / document if provided. Both go through
-            # ``get_or_none`` so missing pk and inaccessible pk
-            # converge on the same response per the Phase D IDOR contract.
-            # ``from_global_id`` can raise a bare ``Exception`` (via
-            # ``binascii.Error``) on malformed base64 — catch it so a bad
-            # id surfaces through the unified IDOR-safe envelope rather
-            # than the generic "Failed to create thread" outer handler.
-            if corpus_id:
-                try:
-                    corpus_pk = from_global_id(corpus_id)[1]
-                except Exception:
-                    return payload_cls(
-                        ok=False,
-                        message="You do not have permission to create threads in this corpus",
-                        obj=None,
-                    )
-                corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
-                if corpus is None:
-                    return payload_cls(
-                        ok=False,
-                        message="You do not have permission to create threads in this corpus",
-                        obj=None,
-                    )
-
-            if document_id:
-                try:
-                    document_pk = from_global_id(document_id)[1]
-                except Exception:
-                    return payload_cls(
-                        ok=False,
-                        message="You do not have permission to create threads for this document",
-                        obj=None,
-                    )
-                document = BaseService.get_or_none(
-                    Document, document_pk, user, wanted_for=PermissionTypes.COMMENT
-                )
-                if document is None or (
-                    corpus is not None
-                    and not active_paths(corpus.pk).filter(document=document).exists()
-                ):
-                    return payload_cls(
-                        ok=False,
-                        message="You do not have permission to create threads for this document",
-                        obj=None,
-                    )
-
-            # The thread and its first message are created together, or not at all.
-            with transaction.atomic():
-                conversation = Conversation.objects.create(
-                    title=title,
-                    description=description or "",
-                    conversation_type="thread",
-                    chat_with_corpus=corpus,
-                    chat_with_document=document,
-                    creator=user,
-                )
-                set_permissions_for_obj_to_user(
-                    user,
-                    conversation,
-                    [PermissionTypes.CRUD],
-                    is_new=True,
-                )
-                _, error = ConversationService.post_message(
-                    user,
-                    initial_message,
-                    conversation_id=conversation.pk,
-                )
-                if error:
-                    transaction.set_rollback(True)
-            if error:
-                return payload_cls(ok=False, message=error, obj=None)
-
-            ok = True
-            message = "Thread created successfully"
-            obj = conversation
+            result = ConversationService.start_thread(
+                info.context.user,
+                title=title,
+                content=initial_message,
+                corpus_pk=from_global_id(corpus_id)[1] if corpus_id else None,
+                document_pk=from_global_id(document_id)[1] if document_id else None,
+                description=description,
+            )
+            ok = result.ok
+            message = result.error or "Thread created successfully"
+            obj = result.value
 
         except Exception as e:
             logger.error(f"Error creating thread: {e}")
@@ -652,49 +565,6 @@ def m_delete_message(
     return _mutate_DeleteMessageMutation(DeleteMessageMutation, None, info, **kwargs)
 
 
-def _default_saved_message_title(chat_message) -> str:
-    """Best-effort title from the message body's first meaningful line."""
-    for raw_line in (chat_message.content or "").splitlines():
-        line = raw_line.strip().lstrip("#").strip()
-        if not line:
-            continue
-        # Drop obvious markdown emphasis so the title is not "**Summary**".
-        line = line.replace("*", "").replace("`", "").strip()
-        if line:
-            if len(line) > MAX_DERIVED_MESSAGE_TITLE_CHARS:
-                line = line[:MAX_DERIVED_MESSAGE_TITLE_CHARS].rstrip() + "…"
-            return line
-    return f"Saved chat message {chat_message.pk}"
-
-
-def _saved_message_markdown(chat_message, title: str, user) -> str:
-    """Compose the file: provenance header, then the message verbatim.
-
-    The header matters more here than for a research report: a chat answer read
-    six months later, outside the thread that produced it, otherwise gives no
-    indication of what it was answering or which corpus it drew on. People can
-    keep reading a message of their own after they lose its thread or corpus, so
-    the header names only what ``user`` can still open. They asked for neither, so the
-    audit trail does not say that they were refused.
-    """
-    conversation = BaseService.get_or_none(
-        Conversation, chat_message.conversation_id, user, attempt=False
-    )
-    corpus = conversation and BaseService.get_or_none(
-        Corpus, conversation.chat_with_corpus_id, user, attempt=False
-    )
-    created = chat_message.created or timezone.now()
-
-    header = [f"# {title}", ""]
-    if corpus is not None:
-        header.append(f"- **Corpus:** {corpus.title}")
-    if conversation is not None and conversation.title:
-        header.append(f"- **Conversation:** {conversation.title}")
-    header.append(f"- **Saved from chat:** {created.date().isoformat()}")
-    header.extend(["", "---", ""])
-    return "\n".join(header) + "\n" + (chat_message.content or "")
-
-
 def _mutate_SaveMessageToWorkspaceMutation(
     payload_cls, root, info, message_id, title, folder_name
 ):
@@ -709,60 +579,19 @@ def _mutate_SaveMessageToWorkspaceMutation(
 
     @graphql_ratelimit(rate="30/m")
     def mutate(root, info, message_id, title, folder_name):
-        from opencontractserver.corpuses.services import WorkspaceService
-
-        user = info.context.user
         # History loaded over GraphQL has relay IDs, a message streamed over the
         # agent socket has the bare key.
-        message_pk = primary_key(message_id)
-        if message_pk is None:
-            return payload_cls(ok=False, message="Message not found", obj=None)
-
-        # Same IDOR-safe lookup the edit/delete mutations use: an invisible
-        # message and a nonexistent one must be indistinguishable.
-        chat_message = BaseService.get_or_none(ChatMessage, message_pk, user)
-        if chat_message is None:
-            return payload_cls(
-                ok=False,
-                message="Message not found",
-                obj=None,
-            )
-
-        content = (chat_message.content or "").strip()
-        if not content:
-            return payload_cls(
-                ok=False,
-                message="This message has no content to save.",
-                obj=None,
-            )
-
-        resolved_title = (title or "").strip() or _default_saved_message_title(
-            chat_message
+        result = ConversationService.save_to_workspace(
+            info.context.user,
+            primary_key(message_id),
+            title=title,
+            folder_name=folder_name,
         )
-
-        try:
-            document = WorkspaceService.save_markdown(
-                user=user,
-                title=resolved_title,
-                content=_saved_message_markdown(chat_message, resolved_title, user),
-                folder_name=(folder_name or "").strip() or None,
-            )
-        except Exception:
-            logger.exception(
-                "Failed to save chat message %s to the workspace of user %s",
-                chat_message.pk,
-                user.pk,
-            )
-            return payload_cls(
-                ok=False,
-                message="Could not save this message to your workspace.",
-                obj=None,
-            )
-
+        if result.value is None:
+            return payload_cls(ok=False, message=result.error, obj=None)
+        document, saved_as = result.value
         return payload_cls(
-            ok=True,
-            message=f"Saved to My Documents as '{resolved_title}'.",
-            obj=document,
+            ok=True, message=f"Saved to My Documents as '{saved_as}'.", obj=document
         )
 
     return mutate(root, info, message_id, title, folder_name)

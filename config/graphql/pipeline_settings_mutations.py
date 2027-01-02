@@ -45,8 +45,8 @@ from config.graphql.pipeline_types import (
     pipeline_settings_payload,
 )
 from config.graphql.ratelimits import RateLimits, graphql_ratelimit
+from opencontractserver.documents.services import PipelineSettingsService
 from opencontractserver.pipeline.base.settings_schema import get_secret_settings
-from opencontractserver.shared.services.authorization.roles import administers
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.logging import restore_redacted
 
@@ -504,13 +504,9 @@ def _mutate_UpdatePipelineSettingsMutation(
 
     user = info.context.user
 
-    # SECURITY: Only superusers can update pipeline settings
-    if not administers(user, PipelineSettings, PermissionTypes.UPDATE):
-        return payload_cls(
-            ok=False,
-            message="Only superusers can update pipeline settings.",
-            pipeline_settings=None,
-        )
+    allowed = PipelineSettingsService.for_change(user, to="update pipeline settings")
+    if not allowed.ok:
+        return payload_cls(ok=False, message=allowed.error, pipeline_settings=None)
 
     try:
         settings_instance = PipelineSettings.get_instance()
@@ -1132,13 +1128,9 @@ def _mutate_ResetPipelineSettingsMutation(payload_cls, root, info):
 
     user = info.context.user
 
-    # SECURITY: Only superusers can reset pipeline settings
-    if not administers(user, PipelineSettings, PermissionTypes.UPDATE):
-        return payload_cls(
-            ok=False,
-            message="Only superusers can reset pipeline settings.",
-            pipeline_settings=None,
-        )
+    allowed = PipelineSettingsService.for_change(user, to="reset pipeline settings")
+    if not allowed.ok:
+        return payload_cls(ok=False, message=allowed.error, pipeline_settings=None)
 
     try:
         settings_instance = PipelineSettings.get_instance()
@@ -1199,12 +1191,10 @@ def _mutate_UpdateComponentSecretsMutation(
 
     user = info.context.user
 
-    # SECURITY: Only superusers can update secrets
-    if not administers(user, PipelineSettings, PermissionTypes.UPDATE):
+    allowed = PipelineSettingsService.for_change(user, to="update component secrets")
+    if not allowed.ok:
         return payload_cls(
-            ok=False,
-            message="Only superusers can update component secrets.",
-            components_with_secrets=None,
+            ok=False, message=allowed.error, components_with_secrets=None
         )
 
     # Validate component path
@@ -1315,12 +1305,12 @@ def _mutate_DeleteComponentSecretsMutation(payload_cls, root, info, component_pa
 
     user = info.context.user
 
-    # SECURITY: Only superusers can delete secrets
-    if not administers(user, PipelineSettings, PermissionTypes.DELETE):
+    allowed = PipelineSettingsService.for_change(
+        user, to="delete component secrets", action=PermissionTypes.DELETE
+    )
+    if not allowed.ok:
         return payload_cls(
-            ok=False,
-            message="Only superusers can delete component secrets.",
-            components_with_secrets=None,
+            ok=False, message=allowed.error, components_with_secrets=None
         )
 
     try:
@@ -1388,12 +1378,9 @@ def _mutate_UpdateToolSecretsMutation(
 
     user = info.context.user
 
-    if not administers(user, PipelineSettings, PermissionTypes.UPDATE):
-        return payload_cls(
-            ok=False,
-            message="Only superusers can update tool secrets.",
-            tools_with_secrets=None,
-        )
+    allowed = PipelineSettingsService.for_change(user, to="update tool secrets")
+    if not allowed.ok:
+        return payload_cls(ok=False, message=allowed.error, tools_with_secrets=None)
 
     # Validate tool key format
     if not tool_key or not tool_key.startswith(TOOL_SETTINGS_PREFIX):
@@ -1555,12 +1542,11 @@ def _mutate_DeleteToolSecretsMutation(payload_cls, root, info, tool_key):
 
     user = info.context.user
 
-    if not administers(user, PipelineSettings, PermissionTypes.DELETE):
-        return payload_cls(
-            ok=False,
-            message="Only superusers can delete tool secrets.",
-            tools_with_secrets=None,
-        )
+    allowed = PipelineSettingsService.for_change(
+        user, to="delete tool secrets", action=PermissionTypes.DELETE
+    )
+    if not allowed.ok:
+        return payload_cls(ok=False, message=allowed.error, tools_with_secrets=None)
 
     if not tool_key or not tool_key.startswith(TOOL_SETTINGS_PREFIX):
         return payload_cls(

@@ -21,7 +21,9 @@ from config.graphql.corpus_types import (
     _resolve_CorpusType_description_revisions,
 )
 from opencontractserver.corpuses.models import Corpus
+from opencontractserver.tests.helpers import execute_as
 from opencontractserver.users.models import User
+from opencontractserver.utils.ids import to_global_id
 
 
 class UpdateDescriptionWritesThroughCamlTest(TestCase):
@@ -115,6 +117,30 @@ class UpdateDescriptionWritesThroughCamlTest(TestCase):
         result = CorpusService.update_description(intruder, corpus, "# Hijack")
         self.assertFalse(result.ok)
         self.assertIn("permission", result.error.lower())
+
+
+class UpdateCorpusDescriptionMutationTest(TestCase):
+    def test_the_answer_names_the_version(self):
+        user = User.objects.create_user(username="versions-user", password="x")
+        corpus = Corpus.objects.create(title="C", creator=user)
+        query = """mutation ($id: ID!, $text: String!) {
+            updateCorpusDescription(corpusId: $id, newContent: $text)
+                { ok version message } }"""
+        for text, version, is_new in (
+            ("", 0, False),  # It has none, and gets none.
+            ("# One", 1, True),
+            ("# One", 1, False),
+            ("# Two", 2, True),
+            ("# Two", 2, False),
+        ):
+            with self.subTest(text=text, is_new=is_new):
+                with self.captureOnCommitCallbacks(execute=True):
+                    data = execute_as(
+                        user, query, id=to_global_id("CorpusType", corpus.pk), text=text
+                    )
+                answer = data["updateCorpusDescription"]
+                self.assertEqual((answer["ok"], answer["version"]), (True, version))
+                self.assertEqual("updated" in answer["message"], is_new)
 
 
 class DescriptionRevisionsReadsFromVersionTreeTest(TestCase):

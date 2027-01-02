@@ -40,9 +40,6 @@ from config.graphql.core.relay import (
 from config.graphql.core.scalars import GenericScalar
 from config.graphql.ratelimits import RateLimits, graphql_ratelimit
 from opencontractserver.agents.services import AgentConfigurationService
-from opencontractserver.corpuses.models import Corpus
-from opencontractserver.shared.services.base import BaseService
-from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id
 
 logger = logging.getLogger(__name__)
@@ -149,29 +146,6 @@ def _mutate_CreateAgentConfigurationMutation(
         user = info.context.user
 
         try:
-            # Resolve and gate the parent corpus (if any). Unified message
-            # blocks IDOR enumeration: bad id / missing / no-perm all surface
-            # the same string.
-            corpus = None
-            if corpus_id:
-                try:
-                    corpus_pk = from_global_id(corpus_id)[1]
-                except Exception:
-                    return CreateAgentConfigurationMutation(
-                        ok=False,
-                        message="Corpus not found",
-                        agent=None,
-                    )
-                corpus = BaseService.get_or_none(
-                    Corpus, corpus_pk, user, PermissionTypes.CRUD
-                )
-                if corpus is None:
-                    return CreateAgentConfigurationMutation(
-                        ok=False,
-                        message="Corpus not found",
-                        agent=None,
-                    )
-
             result = AgentConfigurationService.create_agent(
                 user,
                 name=name,
@@ -183,7 +157,7 @@ def _mutate_CreateAgentConfigurationMutation(
                 badge_config=badge_config,
                 avatar_url=avatar_url,
                 scope=scope,
-                corpus=corpus,
+                corpus_pk=from_global_id(corpus_id)[1] if corpus_id else None,
                 is_public=is_public,
                 preferred_llm=preferred_llm,
             )

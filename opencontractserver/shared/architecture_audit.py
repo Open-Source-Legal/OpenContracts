@@ -619,6 +619,58 @@ def unseen_lookups(source: str):
             yield node.lineno, getattr(functions.get(node), "name", "the module")
 
 
+# Asking any of these is deciding about access, whichever service it is asked of.
+_DECISIONS: frozenset[str] = frozenset(
+    {
+        "allowed",
+        "filter_retrievable",
+        "filter_visible",
+        "filter_visible_qs",
+        "find",
+        "get_all_or_none",
+        "get_or_none",
+        "is_readable",
+        "none_of",
+        "require_deletable",
+        "require_permission",
+        "rights",
+        "user_can",
+        "user_has",
+        "visible_to_user",
+    }
+)
+_PACKAGE = "opencontractserver.shared.services.authorization"
+
+
+def access_decisions(source: str):
+    """Yield ``(lineno, function, what)`` where code asks about access by itself, and not a
+    service that carries something out.
+
+    That is every use of the authorization package, of the questions that each service
+    inherits from ``BaseService``, and of the flags of an account.
+    """
+    tree = ast.parse(source)
+    functions = _functions(tree)
+    imported: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and (node.module or "").startswith(
+            _PACKAGE
+        ):
+            imported |= {alias.asname or alias.name for alias in node.names}
+    for node in ast.walk(tree):
+        where = getattr(functions.get(node), "name", "the module")
+        if isinstance(node, ast.Name) and node.id in imported:
+            yield node.lineno, where, node.id
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            if node.func.attr in _DECISIONS:
+                yield node.lineno, where, node.func.attr
+        elif isinstance(node, ast.Attribute) and node.attr in (
+            "is_superuser",
+            "is_staff",
+        ):
+            yield node.lineno, where, node.attr
+
+
 _NOT_FOUND: frozenset[str] = frozenset({"not_found", "note_not_found", "none_of"})
 
 

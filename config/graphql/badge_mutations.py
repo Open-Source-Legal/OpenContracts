@@ -31,7 +31,6 @@ import logging
 from typing import Annotated
 
 import strawberry
-from graphql import GraphQLError
 
 from config.graphql._util import strip_unset
 from config.graphql.core.auth import require_authenticated
@@ -40,14 +39,7 @@ from config.graphql.core.relay import (
 )
 from config.graphql.core.scalars import JSONString
 from config.graphql.ratelimits import RateLimits, graphql_ratelimit
-from opencontractserver.badges.models import Badge, UserBadge
-from opencontractserver.corpuses.models import Corpus
-from opencontractserver.shared.services.authorization import refused
-from opencontractserver.shared.services.authorization.ethical_walls import walled
-from opencontractserver.shared.services.authorization.roles import administers
-from opencontractserver.shared.services.base import BaseService
-from opencontractserver.types.enums import PermissionTypes
-from opencontractserver.users.services import UserService
+from opencontractserver.badges.services import BadgeService
 from opencontractserver.utils.ids import from_global_id
 
 logger = logging.getLogger(__name__)
@@ -157,73 +149,21 @@ def _mutate_CreateBadgeMutation(
         user = info.context.user
 
         try:
-            # Permission check: must be superuser or corpus owner
-            corpus = None
-            if corpus_id:
-                corpus_pk = from_global_id(corpus_id)[1]
-                # Service-layer IDOR-safe fetch + permission gate; both produce
-                # the same unified "Corpus not found" message.
-                corpus = BaseService.get_or_none(
-                    Corpus, corpus_pk, user, PermissionTypes.UPDATE
-                )
-                if corpus is None:
-                    return CreateBadgeMutation(
-                        ok=False,
-                        message="Corpus not found",
-                        badge=None,
-                    )
-            elif not administers(user, Badge, PermissionTypes.CREATE):
-                raise GraphQLError("You must be a superuser to create global badges.")
-
-            # Validate criteria_config before attempting to create
-            if is_auto_awarded:
-                if not criteria_config:
-                    return CreateBadgeMutation(
-                        ok=False,
-                        message="Auto-awarded badges must have criteria configuration",
-                        badge=None,
-                    )
-
-                # Validate against registry
-                from opencontractserver.badges.criteria_registry import (
-                    BadgeCriteriaRegistry,
-                )
-
-                is_valid, error_message = BadgeCriteriaRegistry.validate_config(
-                    criteria_config
-                )
-                if not is_valid:
-                    return CreateBadgeMutation(
-                        ok=False,
-                        message=f"Invalid criteria configuration: {error_message}",
-                        badge=None,
-                    )
-
-            elif criteria_config:
-                return CreateBadgeMutation(
-                    ok=False,
-                    message="Only auto-awarded badges can have criteria configuration",
-                    badge=None,
-                )
-
-            # Create the badge
-            badge = Badge.objects.create(
+            result = BadgeService.create(
+                user,
                 name=name,
                 description=description,
                 icon=icon,
                 badge_type=badge_type,
-                color=color or "#05313d",
-                corpus=corpus,
+                color=color,
+                corpus_pk=from_global_id(corpus_id)[1] if corpus_id else None,
                 is_auto_awarded=is_auto_awarded,
                 criteria_config=criteria_config,
-                creator=user,
-                is_public=True,  # Badges are generally public
             )
-
             return CreateBadgeMutation(
-                ok=True,
-                message="Badge created successfully",
-                badge=badge,
+                ok=result.ok,
+                message=result.error or "Badge created successfully",
+                badge=result.value,
             )
 
         except Exception as e:
@@ -341,81 +281,20 @@ def _mutate_UpdateBadgeMutation(
         user = info.context.user
 
         try:
-            badge_pk = from_global_id(badge_id)[1]
-            # Service-layer IDOR-safe fetch.
-            badge = BaseService.get_or_none(
-                Badge, badge_pk, user, PermissionTypes.UPDATE
+            result = BadgeService.update(
+                user,
+                from_global_id(badge_id)[1],
+                name=name,
+                description=description,
+                icon=icon,
+                color=color,
+                is_auto_awarded=is_auto_awarded,
+                criteria_config=criteria_config,
             )
-            if badge is None:
-                return UpdateBadgeMutation(
-                    ok=False,
-                    message="Badge not found",
-                    badge=None,
-                )
-
-            # Update fields
-            if name is not None:
-                badge.name = name
-            if description is not None:
-                badge.description = description
-            if icon is not None:
-                badge.icon = icon
-            if color is not None:
-                badge.color = color
-            if is_auto_awarded is not None:
-                badge.is_auto_awarded = is_auto_awarded
-            if criteria_config is not None:
-                badge.criteria_config = criteria_config
-
-            # Validate criteria_config if badge will be auto-awarded
-            # Check the final state after all updates
-            final_is_auto_awarded = (
-                is_auto_awarded
-                if is_auto_awarded is not None
-                else badge.is_auto_awarded
-            )
-            final_criteria_config = (
-                criteria_config
-                if criteria_config is not None
-                else badge.criteria_config
-            )
-
-            if final_is_auto_awarded:
-                if not final_criteria_config:
-                    return UpdateBadgeMutation(
-                        ok=False,
-                        message="Auto-awarded badges must have criteria configuration",
-                        badge=None,
-                    )
-
-                # Validate against registry
-                from opencontractserver.badges.criteria_registry import (
-                    BadgeCriteriaRegistry,
-                )
-
-                is_valid, error_message = BadgeCriteriaRegistry.validate_config(
-                    final_criteria_config
-                )
-                if not is_valid:
-                    return UpdateBadgeMutation(
-                        ok=False,
-                        message=f"Invalid criteria configuration: {error_message}",
-                        badge=None,
-                    )
-
-            elif final_criteria_config:
-                return UpdateBadgeMutation(
-                    ok=False,
-                    message="Only auto-awarded badges can have criteria configuration",
-                    badge=None,
-                )
-
-            badge.save()
-
             return UpdateBadgeMutation(
-                ok=True,
-                message="Badge updated successfully",
-                badge=badge,
+                ok=result.ok,
+                message=result.error or "Badge updated successfully",
+                badge=result.value,
             )
 
         except Exception as e:
@@ -485,26 +364,9 @@ def _mutate_DeleteBadgeMutation(payload_cls, root, info, badge_id):
         user = info.context.user
 
         try:
-            badge_pk = from_global_id(badge_id)[1]
-            # Service-layer IDOR-safe fetch.
-            badge = BaseService.get_or_none(
-                Badge, badge_pk, user, PermissionTypes.DELETE
-            )
-            if badge is None:
-                return DeleteBadgeMutation(
-                    ok=False,
-                    message="Badge not found",
-                )
-
-            # The awards go with it.
-            kept = BaseService.require_deletable(badge, user)
-            if kept:
-                return DeleteBadgeMutation(ok=False, message=kept)
-            badge.delete()
-
+            result = BadgeService.delete(user, from_global_id(badge_id)[1])
             return DeleteBadgeMutation(
-                ok=True,
-                message="Badge deleted successfully",
+                ok=result.ok, message=result.error or "Badge deleted successfully"
             )
 
         except Exception as e:
@@ -540,102 +402,27 @@ def _mutate_AwardBadgeMutation(
 
     @graphql_ratelimit(rate="5/m")  # More restrictive rate limit for awarding
     def mutate(root, info, badge_id, user_id, corpus_id=None):
-        from django.contrib.auth import get_user_model
-
-        User = get_user_model()
         awarder = info.context.user
 
         try:
-            # Pre-guard ``from_global_id``: a malformed base64 id raises
-            # before the helper is reached — return the same unified message
-            # as a missing / hidden badge.
-            try:
-                badge_pk = from_global_id(badge_id)[1]
-            except Exception:
-                return AwardBadgeMutation(
-                    ok=False, message="Badge not found", user_badge=None
-                )
-            badge = BaseService.get_or_none(Badge, badge_pk, awarder)
-            if badge is None:
-                return AwardBadgeMutation(
-                    ok=False, message="Badge not found", user_badge=None
-                )
-
-            corpus = None
-            if corpus_id:
-                try:
-                    corpus_pk = from_global_id(corpus_id)[1]
-                except Exception:
-                    return AwardBadgeMutation(
-                        ok=False, message="Corpus not found", user_badge=None
-                    )
-                corpus = BaseService.get_or_none(Corpus, corpus_pk, awarder)
-                if corpus is None:
-                    return AwardBadgeMutation(
-                        ok=False, message="Corpus not found", user_badge=None
-                    )
-
-            # Permission check: must be moderator/owner of the corpus or superuser
-            # IDOR FIX: Return same "Badge not found" message as above to prevent enumeration
-            if badge.badge_type == "CORPUS" and badge.corpus:
-                # For corpus badges, check corpus permissions.
-                if BaseService.require_permission(
-                    badge.corpus,
-                    awarder,
-                    PermissionTypes.CRUD,
-                ):
-                    return AwardBadgeMutation(
-                        ok=False,
-                        message="Badge not found",
-                        user_badge=None,
-                    )
-            elif not administers(awarder, badge, PermissionTypes.UPDATE):
-                return AwardBadgeMutation(
-                    ok=False,
-                    message="Badge not found",
-                    user_badge=None,
-                )
-
-            # After the check above, so that whoever may not award the badge hears
-            # nothing about the recipient.
-            try:
-                recipient_pk = from_global_id(user_id)[1]
-            except Exception:
-                return AwardBadgeMutation(
-                    ok=False, message="User not found", user_badge=None
-                )
-            recipient = UserService.find(
-                UserService.get_award_recipients(awarder, badge.corpus),
-                recipient_pk,
+            result = BadgeService.award(
                 awarder,
+                from_global_id(badge_id)[1],
+                from_global_id(user_id)[1],
+                corpus_pk=from_global_id(corpus_id)[1] if corpus_id else None,
             )
-            if recipient is None:
+            if result.value is None:
                 return AwardBadgeMutation(
-                    ok=False, message="User not found", user_badge=None
+                    ok=False, message=result.error, user_badge=None
                 )
-
-            # Check if badge was already awarded
-            existing = UserBadge.objects.filter(
-                user=recipient, badge=badge, corpus=corpus
-            ).first()
-            if existing:
-                return AwardBadgeMutation(
-                    ok=False,
-                    message="Badge already awarded to this user",
-                    user_badge=existing,
-                )
-
-            # Award the badge
-            user_badge = UserBadge.objects.create(
-                user=recipient,
-                badge=badge,
-                awarded_by=awarder,
-                corpus=corpus,
-            )
-
+            user_badge, is_new = result.value
             return AwardBadgeMutation(
-                ok=True,
-                message="Badge awarded successfully",
+                ok=is_new,
+                message=(
+                    "Badge awarded successfully"
+                    if is_new
+                    else "Badge already awarded to this user"
+                ),
                 user_badge=user_badge,
             )
 
@@ -686,52 +473,9 @@ def _mutate_RevokeBadgeMutation(payload_cls, root, info, user_badge_id):
         user = info.context.user
 
         try:
-            user_badge_pk = from_global_id(user_badge_id)[1]
-            # IDOR FIX: Get user badge, but don't reveal existence vs. permission difference
-            try:
-                user_badge = UserBadge.objects.select_related("badge").get(
-                    pk=user_badge_pk
-                )
-            except UserBadge.DoesNotExist:
-                return RevokeBadgeMutation(
-                    ok=False,
-                    message="User badge not found",
-                )
-
-            # Permission check
-            # IDOR FIX: Return same "User badge not found" message as above to prevent enumeration
-            badge = user_badge.badge
-            if badge.badge_type == "CORPUS" and badge.corpus:
-                if BaseService.require_permission(
-                    badge.corpus, user, PermissionTypes.CRUD
-                ):
-                    return RevokeBadgeMutation(
-                        ok=False,
-                        message="User badge not found",
-                    )
-            elif not administers(user, badge, PermissionTypes.UPDATE):
-                return RevokeBadgeMutation(
-                    ok=False,
-                    message="User badge not found",
-                )
-            # Not ``get_or_none``: administrators also take back the badges that came
-            # with the installation, which are not public.
-            for row, action in (
-                (badge, PermissionTypes.UPDATE),
-                (user_badge, PermissionTypes.DELETE),
-            ):
-                if walled(user, row, action):
-                    refused(user, row, action)
-                    return RevokeBadgeMutation(
-                        ok=False,
-                        message="User badge not found",
-                    )
-
-            user_badge.delete()
-
+            result = BadgeService.revoke(user, from_global_id(user_badge_id)[1])
             return RevokeBadgeMutation(
-                ok=True,
-                message="Badge revoked successfully",
+                ok=result.ok, message=result.error or "Badge revoked successfully"
             )
 
         except Exception as e:

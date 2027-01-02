@@ -263,6 +263,15 @@ Code that decides about access asks
 `READS_THE_FLAG` in `opencontractserver/tests/architecture/test_authorization_consumers.py`
 lists the modules that hand out the role or pick an account for seeds.
 
+### A mutation only translates (tests only)
+
+A GraphQL mutation reads its arguments, calls one method of a service and words the answer.
+The method looks the rows up, asks whether the user may do it, does it, and returns a
+`ServiceResult`, so MCP, agents and tasks get the same answer. `drf_mutation` and
+`drf_deletion` go through `opencontractserver/shared/services/records.py::RecordService`.
+`opencontractserver/tests/architecture/test_mutations_only_translate.py` fails for a
+mutation that asks by itself. The scan is `architecture_audit.py::access_decisions`.
+
 ### Also enforced (tests only)
 
 Each of these files in `opencontractserver/tests/architecture/` explains its rule:

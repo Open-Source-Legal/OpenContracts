@@ -1,4 +1,4 @@
-"""Geographic annotation aggregation — issue #1819.
+"""Geographic annotations: making one, and aggregating them — issue #1819.
 
 Surfaces aggregated pin data for the map UI (#1820 / #1821) without leaking
 the underlying annotation rows. Two visibility modes:
@@ -16,18 +16,36 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
+from django.db import transaction
 from django.db.models import Q, QuerySet
 
+from opencontractserver.annotations.services.annotation_service import (
+    AnnotationService,
+)
 from opencontractserver.constants.annotations import (
     GEOGRAPHIC_PIN_SAMPLE_DOC_LIMIT,
     OC_CITY_LABEL,
+    OC_CITY_LABEL_COLOR,
+    OC_CITY_LABEL_DESCRIPTION,
+    OC_CITY_LABEL_ICON,
     OC_COUNTRY_LABEL,
+    OC_COUNTRY_LABEL_COLOR,
+    OC_COUNTRY_LABEL_DESCRIPTION,
+    OC_COUNTRY_LABEL_ICON,
     OC_STATE_LABEL,
+    OC_STATE_LABEL_COLOR,
+    OC_STATE_LABEL_DESCRIPTION,
+    OC_STATE_LABEL_ICON,
 )
 from opencontractserver.shared.services.authorization.annotations import rows_in_corpus
 from opencontractserver.shared.services.base import BaseService
+from opencontractserver.shared.services.conventions import ServiceResult
+from opencontractserver.types.enums import PermissionTypes
+
+if TYPE_CHECKING:
+    from opencontractserver.annotations.models import Annotation
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +62,25 @@ GEOCODE_LABEL_TYPE_TO_LABEL_TEXT: dict[str, str] = {
     "country": OC_COUNTRY_LABEL,
     "state": OC_STATE_LABEL,
     "city": OC_CITY_LABEL,
+}
+
+# What these labels look like in a label set that gets one.
+_LABEL_APPEARANCE: dict[str, dict[str, str]] = {
+    "country": {
+        "color": OC_COUNTRY_LABEL_COLOR,
+        "icon": OC_COUNTRY_LABEL_ICON,
+        "description": OC_COUNTRY_LABEL_DESCRIPTION,
+    },
+    "state": {
+        "color": OC_STATE_LABEL_COLOR,
+        "icon": OC_STATE_LABEL_ICON,
+        "description": OC_STATE_LABEL_DESCRIPTION,
+    },
+    "city": {
+        "color": OC_CITY_LABEL_COLOR,
+        "icon": OC_CITY_LABEL_ICON,
+        "description": OC_CITY_LABEL_DESCRIPTION,
+    },
 }
 
 _ALL_GEO_LABELS = frozenset(GEOCODE_LABEL_TYPE_TO_LABEL_TEXT.values())
@@ -72,8 +109,8 @@ def build_geocoded_annotation_data(
     """Resolve ``text`` and return the ``Annotation.data`` payload.
 
     Single source of truth for the geocoded sidecar shape written onto
-    ``OC_COUNTRY`` / ``OC_STATE`` / ``OC_CITY`` annotations. Both the GraphQL
-    geographic mutations (``config/graphql/annotation_mutations.py``) and the
+    ``OC_COUNTRY`` / ``OC_STATE`` / ``OC_CITY`` annotations. Both
+    ``GeographicAnnotationService.create`` and the
     ``add_annotations_from_exact_strings`` agent tool call this so the map
     aggregation service (which keys off ``data['geocoded']`` /
     ``canonical_name`` / ``lat`` / ``lng``) sees an identical shape regardless
@@ -348,7 +385,7 @@ def _aggregate_pins(
 
 
 class GeographicAnnotationService(BaseService):
-    """Aggregate geographic annotations into map-ready pins.
+    """Make geographic annotations, and aggregate them into map-ready pins.
 
     Two callers, two visibility modes — see module docstring. Both modes
     return ``list[GeographicPin]``; the resolver translates each pin into
@@ -359,6 +396,72 @@ class GeographicAnnotationService(BaseService):
     in resolvers would risk leaking private docs in a public corpus
     (CLAUDE.md rule 7 — always route through ``services/``).
     """
+
+    @classmethod
+    def create(
+        cls,
+        user: Any,
+        geocode_label_type: GeocodeLabelType,
+        *,
+        corpus_pk: Any,
+        document_pk: Any,
+        annotation_type: str,
+        raw_text: str,
+        country_hint: str | None = None,
+        state_hint: str | None = None,
+        **fields: Any,
+    ) -> ServiceResult[Annotation]:
+        """Mark the name of a place, and look up where that is.
+
+        It takes the same as any annotation (``AnnotationService.place_for``). The
+        annotation is made also if nobody knows the place, so that the work on it is not
+        lost. Its ``data["geocoded"]`` is ``False`` then, and the map leaves it out.
+
+        It is structural, like the other ``OC_*`` annotations: only superusers change it
+        afterwards. So its label becomes read-only, if ``user`` may change that.
+        """
+        from opencontractserver.annotations.models import Annotation
+
+        # Without a name it would be nothing but noise among the annotations.
+        if not raw_text or not raw_text.strip():
+            return ServiceResult.failure("raw_text must not be empty")
+        label_text = GEOCODE_LABEL_TYPE_TO_LABEL_TEXT[geocode_label_type]
+        place = AnnotationService.place_for(
+            user, corpus_pk, document_pk, to_ensure=(label_text, annotation_type)
+        )
+        if place is None:
+            return ServiceResult.failure(AnnotationService.PLACE_NOT_FOUND)
+        document, corpus = place
+        data = build_geocoded_annotation_data(
+            geocode_label_type,
+            raw_text,
+            country_hint=country_hint,
+            state_hint=state_hint,
+        )
+        with transaction.atomic():
+            label = corpus.ensure_label_and_labelset(
+                label_text=label_text,
+                creator_id=user.pk,
+                label_type=annotation_type,
+                **_LABEL_APPEARANCE[geocode_label_type],
+            )
+            if not label.read_only and cls.user_has(
+                label, user, PermissionTypes.UPDATE
+            ):
+                label.read_only = True
+                label.save(update_fields=["read_only"])
+            annotation = Annotation.objects.create(
+                corpus_id=corpus.pk,
+                document_id=document.pk,
+                annotation_label_id=label.pk,
+                creator=user,
+                annotation_type=annotation_type,
+                raw_text=raw_text,
+                structural=True,
+                data=data,
+                **fields,
+            )
+        return ServiceResult.success(annotation)
 
     @classmethod
     def aggregate_for_corpus(

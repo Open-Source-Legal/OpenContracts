@@ -16,7 +16,8 @@ Split out of the former ``corpus_objs_service.py`` monolith — see
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from collections.abc import Iterable
+from typing import TYPE_CHECKING, Any
 
 from django.db import IntegrityError, transaction
 
@@ -24,10 +25,12 @@ from opencontractserver.constants.document_processing import PATH_CONFLICT_MSG
 from opencontractserver.corpuses.services.corpus_documents import (
     CorpusDocumentService,
 )
+from opencontractserver.corpuses.services.folders import FolderCRUDService
 from opencontractserver.corpuses.services.paths import CorpusPathService
 from opencontractserver.shared.services.authorization import corpuses as access
 from opencontractserver.shared.services.authorization import may, went_without
 from opencontractserver.shared.services.base import BaseService
+from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
@@ -42,8 +45,71 @@ class FolderDocumentService(BaseService):
     """Document-in-folder lookup and move operations.
 
     The lookup requires corpus READ; the move operations require corpus
-    UPDATE.
+    UPDATE. The ``…_by_id`` methods do it for the rows that an ID names.
     """
+
+    CORPUS_NOT_FOUND = "Corpus not found"
+
+    @classmethod
+    def move_document_to_folder_by_id(
+        cls, user: User, corpus_pk: Any, document_pk: Any, folder_pk: Any = None
+    ) -> ServiceResult[Document]:
+        """``move_document_to_folder`` for the rows with these IDs."""
+        from opencontractserver.corpuses.models import Corpus, CorpusFolder
+        from opencontractserver.documents.models import Document
+
+        corpus = cls.get_or_none(Corpus, corpus_pk, user)
+        if corpus is None:
+            return ServiceResult.failure(cls.CORPUS_NOT_FOUND)
+        folder = None
+        try:
+            # The corpus opens the documents filed in it. One that ``user`` can read but
+            # that is not in the corpus is refused below.
+            document = cls.get_or_none(
+                Document, document_pk, user
+            ) or CorpusDocumentService.get_corpus_documents(
+                user, corpus, include_caml=True
+            ).get(
+                pk=document_pk
+            )
+            if folder_pk is not None:
+                folder = FolderCRUDService.destination(user, corpus, folder_pk)
+            moved, error = cls.move_document_to_folder(user, document, corpus, folder)
+        except Document.DoesNotExist:
+            return ServiceResult.failure("Document not found")
+        except CorpusFolder.DoesNotExist:
+            return ServiceResult.failure(FolderCRUDService.NOT_FOUND)
+        return (
+            ServiceResult.success(document) if moved else ServiceResult.failure(error)
+        )
+
+    @classmethod
+    def move_documents_to_folder_by_id(
+        cls,
+        user: User,
+        corpus_pk: Any,
+        document_pks: Iterable[Any],
+        folder_pk: Any = None,
+    ) -> ServiceResult[int]:
+        """``move_documents_to_folder`` for the rows with these IDs.
+
+        The value is the number of documents that were somewhere else before.
+        """
+        from opencontractserver.corpuses.models import Corpus, CorpusFolder
+
+        corpus = cls.get_or_none(Corpus, corpus_pk, user)
+        if corpus is None:
+            return ServiceResult.failure(cls.CORPUS_NOT_FOUND)
+        folder = None
+        if folder_pk is not None:
+            try:
+                folder = FolderCRUDService.destination(user, corpus, folder_pk)
+            except CorpusFolder.DoesNotExist:
+                return ServiceResult.failure(FolderCRUDService.NOT_FOUND)
+        moved, error = cls.move_documents_to_folder(
+            user, [int(pk) for pk in document_pks], corpus, folder
+        )
+        return ServiceResult.failure(error) if error else ServiceResult.success(moved)
 
     @classmethod
     def move_document_to_folder(

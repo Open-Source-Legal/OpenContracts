@@ -54,6 +54,7 @@ from opencontractserver.research.constants import (
 from opencontractserver.research.models import ResearchReport
 from opencontractserver.shared.services.authorization.roles import own_row, owns
 from opencontractserver.shared.services.base import BaseService
+from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import JobStatus, PermissionTypes
 
 User = get_user_model()
@@ -99,6 +100,9 @@ class ResearchMemoryLimitExceeded(ResearchMemoryError):
 
 class ResearchReportService(BaseService):
     """Canonical entry point for ResearchReport CRUD + lifecycle."""
+
+    CORPUS_NOT_FOUND = "Corpus not found or not visible."
+    NOT_FOUND = "Research report not found."
 
     # ------------------------------------------------------------------
     # Kickoff
@@ -220,6 +224,44 @@ class ResearchReportService(BaseService):
 
         cls.log_action("Started", report, user, corpus_id=corpus.pk)
         return report
+
+    @classmethod
+    def start_by_id(
+        cls,
+        user: Any,
+        corpus_pk: Any,
+        *,
+        prompt: str,
+        title: str | None = None,
+        max_steps: int | None = None,
+        corpus_group_pk: Any = None,
+    ) -> ServiceResult[ResearchReport]:
+        """``start``, for a person who names the corpus, and maybe a group of them.
+
+        A group that they cannot read is refused here too. A report on the corpus alone
+        would read as if it were about the group.
+        """
+        from opencontractserver.corpuses.models import Corpus
+        from opencontractserver.corpuses.services import CorpusGroupService
+
+        corpus = cls.get_or_none(Corpus, corpus_pk, user)
+        if corpus is None:
+            return ServiceResult.failure(cls.CORPUS_NOT_FOUND)
+        corpus_group = None
+        if corpus_group_pk is not None:
+            corpus_group = CorpusGroupService.get_group_by_id(user, corpus_group_pk)
+            if corpus_group is None:
+                return ServiceResult.failure("Corpus group not found or not visible.")
+        return ServiceResult.success(
+            cls.start(
+                user=user,
+                corpus=corpus,
+                prompt=prompt,
+                title=title,
+                max_steps=max_steps,
+                corpus_group=corpus_group,
+            )
+        )
 
     # ------------------------------------------------------------------
     # Reads
@@ -1334,11 +1376,15 @@ class ResearchReportService(BaseService):
     # Cancel
     # ------------------------------------------------------------------
     @classmethod
-    def get_to_cancel(cls, user: Any, report_id: int) -> ResearchReport | None:
-        """The user's own report, also when they can no longer read it."""
-        return own_row(
-            ResearchReport.objects.all(), report_id, user, PermissionTypes.UPDATE
-        )
+    def cancel(cls, user: Any, report_pk: Any) -> ServiceResult[ResearchReport | None]:
+        """``request_cancel`` for a report of ``user``, also when they can no longer read
+        it. Then the result is ``None`` instead of the report."""
+        own = ResearchReport.objects.all()
+        report = own_row(own, report_pk, user, PermissionTypes.UPDATE)
+        if report is None:
+            return ServiceResult.failure(cls.NOT_FOUND)
+        cls.request_cancel(user, report)
+        return ServiceResult.success(cls.get_or_none(ResearchReport, report_pk, user))
 
     @classmethod
     def request_cancel(cls, user: Any, report: ResearchReport) -> None:

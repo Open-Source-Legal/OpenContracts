@@ -17,7 +17,6 @@ from django.db import OperationalError, connection, transaction
 from django.test import TransactionTestCase
 from rest_framework.test import APIRequestFactory
 
-from config.graphql.core import mutations
 from opencontractserver.analyzer.models import Analysis, Analyzer
 from opencontractserver.analyzer.views import AnalysisCallbackView
 from opencontractserver.annotations.models import Annotation
@@ -37,6 +36,7 @@ from opencontractserver.extracts.services import extract_service
 from opencontractserver.pipeline.base.parser import BaseParser
 from opencontractserver.pipeline.base.thumbnailer import BaseThumbnailGenerator
 from opencontractserver.shared.decorators import corpus_analyzer_task
+from opencontractserver.shared.services.records import RecordService
 from opencontractserver.tasks.analyzer_tasks import mark_analysis_complete
 from opencontractserver.tasks.corpus_tasks import process_corpus_action
 from opencontractserver.tasks.export_tasks import finalize_export
@@ -107,7 +107,7 @@ class OtherChangesTests(NamesTestCase):
         grant(self.colleague, self.document, [P.READ, P.UPDATE])
         query = """mutation ($id: String!) {
             updateDocument(id: $id, title: "New") { ok message } }"""
-        with self.closed_after(mutations.BaseService, "get_or_none"):
+        with self.closed_after(RecordService, "get_or_none"):
             done = execute_as(self.colleague, query, id=self.gid(self.document))
         self.assertTrue(done["updateDocument"]["ok"], done)
         self.assertEqual(self.assert_closed(self.document).title, "New")
@@ -115,14 +115,14 @@ class OtherChangesTests(NamesTestCase):
     def test_a_lock_that_came_meanwhile_counts(self):
         """The check is about the row that is saved, and not the one that was found."""
         grant(self.colleague, self.document, [P.READ, P.UPDATE])
-        find = mutations.BaseService.get_or_none
+        find = RecordService.get_or_none
 
         def find_then_lock(*args, **kwargs):
             row = find(*args, **kwargs)
             Document.objects.filter(pk=self.document.pk).update(user_lock=self.owner)
             return row
 
-        with patch.object(mutations.BaseService, "get_or_none", find_then_lock):
+        with patch.object(RecordService, "get_or_none", find_then_lock):
             done = execute_as(
                 self.colleague,
                 """mutation ($id: String!) {

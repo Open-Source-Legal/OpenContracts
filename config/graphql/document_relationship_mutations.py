@@ -39,14 +39,7 @@ from config.graphql.core.relay import (
 )
 from config.graphql.core.scalars import GenericScalar
 from config.graphql.ratelimits import RateLimited
-from opencontractserver.corpuses.models import Corpus
-from opencontractserver.corpuses.services import CorpusDocumentService
-from opencontractserver.documents.models import Document, DocumentRelationship
 from opencontractserver.documents.services import DocumentRelationshipService
-from opencontractserver.shared.services.authorization import went_without
-from opencontractserver.shared.services.authorization.labels import can_use_label
-from opencontractserver.shared.services.base import BaseService
-from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id
 
 logger = logging.getLogger(__name__)
@@ -111,6 +104,11 @@ class DeleteDocumentRelationships:
 register_type("DeleteDocumentRelationships", DeleteDocumentRelationships, model=None)
 
 
+def _pk(global_id: str | None) -> str | None:
+    """``None`` for an empty ID, and not for one that is malformed."""
+    return from_global_id(global_id)[1] if global_id else None
+
+
 def _mutate_CreateDocumentRelationship(payload_cls, root, info, **kwargs):
     """PORT: /home/user/venv-oc/lib/python3.11/site-packages/graphql_jwt/decorators.py:66
 
@@ -132,115 +130,19 @@ def _mutate_CreateDocumentRelationship(payload_cls, root, info, **kwargs):
         data=None,
     ) -> CreateDocumentRelationship:
         try:
-            # Decode global IDs
-            source_doc_pk = from_global_id(source_document_id)[1]
-            target_doc_pk = from_global_id(target_document_id)[1]
-            corpus_pk = from_global_id(corpus_id)[1]
-
-            # Validate relationship_type (use model constant)
-            valid_types = [
-                choice[0] for choice in DocumentRelationship.RELATIONSHIP_TYPE_CHOICES
-            ]
-            if relationship_type not in valid_types:
-                return CreateDocumentRelationship(
-                    ok=False,
-                    document_relationship=None,
-                    message=f"Invalid relationship_type. Must be one of: {valid_types}",
-                )
-
-            # Validate that RELATIONSHIP type has annotation_label
-            if relationship_type == "RELATIONSHIP" and not annotation_label_id:
-                return CreateDocumentRelationship(
-                    ok=False,
-                    document_relationship=None,
-                    message="annotation_label_id is required for RELATIONSHIP type",
-                )
-
-            # Fetch corpus + check CREATE permission. ``get_or_none``
-            # collapses missing-pk and inaccessible-pk into the same response
-            # per the Phase D IDOR contract.
-            corpus = BaseService.get_or_none(
-                Corpus, corpus_pk, info.context.user, PermissionTypes.CREATE
-            )
-            if corpus is None:
-                return CreateDocumentRelationship(
-                    ok=False,
-                    document_relationship=None,
-                    message="Corpus not found",
-                )
-
-            # Source document — same unified pattern.
-            source_doc = BaseService.get_or_none(
-                Document, source_doc_pk, info.context.user, PermissionTypes.CREATE
-            )
-            if source_doc is None:
-                return CreateDocumentRelationship(
-                    ok=False,
-                    document_relationship=None,
-                    message="Source document not found",
-                )
-
-            # Target document — same unified pattern.
-            target_doc = BaseService.get_or_none(
-                Document, target_doc_pk, info.context.user, PermissionTypes.CREATE
-            )
-            if target_doc is None:
-                return CreateDocumentRelationship(
-                    ok=False,
-                    document_relationship=None,
-                    message="Target document not found",
-                )
-
-            # Validate both docs are in the corpus via DocumentPath
-            # Use distinct document IDs to handle cases where a document
-            # has multiple paths in the corpus (e.g., different folders)
-            from opencontractserver.documents.models import DocumentPath
-
-            docs_in_corpus = set(
-                DocumentPath.objects.live(
-                    corpus_id=corpus_pk, document_id__in=[source_doc_pk, target_doc_pk]
-                ).values_list("document_id", flat=True)
-            )
-
-            if len(docs_in_corpus) != 2:
-                return CreateDocumentRelationship(
-                    ok=False,
-                    document_relationship=None,
-                    message="Both documents must be in the same corpus",
-                )
-
-            # Handle optional annotation_label
-            annotation_label_pk = None
-            if annotation_label_id:
-                annotation_label_pk = from_global_id(annotation_label_id)[1]
-                if not can_use_label(info.context.user, corpus, annotation_label_pk):
-                    return CreateDocumentRelationship(
-                        ok=False,
-                        document_relationship=None,
-                        message="Annotation label not found",
-                    )
-
-            # Create the document relationship
-            #
-            # PERMISSION MODEL: DocumentRelationship uses inherited permissions
-            # (not object permissions). Access is determined by:
-            #   Effective Permission = MIN(source_doc_perm, target_doc_perm, corpus_perm)
-            # See: docs/permissioning/consolidated_permissioning_guide.md
-            #
-            doc_relationship = DocumentRelationship.objects.create(
-                creator=info.context.user,
-                source_document_id=source_doc_pk,
-                target_document_id=target_doc_pk,
+            relationship, error = DocumentRelationshipService.create(
+                info.context.user,
+                source_pk=from_global_id(source_document_id)[1],
+                target_pk=from_global_id(target_document_id)[1],
+                corpus_pk=from_global_id(corpus_id)[1],
                 relationship_type=relationship_type,
-                annotation_label_id=annotation_label_pk,
-                corpus_id=corpus_pk,
-                data=DocumentRelationshipService.edited_data(data) or {},
+                label_pk=_pk(annotation_label_id),
+                data=data,
             )
-
             return CreateDocumentRelationship(
-                ok=True,
-                document_relationship=doc_relationship,
-                message="Document relationship created successfully",
+                ok=not error,
+                document_relationship=relationship,
+                message=error or "Document relationship created successfully",
             )
 
         except Exception as e:
@@ -329,142 +231,19 @@ def _mutate_UpdateDocumentRelationship(payload_cls, root, info, **kwargs):
         data=None,
     ) -> UpdateDocumentRelationship:
         try:
-            # Decode global ID
-            doc_rel_pk = from_global_id(document_relationship_id)[1]
-
-            # Use service for IDOR-safe fetch with visibility check
-            doc_relationship = DocumentRelationshipService.get_relationship_by_id(
-                user=info.context.user,
-                relationship_id=int(doc_rel_pk),
-                action=PermissionTypes.UPDATE,
-            )
-
-            # IDOR protection: same message for not found or not accessible
-            if doc_relationship is None:
-                return UpdateDocumentRelationship(
-                    ok=False,
-                    document_relationship=None,
-                    message="Document relationship not found",
-                )
-
-            # Check UPDATE permission (inherited from source_doc + target_doc + corpus)
-            if not DocumentRelationshipService.user_has_permission(
+            # An empty ID takes the label off. One that is left out changes nothing.
+            given = {"label_pk": annotation_label_id, "corpus_pk": corpus_id}
+            relationship, error = DocumentRelationshipService.update(
                 info.context.user,
-                doc_relationship,
-                "UPDATE",
-            ):
-                return UpdateDocumentRelationship(
-                    ok=False,
-                    document_relationship=None,
-                    message="You don't have permission to update this document relationship",
-                )
-
-            # Validate relationship_type if provided (use model constant)
-            valid_types = [
-                choice[0] for choice in DocumentRelationship.RELATIONSHIP_TYPE_CHOICES
-            ]
-            if relationship_type is not None:
-                if relationship_type not in valid_types:
-                    return UpdateDocumentRelationship(
-                        ok=False,
-                        document_relationship=None,
-                        message=f"Invalid relationship_type. Must be one of: {valid_types}",
-                    )
-                doc_relationship.relationship_type = relationship_type
-
-            # Handle annotation_label update
-            if annotation_label_id is not None:
-                if annotation_label_id == "":
-                    # Explicitly clearing the annotation label
-                    doc_relationship.annotation_label_id = None
-                else:
-                    doc_relationship.annotation_label_id = from_global_id(
-                        annotation_label_id
-                    )[1]
-
-            # Explicit validation: RELATIONSHIP type requires annotation_label
-            # (Check before full_clean for clearer error message)
-            final_type = relationship_type or doc_relationship.relationship_type
-            final_label = (
-                doc_relationship.annotation_label_id
-                if annotation_label_id != ""
-                else None
+                int(from_global_id(document_relationship_id)[1]),
+                relationship_type=relationship_type,
+                data=data,
+                **{name: _pk(each) for name, each in given.items() if each is not None},
             )
-            if final_type == "RELATIONSHIP" and not final_label:
-                return UpdateDocumentRelationship(
-                    ok=False,
-                    document_relationship=None,
-                    message="annotation_label_id is required for RELATIONSHIP type",
-                )
-
-            # Handle corpus update
-            if corpus_id is not None:
-                if corpus_id == "":
-                    return UpdateDocumentRelationship(
-                        ok=False,
-                        document_relationship=None,
-                        message="Corpus is required for document relationships",
-                    )
-                else:
-                    corpus_pk = from_global_id(corpus_id)[1]
-                    # IDOR-safe: same message for not found or no permission.
-                    corpus = BaseService.get_or_none(
-                        Corpus, corpus_pk, info.context.user, PermissionTypes.UPDATE
-                    )
-                    if corpus is None:
-                        return UpdateDocumentRelationship(
-                            ok=False,
-                            document_relationship=None,
-                            message="Corpus not found",
-                        )
-
-                    # Validate both documents are in the new corpus.
-                    # Routes through the canonical service so corpus READ is
-                    # enforced against the requesting user.
-                    docs_in_corpus = (
-                        CorpusDocumentService.get_corpus_documents(
-                            user=info.context.user, corpus=corpus
-                        )
-                        .filter(
-                            id__in=[
-                                doc_relationship.source_document_id,
-                                doc_relationship.target_document_id,
-                            ]
-                        )
-                        .count()
-                    )
-                    if docs_in_corpus != 2:
-                        return UpdateDocumentRelationship(
-                            ok=False,
-                            document_relationship=None,
-                            message="Both documents must be in the specified corpus",
-                        )
-                    doc_relationship.corpus = corpus
-
-            # A move may invalidate an existing corpus-supplied label.
-            if final_label and not can_use_label(
-                info.context.user, doc_relationship.corpus, final_label
-            ):
-                return UpdateDocumentRelationship(
-                    ok=False,
-                    document_relationship=None,
-                    message="Annotation label not found",
-                )
-
-            # Handle data update
-            if data is not None:
-                doc_relationship.data = DocumentRelationshipService.edited_data(
-                    data, doc_relationship
-                )
-
-            # Validate before saving
-            doc_relationship.full_clean()
-            doc_relationship.save()
-
             return UpdateDocumentRelationship(
-                ok=True,
-                document_relationship=doc_relationship,
-                message="Document relationship updated successfully",
+                ok=not error,
+                document_relationship=relationship,
+                message=error or "Document relationship updated successfully",
             )
 
         except Exception as e:
@@ -532,37 +311,12 @@ def _mutate_DeleteDocumentRelationship(payload_cls, root, info, **kwargs):
     @login_required
     def mutate(root, info, document_relationship_id) -> DeleteDocumentRelationship:
         try:
-            # Decode global ID
-            doc_rel_pk = from_global_id(document_relationship_id)[1]
-
-            # Use service for IDOR-safe fetch with visibility check
-            doc_relationship = DocumentRelationshipService.get_relationship_by_id(
-                user=info.context.user,
-                relationship_id=int(doc_rel_pk),
-                action=PermissionTypes.DELETE,
+            result = DocumentRelationshipService.delete(
+                info.context.user, int(from_global_id(document_relationship_id)[1])
             )
-
-            # IDOR protection: same message for not found or not accessible
-            if doc_relationship is None:
-                return DeleteDocumentRelationship(
-                    ok=False, message="Document relationship not found"
-                )
-
-            # Check DELETE permission (inherited from source_doc + target_doc + corpus)
-            if not DocumentRelationshipService.user_has_permission(
-                info.context.user,
-                doc_relationship,
-                "DELETE",
-            ):
-                return DeleteDocumentRelationship(
-                    ok=False,
-                    message="You don't have permission to delete this document relationship",
-                )
-
-            doc_relationship.delete()
-
             return DeleteDocumentRelationship(
-                ok=True, message="Document relationship deleted successfully"
+                ok=result.ok,
+                message=result.error or "Document relationship deleted successfully",
             )
 
         except Exception as e:
@@ -599,55 +353,16 @@ def _mutate_DeleteDocumentRelationships(payload_cls, root, info, **kwargs):
     # Decorator applied to an inner function — see _mutate_CreateDocumentRelationship.
     @login_required
     def mutate(root, info, document_relationship_ids) -> DeleteDocumentRelationships:
-        user = info.context.user
-
         try:
-            # Decode all IDs first
-            relationship_pks = [
-                int(from_global_id(gid)[1]) for gid in document_relationship_ids
-            ]
-
-            # Fetch all relationships in a single query (fixes N+1)
-            visible_relationships = (
-                DocumentRelationshipService.get_visible_relationships(user=user).filter(
-                    id__in=relationship_pks
-                )
+            count, error = DocumentRelationshipService.delete_all(
+                info.context.user,
+                [int(from_global_id(gid)[1]) for gid in document_relationship_ids],
             )
-
-            # Build a dict for O(1) lookup
-            relationship_map = {rel.id: rel for rel in visible_relationships}
-
-            # Check all relationships are visible (IDOR protection)
-            if hidden := {*relationship_pks} - relationship_map.keys():
-                went_without(user, DocumentRelationship, hidden)
-                return DeleteDocumentRelationships(
-                    ok=False,
-                    message="Document relationship not found",
-                    deleted_count=0,
-                )
-
-            # Check DELETE permission for each relationship
-            # (inherited from source_doc + target_doc + corpus)
-            for pk, doc_relationship in relationship_map.items():
-                if not DocumentRelationshipService.user_has_permission(
-                    user,
-                    doc_relationship,
-                    "DELETE",
-                ):
-                    return DeleteDocumentRelationships(
-                        ok=False,
-                        message="Document relationship not found",
-                        deleted_count=0,
-                    )
-
-            # Delete all at once
-            deleted_count = len(relationship_pks)
-            DocumentRelationship.objects.filter(id__in=relationship_pks).delete()
-
             return DeleteDocumentRelationships(
-                ok=True,
-                message=f"Successfully deleted {deleted_count} document relationship(s)",
-                deleted_count=deleted_count,
+                ok=not error,
+                message=error
+                or f"Successfully deleted {count} document relationship(s)",
+                deleted_count=count or 0,
             )
 
         except Exception as e:

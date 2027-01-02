@@ -24,26 +24,17 @@ BY_CREATOR = "Corpus by creator"
 _GRAPHQL = "config/graphql"
 _AGENT_SOCKET = "config/websocket/consumers/unified_agent_conversation.py"
 CHECKED_AFTER_LOOKUP = {
-    f"{_GRAPHQL}/badge_mutations.py::_mutate_RevokeBadgeMutation": ["UserBadge by id"],
     f"{_GRAPHQL}/conversation_queries.py::_resolve_Query_moderation_metrics": [
         "Corpus by id"
     ],
     f"{_GRAPHQL}/corpus_mutations.py::_mutate_CreateCorpusMutation": ["Corpus by id"],
-    f"{_GRAPHQL}/extract_mutations.py::_mutate_SetMetadataValue": ["Document by id"],
-    f"{_GRAPHQL}/extract_mutations.py::_mutate_DeleteMetadataValue": ["Document by id"],
     f"{_GRAPHQL}/serializers.py::create": ["Annotation by id"],
     f"{_AGENT_SOCKET}::_corpus_default_agent": ["Corpus by id"],
     f"{_AGENT_SOCKET}::_async_set_conversation_title": ["Conversation by id"],
     "opencontractserver/analyzer/views.py::post": ["Analysis by id"],
     "opencontractserver/documents/readiness_views.py::_context": ["Document by id"],
     "opencontractserver/mcp/formatters.py::format_search_block": ["Document by id"],
-    # The ids were checked just before: a check of each relationship, the documents
-    # left by ``filter_documents_in_scope``, the results of a search.
-    f"{_GRAPHQL}/document_relationship_mutations.py"
-    "::_mutate_DeleteDocumentRelationships": ["DocumentRelationship by id"],
-    f"{_GRAPHQL}/extract_mutations.py::_mutate_AddDocumentsToExtract": [
-        "Document by id"
-    ],
+    # The ids were checked just before: the results of a search.
     f"{_GRAPHQL}/search_queries.py::_resolve_Query_semantic_search": [
         "Annotation by id"
     ],
@@ -150,8 +141,12 @@ _PIPELINE = "opencontractserver/pipeline"
 _COMMANDS = "opencontractserver/corpuses/management/commands"
 _POLICIES = "opencontractserver/shared/services/authorization"
 CHECKED_BY_THE_SERVICE = {
-    # Checked by the lines before it.
+    # Checked by the lines before it, or after it.
     f"{_CORPUSES}/lifecycle.py::restore_document": ["Document by id"],
+    "opencontractserver/badges/services/badge_service.py::revoke": ["UserBadge by id"],
+    f"{_CORPUSES}/corpus_category_service.py::_category_to_change": [
+        "CorpusCategory by id"
+    ],
     f"{_DOCUMENTS}/services/summaries.py::revise": ["Corpus by id", "Document by id"],
     f"{_ENRICHMENT}/authority_frontier_service.py::delete_rows": [
         "AuthorityFrontier by id"
@@ -168,6 +163,9 @@ CHECKED_BY_THE_SERVICE = {
     f"{_ENRICHMENT}/authority_namespace_service.py::update": [
         "AuthorityNamespace by id"
     ],
+    "opencontractserver/extracts/services/metadata.py::set_document_value": [
+        "Document by id"
+    ],
     "opencontractserver/extracts/services/metadata.py::get_document_metadata": [
         "Corpus by id"
     ],
@@ -175,6 +173,10 @@ CHECKED_BY_THE_SERVICE = {
         "Corpus by id"
     ],
     f"{_WORKERS}/worker_account_service.py::set_active": ["WorkerAccount by id"],
+    # Narrowed by ``filter_documents_in_scope``.
+    "opencontractserver/extracts/services/extract_service.py::add_documents": [
+        "Document by id"
+    ],
     # Checked by the lines after it, by a rule that needs the row.
     "opencontractserver/analyzer/services/analysis_lifecycle_service.py"
     "::start_document_analysis": ["Analyzer by id"],
@@ -209,6 +211,9 @@ CHECKED_BY_THE_SERVICE = {
         "DocumentPath by id"
     ],
     f"{_DOCUMENTS}/document_service.py::delete_documents": ["Document by id"],
+    f"{_DOCUMENTS}/services/relationships.py::delete_all": [
+        "DocumentRelationship by id"
+    ],
     f"{_DOCUMENTS}/versioning.py::permanently_delete_document": ["DocumentPath by id"],
     f"{_ENRICHMENT}/authority_namespace_service.py::detail": ["CorpusReference by id"],
     f"{_ENRICHMENT}/crawl_authorities_service.py::crawl": ["Analysis by id"],

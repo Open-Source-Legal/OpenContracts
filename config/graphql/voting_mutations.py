@@ -38,22 +38,11 @@ from config.graphql.core.relay import (
     register_type,
 )
 from config.graphql.ratelimits import graphql_ratelimit
-from opencontractserver.conversations.models import (
-    ChatMessage,
-    Conversation,
-    ConversationVote,
-    MessageVote,
-)
-from opencontractserver.corpuses.models import Corpus
+from opencontractserver.conversations.services import DiscussionVoteService
+from opencontractserver.conversations.services.votes import Vote
 from opencontractserver.corpuses.services import CorpusVoteService
-from opencontractserver.shared.services.authorization.roles import is_creator
-from opencontractserver.shared.services.base import BaseService
-from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.auth import is_authenticated_user
 from opencontractserver.utils.ids import from_global_id
-from opencontractserver.utils.permissioning import (
-    set_permissions_for_obj_to_user,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -128,6 +117,17 @@ def _ensure_session_key(info) -> str | None:
             logger.exception("Failed to persist session for anonymous vote")
             return None
     return session.session_key
+
+
+def _what_happened(vote: Vote) -> str:
+    """What the answer says about a vote on a message or thread."""
+    if vote.now is None:
+        return "Vote removed successfully" if vote.before else "No vote found to remove"
+    if vote.before is None:
+        return f"Vote ({vote.now}) added successfully"
+    if vote.before == vote.now:
+        return f"Vote already set to {vote.now}"
+    return f"Vote updated to {vote.now}"
 
 
 @strawberry.type(
@@ -240,60 +240,14 @@ def _mutate_VoteMessageMutation(payload_cls, root, info, message_id, vote_type):
         message_text = ""
 
         try:
-            user = info.context.user
-
-            # Validate vote_type
-            vote_type_lower = vote_type.lower()
-            if vote_type_lower not in ["upvote", "downvote"]:
-                return VoteMessageMutation(
-                    ok=False,
-                    message="Invalid vote_type. Must be 'upvote' or 'downvote'",
-                    obj=None,
-                )
-
-            # IDOR-safe fetch via the service layer.
-            message_pk = from_global_id(message_id)[1]
-            chat_message = BaseService.get_or_none(ChatMessage, message_pk, user)
-            if chat_message is None:
-                return VoteMessageMutation(
-                    ok=False, message="Message not found", obj=None
-                )
-
-            # Prevent users from voting on their own messages
-            if is_creator(user, chat_message):
-                return VoteMessageMutation(
-                    ok=False, message="You cannot vote on your own messages", obj=None
-                )
-
-            # Check if vote already exists
-            existing_vote = MessageVote.objects.filter(
-                message=chat_message, creator=user
-            ).first()
-
-            if existing_vote:
-                # Update existing vote if vote type changed
-                if existing_vote.vote_type != vote_type_lower:
-                    existing_vote.vote_type = vote_type_lower
-                    existing_vote.save(update_fields=["vote_type"])
-                    message_text = f"Vote updated to {vote_type_lower}"
-                else:
-                    message_text = f"Vote already set to {vote_type_lower}"
-            else:
-                # Create new vote
-                existing_vote = MessageVote.objects.create(
-                    message=chat_message, vote_type=vote_type_lower, creator=user
-                )
-                # Set permissions for the creator
-                set_permissions_for_obj_to_user(
-                    user,
-                    existing_vote,
-                    [PermissionTypes.CRUD],
-                    is_new=True,
-                )
-                message_text = f"Vote ({vote_type_lower}) added successfully"
-
+            result = DiscussionVoteService.vote_on_message(
+                info.context.user, from_global_id(message_id)[1], vote_type
+            )
+            if result.value is None:
+                return VoteMessageMutation(ok=False, message=result.error, obj=None)
+            obj = result.value.subject
+            message_text = _what_happened(result.value)
             ok = True
-            obj = chat_message
 
         except Exception as e:
             logger.error(f"Error voting on message: {e}", exc_info=True)
@@ -338,29 +292,14 @@ def _mutate_RemoveVoteMutation(payload_cls, root, info, message_id):
         message_text = ""
 
         try:
-            user = info.context.user
-
-            # IDOR-safe fetch via the service layer.
-            message_pk = from_global_id(message_id)[1]
-            chat_message = BaseService.get_or_none(ChatMessage, message_pk, user)
-            if chat_message is None:
-                return RemoveVoteMutation(
-                    ok=False, message="Message not found", obj=None
-                )
-
-            # Check if vote exists
-            existing_vote = MessageVote.objects.filter(
-                message=chat_message, creator=user
-            ).first()
-
-            if existing_vote:
-                existing_vote.delete()
-                message_text = "Vote removed successfully"
-            else:
-                message_text = "No vote found to remove"
-
+            result = DiscussionVoteService.take_back_from_message(
+                info.context.user, from_global_id(message_id)[1]
+            )
+            if result.value is None:
+                return RemoveVoteMutation(ok=False, message=result.error, obj=None)
+            obj = result.value.subject
+            message_text = _what_happened(result.value)
             ok = True
-            obj = chat_message
 
         except Exception as e:
             logger.error(f"Error removing vote: {e}", exc_info=True)
@@ -401,64 +340,16 @@ def _mutate_VoteConversationMutation(
         message_text = ""
 
         try:
-            user = info.context.user
-
-            # Validate vote_type
-            vote_type_lower = vote_type.lower()
-            if vote_type_lower not in ["upvote", "downvote"]:
+            result = DiscussionVoteService.vote_on_thread(
+                info.context.user, from_global_id(conversation_id)[1], vote_type
+            )
+            if result.value is None:
                 return VoteConversationMutation(
-                    ok=False,
-                    message="Invalid vote_type. Must be 'upvote' or 'downvote'",
-                    obj=None,
+                    ok=False, message=result.error, obj=None
                 )
-
-            # IDOR-safe fetch via the service layer.
-            conversation_pk = from_global_id(conversation_id)[1]
-            conversation = BaseService.get_or_none(Conversation, conversation_pk, user)
-            if conversation is None:
-                return VoteConversationMutation(
-                    ok=False,
-                    message="Conversation not found or you do not have permission to access it",
-                    obj=None,
-                )
-
-            # Prevent users from voting on their own threads
-            if is_creator(user, conversation):
-                return VoteConversationMutation(
-                    ok=False,
-                    message="You cannot vote on your own threads",
-                    obj=None,
-                )
-
-            # Check if vote already exists
-            existing_vote = ConversationVote.objects.filter(
-                conversation=conversation, creator=user
-            ).first()
-
-            if existing_vote:
-                # Update existing vote if vote type changed
-                if existing_vote.vote_type != vote_type_lower:
-                    existing_vote.vote_type = vote_type_lower
-                    existing_vote.save(update_fields=["vote_type"])
-                    message_text = f"Vote updated to {vote_type_lower}"
-                else:
-                    message_text = f"Vote already set to {vote_type_lower}"
-            else:
-                # Create new vote
-                existing_vote = ConversationVote.objects.create(
-                    conversation=conversation, vote_type=vote_type_lower, creator=user
-                )
-                # Set permissions for the creator
-                set_permissions_for_obj_to_user(
-                    user,
-                    existing_vote,
-                    [PermissionTypes.CRUD],
-                    is_new=True,
-                )
-                message_text = f"Vote ({vote_type_lower}) added successfully"
-
+            obj = result.value.subject
+            message_text = _what_happened(result.value)
             ok = True
-            obj = conversation
 
         except Exception as e:
             logger.error(f"Error voting on conversation: {e}", exc_info=True)
@@ -506,31 +397,16 @@ def _mutate_RemoveConversationVoteMutation(payload_cls, root, info, conversation
         message_text = ""
 
         try:
-            user = info.context.user
-
-            # IDOR-safe fetch via the service layer.
-            conversation_pk = from_global_id(conversation_id)[1]
-            conversation = BaseService.get_or_none(Conversation, conversation_pk, user)
-            if conversation is None:
+            result = DiscussionVoteService.take_back_from_thread(
+                info.context.user, from_global_id(conversation_id)[1]
+            )
+            if result.value is None:
                 return RemoveConversationVoteMutation(
-                    ok=False,
-                    message="Conversation not found or you do not have permission to access it",
-                    obj=None,
+                    ok=False, message=result.error, obj=None
                 )
-
-            # Check if vote exists
-            existing_vote = ConversationVote.objects.filter(
-                conversation=conversation, creator=user
-            ).first()
-
-            if existing_vote:
-                existing_vote.delete()
-                message_text = "Vote removed successfully"
-            else:
-                message_text = "No vote found to remove"
-
+            obj = result.value.subject
+            message_text = _what_happened(result.value)
             ok = True
-            obj = conversation
 
         except Exception as e:
             logger.error(f"Error removing conversation vote: {e}", exc_info=True)
@@ -573,43 +449,19 @@ def _mutate_VoteCorpusMutation(payload_cls, root, info, corpus_id, vote_type):
         except AttributeError:
             user = None
 
-        try:
-            corpus_pk = from_global_id(corpus_id)[1]
-        except Exception:
-            return VoteCorpusMutation(
-                ok=False,
-                message="Corpus not found or you do not have permission to vote on it",
-                obj=None,
-            )
-
         is_authenticated = is_authenticated_user(user)
         session_key = None if is_authenticated else _ensure_session_key(info)
 
-        result = CorpusVoteService.cast_vote(
+        result = CorpusVoteService.vote(
             user,
-            corpus_pk,
+            from_global_id(corpus_id)[1],
             vote_type,
             session_key=session_key,
             ip_address=_client_ip(info),
         )
-        if not result.ok:
-            return VoteCorpusMutation(ok=False, message=result.error, obj=None)
-        if result.value is None:
-            # Defensive: success without a value would be a service bug; surface
-            # it as a generic failure rather than crashing on .corpus_id below.
-            logger.error("CorpusVoteService.cast_vote returned ok=True without value")
-            return VoteCorpusMutation(
-                ok=False,
-                message="Vote recorded but corpus could not be refreshed",
-                obj=None,
-            )
-
-        # Refresh the corpus row through the service so the response carries
-        # the post-signal denormalized counts (signal runs in the same
-        # transaction as the vote insert/update). Routing through the
-        # service keeps us inside the CLAUDE.md rule 7 contract.
-        corpus = BaseService.get_or_none(Corpus, result.value.corpus_id, user)
-        return VoteCorpusMutation(ok=True, message="Vote recorded", obj=corpus)
+        return VoteCorpusMutation(
+            ok=result.ok, message=result.error or "Vote recorded", obj=result.value
+        )
 
     return mutate(root, info, corpus_id, vote_type)
 
@@ -648,15 +500,6 @@ def _mutate_RemoveCorpusVoteMutation(payload_cls, root, info, corpus_id):
         except AttributeError:
             user = None
 
-        try:
-            corpus_pk = from_global_id(corpus_id)[1]
-        except Exception:
-            return RemoveCorpusVoteMutation(
-                ok=False,
-                message="Corpus not found or you do not have permission to vote on it",
-                obj=None,
-            )
-
         # On removal we don't want to spuriously create a session for a
         # caller who never voted in the first place — read whatever's on
         # the request without writing.
@@ -666,20 +509,13 @@ def _mutate_RemoveCorpusVoteMutation(payload_cls, root, info, corpus_id):
             session = getattr(info.context, "session", None)
             session_key = getattr(session, "session_key", None) if session else None
 
-        result = CorpusVoteService.remove_vote(
-            user,
-            corpus_pk,
-            session_key=session_key,
+        result = CorpusVoteService.take_back(
+            user, from_global_id(corpus_id)[1], session_key=session_key
         )
-        if not result.ok:
+        if result.value is None:
             return RemoveCorpusVoteMutation(ok=False, message=result.error, obj=None)
-
-        # Route through the service layer (CLAUDE.md rule 7) so we don't
-        # hand-roll an ORM call here. The service already gated READ, so
-        # ``get_or_none`` returns ``None`` only in pathological cases where
-        # something else revoked access between the two calls.
-        corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
-        message = "Vote removed" if result.value else "No vote to remove"
+        corpus, had_voted = result.value
+        message = "Vote removed" if had_voted else "No vote to remove"
         return RemoveCorpusVoteMutation(ok=True, message=message, obj=corpus)
 
     return mutate(root, info, corpus_id)

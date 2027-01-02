@@ -75,7 +75,7 @@ class WorkerAccountService(BaseService):
 
         return qs
 
-    _SUPERUSER_ONLY_MSG = "Superuser privileges required."
+    SUPERUSER_ONLY = "Superuser privileges required."
 
     @classmethod
     def create_worker_account(
@@ -98,7 +98,7 @@ class WorkerAccountService(BaseService):
         from opencontractserver.worker_uploads.models import WorkerAccount
 
         if not administers(user, WorkerAccount, PermissionTypes.CREATE):
-            return ServiceResult.failure(cls._SUPERUSER_ONLY_MSG)
+            return ServiceResult.failure(cls.SUPERUSER_ONLY)
 
         try:
             account = WorkerAccount.create_with_user(
@@ -134,7 +134,7 @@ class WorkerAccountService(BaseService):
 
         update = PermissionTypes.UPDATE
         if not administers(user, WorkerAccount, update, pk=worker_account_id):
-            return ServiceResult.failure(cls._SUPERUSER_ONLY_MSG)
+            return ServiceResult.failure(cls.SUPERUSER_ONLY)
 
         # Locked, so that the entry in the audit trail (``signals.py``) compares with what
         # somebody else has just saved.

@@ -1,7 +1,12 @@
-"""Annotation relationship queries using the shared parent and source policies."""
+"""Relationships between annotations: queries using the shared parent and source policies,
+and changing them.
+"""
 
-from typing import Optional
+import logging
+from collections.abc import Iterable
+from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
+from django.db import transaction
 from django.db.models import (
     Count,
     Exists,
@@ -19,13 +24,33 @@ from opencontractserver.shared.services.authorization.annotations import (
     corpus_rows,
     document_rows,
     rows_in_corpus,
+    valid_endpoints,
 )
 from opencontractserver.shared.services.authorization.corpuses import (
     documents_open_in,
 )
+from opencontractserver.shared.services.authorization.labels import can_use_label
 from opencontractserver.shared.services.authorization.sources import (
     extract_annotation_ids,
 )
+from opencontractserver.shared.services.conventions import ServiceResult
+from opencontractserver.types.enums import PermissionTypes
+
+if TYPE_CHECKING:
+    from opencontractserver.annotations.models import Relationship
+
+logger = logging.getLogger(__name__)
+
+
+class RelationshipEdit(NamedTuple):
+    """What a relationship is to be. Its document and corpus are those that it has."""
+
+    pk: int
+    label_pk: int
+    corpus_pk: int
+    document_pk: int
+    source_pks: list[int]
+    target_pks: list[int]
 
 
 def _links(field: str, annotations: QuerySet) -> Q:
@@ -46,7 +71,168 @@ class RelationshipService(BaseService):
     - Uses same document+corpus permission model as annotations
     - Active membership can supply READ within a readable corpus.
     - Inherited READ never supplies an independent write grant.
+
+    The ends of a relationship are annotations on its document (``valid_endpoints``).
     """
+
+    NOT_FOUND = "Relationship not found or you do not have permission to access it"
+    PLACE_NOT_FOUND = (
+        "Relationship target(s) not found or you do not have permission "
+        "to create a relationship here."
+    )
+    NOT_CREATED = "Error creating relationship."
+
+    @classmethod
+    def create(
+        cls,
+        user: Any,
+        *,
+        corpus_pk: int,
+        document_pk: int,
+        label_pk: int,
+        source_pks: list[int],
+        target_pks: list[int],
+    ) -> "ServiceResult[Relationship]":
+        """Link annotations. It takes what adding one takes (``place_for``)."""
+        from opencontractserver.annotations.models import Relationship
+
+        place = AnnotationService.place_for(
+            user, corpus_pk, document_pk, label_pk=label_pk
+        )
+        if place is None or not valid_endpoints(user, *place, source_pks + target_pks):
+            return ServiceResult.failure(cls.PLACE_NOT_FOUND)
+        try:
+            with transaction.atomic():
+                relationship = Relationship.objects.create(
+                    creator=user,
+                    relationship_label_id=label_pk,
+                    corpus_id=corpus_pk,
+                    document_id=document_pk,
+                )
+                relationship.target_annotations.set(target_pks)
+                relationship.source_annotations.set(source_pks)
+        except Exception:
+            # What the database says about it is for the log only.
+            logger.exception("Error creating relationship")
+            return ServiceResult.failure(cls.NOT_CREATED)
+        return ServiceResult.success(relationship)
+
+    @classmethod
+    def change_ends(
+        cls,
+        user: Any,
+        relationship_pk: Any,
+        *,
+        add_sources: Iterable[Any] = (),
+        add_targets: Iterable[Any] = (),
+        remove_sources: Iterable[Any] = (),
+        remove_targets: Iterable[Any] = (),
+    ) -> "ServiceResult[Relationship]":
+        """Add annotations to either end and take others away, by their IDs.
+
+        Raises ``ValueError`` for an ID that is no number.
+        """
+        from opencontractserver.annotations.models import Relationship
+
+        relationship = cls.get_or_none(
+            Relationship, relationship_pk, user, PermissionTypes.UPDATE
+        )
+        if relationship is None:
+            return ServiceResult.failure(cls.NOT_FOUND)
+        new_sources, new_targets, old_sources, old_targets = (
+            {int(pk) for pk in pks}
+            for pks in (add_sources, add_targets, remove_sources, remove_targets)
+        )
+        if not valid_endpoints(
+            user,
+            relationship.document,
+            relationship.corpus,
+            new_sources | new_targets | old_sources | old_targets,
+        ):
+            return ServiceResult.failure(cls.NOT_FOUND)
+        with transaction.atomic():
+            relationship.source_annotations.add(*new_sources)
+            relationship.target_annotations.add(*new_targets)
+            relationship.source_annotations.remove(*old_sources)
+            relationship.target_annotations.remove(*old_targets)
+            relationship.save()
+        return ServiceResult.success(relationship)
+
+    @classmethod
+    def edit_all(
+        cls, user: Any, edits: Iterable[RelationshipEdit | None]
+    ) -> ServiceResult[None]:
+        """Carry out all of ``edits``, or none of them. ``None`` is one that names nothing.
+
+        A relationship stays on its document and in its corpus.
+        """
+        found = []
+        for edit in edits:
+            if edit is None or (relationship := cls._editable(user, edit)) is None:
+                return ServiceResult.failure(cls.NOT_FOUND)
+            found.append((relationship, edit))
+        with transaction.atomic():
+            for relationship, edit in found:
+                relationship.relationship_label_id = edit.label_pk
+                relationship.save()
+                relationship.target_annotations.set(edit.target_pks)
+                relationship.source_annotations.set(edit.source_pks)
+        return ServiceResult.success(None)
+
+    @classmethod
+    def _editable(cls, user: Any, edit: RelationshipEdit) -> "Relationship | None":
+        """The relationship, if ``user`` may make this of it."""
+        from opencontractserver.annotations.models import Relationship
+
+        relationship = cls.get_or_none(Relationship, edit.pk, user)
+        if (
+            relationship is None
+            or relationship.document_id != edit.document_pk
+            or relationship.corpus_id != edit.corpus_pk
+            or cls.require_permission(relationship, user, PermissionTypes.UPDATE)
+            or (
+                edit.label_pk != relationship.relationship_label_id
+                and not can_use_label(user, relationship.corpus, edit.label_pk)
+            )
+            or not valid_endpoints(
+                user,
+                relationship.document,
+                relationship.corpus,
+                edit.source_pks + edit.target_pks,
+            )
+        ):
+            return None
+        return relationship
+
+    @classmethod
+    def delete(cls, user: Any, relationship_pk: Any) -> ServiceResult[None]:
+        """Delete a relationship, unless it has to stay. Its ends remain."""
+        from opencontractserver.annotations.models import Relationship
+
+        relationship = cls.get_or_none(
+            Relationship, relationship_pk, user, PermissionTypes.DELETE
+        )
+        if relationship is None:
+            return ServiceResult.failure(cls.NOT_FOUND)
+        if kept := cls.require_deletable(relationship, user):
+            return ServiceResult.failure(kept)
+        relationship.delete()
+        return ServiceResult.success(None)
+
+    @classmethod
+    def delete_all(cls, user: Any, relationship_pks: list[Any]) -> ServiceResult[None]:
+        """``delete`` for all of them, or none."""
+        from opencontractserver.annotations.models import Relationship
+
+        relationships = cls.get_all_or_none(
+            Relationship, relationship_pks, user, PermissionTypes.DELETE
+        )
+        if relationships is None:
+            return ServiceResult.failure(cls.NOT_FOUND)
+        if kept := cls.require_all_deletable(relationships, user):
+            return ServiceResult.failure(kept)
+        relationships.delete()
+        return ServiceResult.success(None)
 
     @classmethod
     def get_document_relationships(
