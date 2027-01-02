@@ -5,7 +5,8 @@ Covers:
 1. ``CorpusVoteService`` — auth + anonymous voting, self-vote block, dedup,
    vote-type switching, idempotent removal, READ permission gate.
 2. ``CorpusVote`` model — partial UNIQUE constraints (auth + anon branches).
-3. Denormalized count maintenance on ``Corpus`` via signal handlers.
+3. Denormalized count maintenance on ``Corpus`` via signal handlers, also for
+   votes at the same time.
 4. ``GraphQL`` voteCorpus / removeCorpusVote mutations end-to-end through
    graphene's schema (covers the session-key bootstrap path that lives in
    ``voting_mutations.py``).
@@ -20,10 +21,11 @@ from __future__ import annotations
 
 import json
 from typing import TYPE_CHECKING, Any
+from unittest import skipUnless
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.test import RequestFactory, TestCase, TransactionTestCase
 
 from config.graphql.corpus_types import _resolve_CorpusType_my_vote
@@ -35,6 +37,7 @@ from opencontractserver.corpuses.models import (
     CorpusVoteType,
 )
 from opencontractserver.corpuses.services import CorpusVoteService
+from opencontractserver.tests.helpers import run_while_uncommitted
 
 if TYPE_CHECKING:
     from opencontractserver.users.models import User as UserType
@@ -337,6 +340,30 @@ class CorpusVoteCountDenormalizationTests(TransactionTestCase):
         c = self._refresh()
         self.assertEqual(c.upvote_count, 0)
         self.assertEqual(c.score, 0)
+
+    @skipUnless(connection.vendor == "postgresql", "SQLite has no row locks")
+    def test_votes_at_the_same_time_are_all_counted(self) -> None:
+        """Each request is one transaction, which cannot see the vote of the other."""
+
+        def cast(user: UserType, vote_type: str) -> Any:
+            return CorpusVoteService.cast_vote(user, self.corpus.pk, vote_type)
+
+        def counts() -> tuple[int, int, int]:
+            c = self._refresh()
+            return c.upvote_count, c.downvote_count, c.score
+
+        result = run_while_uncommitted(
+            lambda: cast(self.alice, "upvote"), lambda: cast(self.bob, "upvote")
+        )
+        self.assertTrue(result.ok, msg=result.error)
+        self.assertEqual(counts(), (2, 0, 2))
+
+        result = run_while_uncommitted(
+            lambda: cast(self.alice, "downvote"),
+            lambda: CorpusVoteService.remove_vote(self.bob, self.corpus.pk),
+        )
+        self.assertTrue(result.value, msg=result.error)
+        self.assertEqual(counts(), (0, 1, -1))
 
 
 class CorpusVoteUniqueConstraintTests(TransactionTestCase):

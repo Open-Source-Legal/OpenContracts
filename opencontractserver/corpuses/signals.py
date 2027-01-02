@@ -35,6 +35,7 @@ from django.db import transaction
 from django.db.models.signals import post_delete, post_save, pre_delete
 from django.dispatch import receiver
 
+from opencontractserver.shared.db_utils import hold_row
 from opencontractserver.shared.services.authorization.wall_cover import hand_down
 
 if TYPE_CHECKING:
@@ -316,26 +317,33 @@ def _recalculate_corpus_vote_counts(corpus: Corpus) -> None:
     ``QuerySet.update`` so the parent ``Corpus.save()`` override (which
     bumps ``modified`` and runs the public-visibility propagation logic)
     does not fire on every vote.
+
+    The corpus is locked before its votes are counted. Of two votes at the
+    same time, the second waits here until the first is committed and can be
+    counted; otherwise neither would count the other one.
     """
     from django.db.models import Count, Q
 
     from opencontractserver.corpuses.models import Corpus, CorpusVoteType
 
-    counts = corpus.votes.aggregate(
-        upvotes=Count("id", filter=Q(vote_type=CorpusVoteType.UPVOTE)),
-        downvotes=Count("id", filter=Q(vote_type=CorpusVoteType.DOWNVOTE)),
-    )
-    upvotes = counts["upvotes"] or 0
-    downvotes = counts["downvotes"] or 0
+    rows = Corpus.objects.filter(pk=corpus.pk)
+    with transaction.atomic():
+        hold_row(rows)
+        counts = corpus.votes.aggregate(
+            upvotes=Count("id", filter=Q(vote_type=CorpusVoteType.UPVOTE)),
+            downvotes=Count("id", filter=Q(vote_type=CorpusVoteType.DOWNVOTE)),
+        )
+        upvotes = counts["upvotes"] or 0
+        downvotes = counts["downvotes"] or 0
 
-    # ``filter(pk=...).update(...)`` avoids the full Corpus.save() override
-    # (which would re-bump ``modified`` and run the public-flip propagation
-    # check on every vote). Voting must not look like a corpus content edit.
-    Corpus.objects.filter(pk=corpus.pk).update(
-        upvote_count=upvotes,
-        downvote_count=downvotes,
-        score=upvotes - downvotes,
-    )
+        # ``filter(pk=...).update(...)`` avoids the full Corpus.save() override
+        # (which would re-bump ``modified`` and run the public-flip propagation
+        # check on every vote). Voting must not look like a corpus content edit.
+        rows.update(
+            upvote_count=upvotes,
+            downvote_count=downvotes,
+            score=upvotes - downvotes,
+        )
 
 
 @receiver(post_save, sender="corpuses.CorpusVote")
