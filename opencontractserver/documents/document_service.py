@@ -30,6 +30,7 @@ from opencontractserver.constants.document_processing import OCTET_STREAM_MIME_T
 from opencontractserver.pipeline.registry import get_allowed_mime_types
 from opencontractserver.shared.access_events import record_publication
 from opencontractserver.shared.services.authorization import refused, went_without
+from opencontractserver.shared.services.authorization.other_rules import also_decides
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
@@ -332,10 +333,22 @@ class DocumentService:
         Returns how many of the given documents were deleted, and nothing about
         the others: a missing document looks the same as a forbidden one.
         """
+        from opencontractserver.documents.models import Document
+
+        asked = {int(pk) for pk in document_ids}
+        with transaction.atomic():
+            deletable = cls.deletable(user, asked, lock=True)
+            Document.objects.filter(pk__in=deletable).delete()
+        went_without(user, Document, asked - deletable)
+        return len(deletable)
+
+    @staticmethod
+    def deletable(user: User, asked: set[int], *, lock: bool = False) -> set[int]:
+        """Those that ``delete_documents`` deletes. With ``lock`` none of them is filed or
+        locked by somebody else before the transaction ends."""
         from opencontractserver.documents.models import Document, DocumentPath
         from opencontractserver.shared.db_utils import without_tree_walk
 
-        asked = {int(pk) for pk in document_ids}
         # Each later version, and the one it was made from.
         made_from: dict[int, int] = {}
         found = asked
@@ -345,37 +358,35 @@ class DocumentService:
             found = newer.keys() - made_from.keys()
             made_from.update(newer)
 
-        with transaction.atomic():
-            rows = Document.objects.filter(
-                ~Exists(DocumentPath.objects.filter(document_id=OuterRef("pk"))),
-                Q(user_lock__isnull=True) | Q(user_lock_id=user.pk),
-                pk__in=asked | made_from.keys(),
-            )
-            granted = BaseService.allowed(rows, user, PermissionTypes.DELETE)
-            # Held until the delete, so that none is filed or locked in between.
-            locked = without_tree_walk(granted).select_for_update(of=("self",))
-            held = {row.pk: row for row in locked}
-            allowed = {
-                pk
-                for pk, row in held.items()
-                if not BaseService.require_deletable(row, user)
-            }
-            if (asked | made_from.keys()) - held.keys():
-                # One that is filed or locked is no question of rights.
-                free = set(without_tree_walk(rows).values_list("pk", flat=True))
-                for pk in free - held.keys():
-                    refused(user, Document, PermissionTypes.DELETE, pk=pk)
-            staying = (asked | made_from.keys()) - allowed
-            unchecked = list(staying)
-            while unchecked:
-                earlier = made_from.get(unchecked.pop())
-                if earlier is not None and earlier not in staying:
-                    staying.add(earlier)
-                    unchecked.append(earlier)
-            deletable = asked - staying
-            Document.objects.filter(pk__in=deletable).delete()
-        went_without(user, Document, asked - deletable)
-        return len(deletable)
+        rows = Document.objects.filter(
+            ~Exists(DocumentPath.objects.filter(document_id=OuterRef("pk"))),
+            Q(user_lock__isnull=True) | Q(user_lock_id=user.pk),
+            pk__in=asked | made_from.keys(),
+        )
+        granted = without_tree_walk(
+            BaseService.allowed(rows, user, PermissionTypes.DELETE)
+        )
+        if lock:
+            granted = granted.select_for_update(of=("self",))
+        held = {row.pk: row for row in granted}
+        allowed = {
+            pk
+            for pk, row in held.items()
+            if not BaseService.require_deletable(row, user)
+        }
+        if (asked | made_from.keys()) - held.keys():
+            # One that is filed or locked is no question of rights.
+            free = set(without_tree_walk(rows).values_list("pk", flat=True))
+            for pk in free - held.keys():
+                refused(user, Document, PermissionTypes.DELETE, pk=pk)
+        staying = (asked | made_from.keys()) - allowed
+        unchecked = list(staying)
+        while unchecked:
+            earlier = made_from.get(unchecked.pop())
+            if earlier is not None and earlier not in staying:
+                staying.add(earlier)
+                unchecked.append(earlier)
+        return asked - staying
 
     @classmethod
     def delete_document(cls, user: User, document: Document) -> None:
@@ -420,3 +431,11 @@ class DocumentService:
             return ServiceResult.failure(refusal)
         retry_document_processing.delay(user_id=user.id, doc_id=document.id)
         return ServiceResult.success(document)
+
+
+also_decides(
+    "documents.Document",
+    "delete it for good, while no corpus has it",
+    "documents/document_service.py::deletable",
+    lambda user, document: bool(DocumentService.deletable(user, {document.pk})),
+)

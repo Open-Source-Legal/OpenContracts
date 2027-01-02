@@ -28,6 +28,7 @@ from opencontractserver.corpuses.services.corpus_documents import (
 from opencontractserver.corpuses.services.visibility import CorpusVisibilityService
 from opencontractserver.shared.services.authorization import corpuses as access
 from opencontractserver.shared.services.authorization import may, not_found
+from opencontractserver.shared.services.authorization.other_rules import also_decides
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
@@ -684,3 +685,26 @@ class DocumentLifecycleService(BaseService):
                 )
             )
             return trashed_count
+
+
+def _restores(user: Any, document: Document) -> bool:
+    """In one of the corpuses that have it in the trash."""
+    from opencontractserver.documents.models import DocumentPath
+
+    paths = DocumentPath.objects.filter(
+        document=document, is_current=True, is_deleted=True
+    )
+    return DocumentLifecycleService.user_has(
+        document, user, PermissionTypes.READ
+    ) and any(
+        DocumentLifecycleService.user_has(path.corpus, user, PermissionTypes.UPDATE)
+        for path in paths.select_related("corpus")
+    )
+
+
+also_decides(
+    "documents.Document",
+    "get it back from the trash of a corpus",
+    "corpuses/services/lifecycle.py::restore_document",
+    _restores,
+)

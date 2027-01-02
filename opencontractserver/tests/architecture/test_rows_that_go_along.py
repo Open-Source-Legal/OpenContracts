@@ -84,6 +84,12 @@ ASKED_ELSEWHERE = {
     f"{_SERVER}/corpuses/services/lifecycle.py::empty_corpus": (
         "folder_that_has_to_stay, for every folder of the corpus."
     ),
+    f"{_SERVER}/corpuses/services/corpus_service.py::delete_corpus": (
+        "deletion_error, for the corpus and for its memory."
+    ),
+    f"{_SERVER}/documents/document_service.py::delete_documents": (
+        "deletable, for each of them and its later versions."
+    ),
     f"{_SERVER}/utils/cleanup.py::delete_analysis_and_annotations": (
         "AnalysisLifecycleService.deletable. The task asks again before it starts."
     ),
@@ -125,6 +131,7 @@ ASKED_ELSEWHERE = {
 DELETES_TWICE = {
     f"{_SERVER}/users/tasks.py::sync_remote_user",
     f"{_SERVER}/users/tasks.py::ensure_valid_auth0_token",
+    f"{_SERVER}/corpuses/services/corpus_service.py::delete_corpus",
     f"{_SERVER}/utils/cleanup.py::delete_analysis_and_annotations",
     f"{_SERVER}/annotations/label_set_seeds.py::reverse_migration",
     f"{_SERVER}/corpuses/template_seeds.py::reverse_migration",

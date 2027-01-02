@@ -22,6 +22,7 @@ from opencontractserver.shared.services.authorization.ethical_walls import (
     fence,
     walled_rows,
 )
+from opencontractserver.shared.services.authorization.other_rules import also_decides
 from opencontractserver.shared.services.authorization.sources import unwalled_cells
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
@@ -633,3 +634,21 @@ class MetadataService(BaseService):
 
         datacell, _created = cls.set_value(user, document, column, value)
         return datacell
+
+
+def _deletes_field(user, column) -> bool:
+    return (
+        column.fieldset.corpus_id is not None
+        and column.is_manual_entry
+        and MetadataService.user_has(column, user, PermissionTypes.DELETE)
+        and not MetadataService.is_used_by_extract(column)
+        and not MetadataService.require_deletable(column, user)
+    )
+
+
+also_decides(
+    "extracts.Column",
+    "delete it from the metadata of its corpus, with its values",
+    "extracts/services/metadata.py::delete_column",
+    _deletes_field,
+)

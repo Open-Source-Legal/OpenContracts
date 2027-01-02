@@ -23,7 +23,8 @@ from opencontractserver.shared.services.authorization.corpuses import (
 from opencontractserver.shared.services.authorization.deletion import (
     column_reaches_beyond,
 )
-from opencontractserver.shared.services.authorization.roles import own_row
+from opencontractserver.shared.services.authorization.other_rules import also_decides
+from opencontractserver.shared.services.authorization.roles import own_row, owns
 from opencontractserver.shared.services.authorization.sources import (
     editable_columns,
     editable_fieldsets,
@@ -831,3 +832,34 @@ class ExtractService(BaseService):
                 user, corpus, include_caml=True
             )
         return documents.filter(pk__in=allowed.values("pk"))
+
+
+also_decides(
+    "corpuses.Corpus",
+    "start an extract in it",
+    "extracts/services/extract_service.py::corpus_to_run_in",
+    lambda user, corpus: ExtractService.corpus_to_run_in(user, corpus.pk),
+)
+also_decides(
+    "extracts.Extract",
+    "run it",
+    "extracts/services/extract_service.py::startable",
+    lambda user, extract: ExtractService.startable(user, extract.pk),
+)
+
+
+def _deletes_column(user, column) -> bool:
+    return (
+        owns(user, column, PermissionTypes.DELETE, attempt=False)
+        and editable_fieldsets(user).filter(pk=column.fieldset_id).exists()
+        and not column_reaches_beyond(user, column)
+        and not ExtractService.require_deletable(column, user)
+    )
+
+
+also_decides(
+    "extracts.Column",
+    "delete it from an extraction schema, with its values",
+    "extracts/services/extract_service.py::delete_column",
+    _deletes_column,
+)

@@ -52,6 +52,7 @@ from opencontractserver.research.constants import (
     RESEARCH_WORKSPACE_FOLDER,
 )
 from opencontractserver.research.models import ResearchReport
+from opencontractserver.shared.services.authorization.other_rules import also_decides
 from opencontractserver.shared.services.authorization.roles import own_row, owns
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
@@ -2427,3 +2428,11 @@ def _parse_ids(group: str) -> list[int]:
         except ValueError:
             continue
     return out
+
+
+also_decides(
+    "research.ResearchReport",
+    "cancel it",
+    "research/services/research_reports.py::cancel",
+    lambda user, report: owns(user, report, PermissionTypes.UPDATE),
+)

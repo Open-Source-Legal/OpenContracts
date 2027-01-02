@@ -38,6 +38,7 @@ from opencontractserver.shared.services.authorization.corpuses import (
     documents_in_corpus,
 )
 from opencontractserver.shared.services.authorization.ethical_walls import walled
+from opencontractserver.shared.services.authorization.other_rules import also_decides
 from opencontractserver.shared.services.authorization.roles import (
     administers,
     site_admin,
@@ -600,3 +601,23 @@ class AnalysisLifecycleService(BaseService):
         ).apply_async()
         cls.log_action("Dispatched delete for", analysis, user)
         return ServiceResult.success(None)
+
+
+also_decides(
+    "corpuses.Corpus",
+    "run an analyzer on it",
+    "analyzer/services/analysis_lifecycle_service.py::runnable_corpus",
+    lambda user, corpus: AnalysisLifecycleService.runnable_corpus(user, corpus.pk),
+)
+also_decides(
+    "analyzer.Analysis",
+    "make it public",
+    "analyzer/services/analysis_lifecycle_service.py::publishable",
+    lambda user, analysis: AnalysisLifecycleService.publishable(user, analysis.pk).ok,
+)
+also_decides(
+    "analyzer.Analysis",
+    "delete it with its results",
+    "analyzer/services/analysis_lifecycle_service.py::deletable",
+    lambda user, analysis: AnalysisLifecycleService.deletable(user, analysis.pk).ok,
+)

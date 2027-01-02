@@ -8,6 +8,7 @@ from opencontractserver.shared.services import BaseService, ServiceResult
 from opencontractserver.shared.services.authorization.annotations import (
     creation_parents,
 )
+from opencontractserver.shared.services.authorization.other_rules import also_decides
 from opencontractserver.shared.services.authorization.roles import owns
 from opencontractserver.types.enums import PermissionTypes
 
@@ -96,3 +97,12 @@ class NoteService(BaseService):
             return ServiceResult.success(NoteEdit(note, note.revisions.count(), False))
         note.refresh_from_db()
         return ServiceResult.success(NoteEdit(note, revision.version, True))
+
+
+also_decides(
+    "annotations.Note",
+    "change its text",
+    "annotations/services/note_service.py::update_note",
+    lambda user, note: NoteService.user_has(note, user, PermissionTypes.UPDATE)
+    and owns(user, note, PermissionTypes.UPDATE),
+)

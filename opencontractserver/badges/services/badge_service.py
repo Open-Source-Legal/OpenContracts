@@ -25,6 +25,7 @@ from opencontractserver.corpuses.models import Corpus
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization import refused
 from opencontractserver.shared.services.authorization.ethical_walls import walled
+from opencontractserver.shared.services.authorization.other_rules import also_decides
 from opencontractserver.shared.services.authorization.roles import administers
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
@@ -255,3 +256,19 @@ class BadgeService(BaseService):
         shown = cls.get_visible_user_badges(requesting_user)
         user_badge = cls.find(shown, user_badge_id, requesting_user)
         return user_badge is not None, user_badge
+
+
+also_decides(
+    "badges.Badge",
+    "award it",
+    "badges/services/badge_service.py::award",
+    lambda user, badge: BadgeService.user_has(badge, user, PermissionTypes.READ)
+    and BadgeService._runs(user, badge),
+)
+also_decides(
+    "badges.Badge",
+    "take it back from somebody",
+    "badges/services/badge_service.py::revoke",
+    lambda user, badge: BadgeService._runs(user, badge)
+    and not walled(user, badge, PermissionTypes.UPDATE),
+)

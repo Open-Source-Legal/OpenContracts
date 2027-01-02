@@ -19,6 +19,7 @@ from opencontractserver.shared.services.authorization.labels import (
     label_reaches_beyond,
     unscreened_labels,
 )
+from opencontractserver.shared.services.authorization.other_rules import also_decides
 from opencontractserver.shared.services.authorization.roles import is_creator, owns
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
@@ -141,3 +142,21 @@ class LabelService(BaseService):
         went_without(user, AnnotationLabel, wanted - members)
         label_set.annotation_labels.remove(*members)
         return ServiceResult.success(None)
+
+
+also_decides(
+    "annotations.AnnotationLabel",
+    "rename it, for everything that has it",
+    "annotations/services/label_service.py::require_change",
+    lambda user, label: LabelService.require_change(
+        user, label.pk, PermissionTypes.UPDATE
+    ).ok,
+)
+also_decides(
+    "annotations.AnnotationLabel",
+    "delete it, with everything that has it",
+    "annotations/services/label_service.py::require_change",
+    lambda user, label: LabelService.require_change(
+        user, label.pk, PermissionTypes.DELETE
+    ).ok,
+)
