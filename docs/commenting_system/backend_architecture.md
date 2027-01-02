@@ -89,9 +89,9 @@ Signals provide automatic updates when data changes, ensuring consistency withou
 
 ### Vote Count Updates
 
-**Triggers**: `post_save` and `post_delete` on `MessageVote`
+**Triggers**: `post_save` and `post_delete` on `MessageVote` and `ConversationVote`
 
-Recalculates `upvote_count` and `downvote_count` on the parent `ChatMessage` from scratch using aggregation. See [`signals.py:27-50`](../../opencontractserver/conversations/signals.py) for `recalculate_message_vote_counts()`.
+`opencontractserver/conversations/signals.py::recalculate_vote_counts` counts the votes on the message or thread from scratch and stores them in `upvote_count` and `downvote_count`. The answer to a vote has the new counts.
 
 ### Reputation Calculation
 
@@ -120,7 +120,7 @@ OpenContracts uses Django Guardian for object-level permissions. When threads ar
 
 ### 1. Denormalized Vote Counts
 
-`upvote_count` and `downvote_count` on `ChatMessage` are updated via signals on every vote change (recalculated from scratch to avoid drift). Fast reads without JOIN or COUNT queries.
+`upvote_count` and `downvote_count` on `ChatMessage` and `Conversation` are updated via signals on every vote change (recalculated from scratch to avoid drift). Fast reads without JOIN or COUNT queries.
 
 ### 2. Denormalized Reputation Scores
 

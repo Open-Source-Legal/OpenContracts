@@ -46,7 +46,7 @@ class DiscussionVoteService(BaseService):
         if is_creator(user, message):
             return ServiceResult.failure("You cannot vote on your own messages")
         before = cls._cast(user, MessageVote, wanted, message=message)
-        return ServiceResult.success(Vote(message, before, wanted))
+        return cls._counted(message, before, wanted)
 
     @classmethod
     def vote_on_thread(
@@ -66,7 +66,7 @@ class DiscussionVoteService(BaseService):
         if is_creator(user, thread):
             return ServiceResult.failure("You cannot vote on your own threads")
         before = cls._cast(user, ConversationVote, wanted, conversation=thread)
-        return ServiceResult.success(Vote(thread, before, wanted))
+        return cls._counted(thread, before, wanted)
 
     @classmethod
     def take_back_from_message(cls, user: Any, message_pk: Any) -> ServiceResult[Vote]:
@@ -79,7 +79,7 @@ class DiscussionVoteService(BaseService):
         if vote is None:
             return ServiceResult.success(Vote(message, None, None))
         vote.delete()
-        return ServiceResult.success(Vote(message, vote.vote_type, None))
+        return cls._counted(message, vote.vote_type, None)
 
     @classmethod
     def take_back_from_thread(
@@ -99,7 +99,17 @@ class DiscussionVoteService(BaseService):
         if vote is None:
             return ServiceResult.success(Vote(thread, None, None))
         vote.delete()
-        return ServiceResult.success(Vote(thread, vote.vote_type, None))
+        return cls._counted(thread, vote.vote_type, None)
+
+    @staticmethod
+    def _counted(
+        subject: Union["ChatMessage", "Conversation"],
+        before: str | None,
+        now: str | None,
+    ) -> ServiceResult[Vote]:
+        """The result of a vote. A signal has counted it, so the counts are read again."""
+        subject.refresh_from_db(fields=["upvote_count", "downvote_count"])
+        return ServiceResult.success(Vote(subject, before, now))
 
     @staticmethod
     def _vote_type(given: str) -> str | None:

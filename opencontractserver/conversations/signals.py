@@ -12,6 +12,7 @@ from django.db.models.signals import post_delete, post_save, pre_delete, pre_sav
 from django.dispatch import receiver
 
 from opencontractserver.conversations.models import (
+    ConversationVote,
     CorpusModerator,
     MessageVote,
     UserReputation,
@@ -69,38 +70,32 @@ def keep_threads_closed(sender, instance, **kwargs):
 
 
 @receiver(post_save, sender=MessageVote)
-def update_vote_counts_on_save(sender, instance, created, **kwargs):
-    """
-    Update denormalized vote counts on ChatMessage when a vote is created or changed.
-    Always recalculate from scratch to ensure accuracy and avoid signal loops.
-    """
-    recalculate_message_vote_counts(instance.message)
-
-
 @receiver(post_delete, sender=MessageVote)
-def update_vote_counts_on_delete(sender, instance, **kwargs):
-    """
-    Update denormalized vote counts on ChatMessage when a vote is deleted.
-    Recalculate from scratch to ensure accuracy.
-    """
-    recalculate_message_vote_counts(instance.message)
+def update_message_vote_counts(instance, **kwargs):
+    recalculate_vote_counts(instance.message)
 
 
-def recalculate_message_vote_counts(message):
-    """
-    Recalculate vote counts for a message from scratch.
-    Used when a vote is changed to ensure accuracy.
+@receiver(post_save, sender=ConversationVote)
+@receiver(post_delete, sender=ConversationVote)
+def update_thread_vote_counts(instance, **kwargs):
+    recalculate_vote_counts(instance.conversation)
+
+
+def recalculate_vote_counts(subject):
+    """Count the votes on a message or a thread again, and store the counts on it.
+
+    From scratch, so that a count that was wrong is right after the next vote.
     """
     from django.db.models import Count, Q
 
-    vote_counts = message.votes.aggregate(
+    vote_counts = subject.votes.aggregate(
         upvotes=Count("id", filter=Q(vote_type=VoteType.UPVOTE)),
         downvotes=Count("id", filter=Q(vote_type=VoteType.DOWNVOTE)),
     )
 
-    message.upvote_count = vote_counts["upvotes"] or 0
-    message.downvote_count = vote_counts["downvotes"] or 0
-    message.save(update_fields=["upvote_count", "downvote_count"])
+    subject.upvote_count = vote_counts["upvotes"]
+    subject.downvote_count = vote_counts["downvotes"]
+    subject.save(update_fields=["upvote_count", "downvote_count"])
 
 
 @receiver(post_save, sender=MessageVote)
