@@ -51,20 +51,23 @@ Those without a class are methods of `BaseService`, which every service inherits
 | You want to | Call |
 | --- | --- |
 | List what somebody can read | `filter_visible(Model, user)`, or `filter_visible_qs(rows, user)` to go on from a query |
-| Look one up by its ID | `get_or_none(Model, pk, user)`. `is_readable` if the answer is enough, `find(rows, pk, user)` among some rows |
+| Look one up by its ID | `get_or_none(Model, pk, user)`. `is_readable` if the answer is enough |
+| Look one up among rows that they **can read already** | `find(rows, pk, user)`, e.g. in what `filter_visible` gave. It does not check |
 | Look it up to change it | `get_or_none(Model, pk, user, action)`, or `get_all_or_none` for a batch |
 | Check a row before a change | `require_permission(row, user, action)`. It returns why not, so it is **true if refused** |
 | Know which of many they may change | `allowed(rows, user, action)` |
 | Show or hide a button | `user_has(row, user, action)`, or `rights(rows, user)` for a page. `rights_by_name` is what the API calls them |
 | Delete | DELETE, and then `require_deletable(row, user)` or `require_all_deletable` about what goes along |
 | Keep something to its author | `owns(user, row, action)`, `own_row(rows, pk, user, action)` by ID, `owned_rows(rows, user, action)` |
-| Keep something to administrators | `administers(user, subject, action)` |
+| Keep something to administrators | `administers(user, subject, action)`. It does not ask for the walls: add `ethical_walls.py::walled` for a row |
 | Search | `filter_retrievable(Model, user, corpus_id=…)`, and `retrieval_documents` for where the rows are from. See [Retrieval scope](#retrieval-scope) |
-| Show the documents of a corpus | `CorpusDocumentService.get_corpus_documents(user, corpus)`, or `CorpusDocumentService.can_open` for one |
-| Add an annotation or a relationship | `AnnotationService.place_for` says whether and where |
+| Show the documents of a corpus | `CorpusDocumentService.get_corpus_documents(user, corpus)`, and `find` among them for one |
+| Know whether they can open a document, by itself or through any corpus | `CorpusDocumentService.can_open` |
+| Add an annotation or a relationship | `AnnotationService.place_for` says whether and where. What a relationship links: `AnnotationService.valid_endpoints` |
 | Use or add a label | `LabelService.can_use_label`, `LabelService.can_extend_labels` |
 | Write in a conversation, or moderate it | `ConversationService.can_post`, `ConversationService.can_moderate` |
-| Run something in a corpus | `CorpusActionService.can_start`, `AnalysisLifecycleService.runnable_corpus`, `ExtractService.corpus_to_run_in` |
+| Run something in a corpus | `AnalysisLifecycleService.runnable_corpus`, `ExtractService.corpus_to_run_in` |
+| Run a corpus action | `CorpusActionService.start_or_refuse`, if it is not `disabled`. `CorpusActionService.can_start` is for showing a button |
 | Put documents or versions into a corpus | `ImportDestinationService.destination`, `DocumentVersionService.can_replace_document` |
 | Change the metadata or summary of a document | `DocumentRecordService.change_error` |
 | Know why | `manage.py explain_access`, as below |
@@ -647,8 +650,9 @@ import. What only one kind of object has is in the services of its app: moderati
 | Why someone has access | `explain.py` |
 
 `roles.py::is_creator` and `site_admin` only compare. Use them on a row that a service has just
-returned for this user, or add `ethical_walls.py::scope_walled`. Before a write, `owns` and
-`administers` also ask for the walls and leave a record.
+returned for this user. Before a write, `owns` asks for the walls as well, and leaves a record.
+`administers` leaves one too, but it **does not ask for the walls**: add
+`ethical_walls.py::walled` for the row.
 
 ### Adding a model
 

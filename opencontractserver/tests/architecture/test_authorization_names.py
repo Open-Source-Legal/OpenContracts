@@ -7,6 +7,7 @@ else the table in the guide.
 import ast
 import re
 
+from opencontractserver.documents.document_service import DocumentService
 from opencontractserver.shared.architecture_audit import GRAPHQL_DIR
 from opencontractserver.shared.services import BaseService, authorization
 from opencontractserver.shared.services.authorization.explain import load_service_rules
@@ -14,6 +15,9 @@ from opencontractserver.shared.services.authorization.explain import load_servic
 ROOT = GRAPHQL_DIR.parents[1]
 PACKAGE = ROOT / "opencontractserver/shared/services/authorization"
 GUIDE = ROOT / "docs/permissioning/consolidated_permissioning_guide.md"
+PATTERNS = ROOT / "docs/architecture/query_permission_patterns.md"
+# In ``shared/``: what other services and the generic mutations use.
+OF_NO_APP = {"BaseService", "RecordService", "TreeTraversalService"}
 
 # The modules about any model. The functions of the others are about something, and called
 # after it: ``can_edit_message``.
@@ -163,6 +167,36 @@ def test_the_guide_says_which_function_to_call():
         f"{service}.{method}"
         for service, method in methods
         if not hasattr(services.get(service), method)
+    ]
+    assert not gone, f"No such method: {gone}"
+
+
+def test_the_catalogue_has_every_service():
+    """And nothing that is gone. ``…Rules`` are part of the service that inherits them."""
+    load_service_rules()
+    services = {
+        each.__name__: each
+        for each in _subclasses(BaseService)
+        if "tests" not in each.__module__ and each.__name__.endswith("Service")
+    } | {
+        "DocumentService": DocumentService
+    }  # Inherits nothing.
+    rows = re.findall(
+        r"^\| `\w+` \| (.*?) \| (.*) \|$", PATTERNS.read_text(encoding="utf-8"), re.M
+    )
+    listed = {
+        name for named, _ in rows for name in re.findall(r"`(\w+Service)`", named)
+    }
+    unlisted = services.keys() - listed - OF_NO_APP
+    assert not unlisted, f"Add to {PATTERNS.name}: {sorted(unlisted)}"
+    gone = [
+        f"{named}: {method}"
+        for named, methods in rows
+        for method in re.findall(r"`(\w+)`", methods)
+        if not any(
+            hasattr(services.get(name), method)
+            for name in re.findall(r"`(\w+Service)`", named)
+        )
     ]
     assert not gone, f"No such method: {gone}"
 
