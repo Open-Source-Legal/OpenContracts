@@ -264,5 +264,8 @@ also_decides(
     "corpuses.Corpus",
     "publish documents in it",
     "corpuses/services/visibility.py::publish_error",
-    lambda user, corpus: not CorpusVisibilityService.publish_error(user, corpus),
+    lambda user, corpus: CorpusVisibilityService.user_has(
+        corpus, user, PermissionTypes.UPDATE
+    )
+    and not CorpusVisibilityService.publish_error(user, corpus),
 )

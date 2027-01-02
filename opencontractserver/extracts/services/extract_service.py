@@ -798,3 +798,20 @@ also_decides(
     "extracts/services/extract_service.py::startable",
     lambda user, extract: ExtractService.startable(user, extract.pk),
 )
+
+
+def _deletes_column(user, column) -> bool:
+    return (
+        column.fieldset.corpus_id is None
+        and ExtractService.user_has(column, user, PermissionTypes.DELETE)
+        and not column_reaches_beyond(user, column)
+        and not ExtractService.require_deletable(column, user)
+    )
+
+
+also_decides(
+    "extracts.Column",
+    "delete it from an extraction schema, with its values",
+    "extracts/services/extract_service.py::delete_column",
+    _deletes_column,
+)

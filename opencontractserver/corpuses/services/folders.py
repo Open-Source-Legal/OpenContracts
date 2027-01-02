@@ -30,6 +30,7 @@ from opencontractserver.shared.db_utils import hold_row
 from opencontractserver.shared.services.authorization import corpuses as access
 from opencontractserver.shared.services.authorization import may, one_of, went_without
 from opencontractserver.shared.services.authorization.ethical_walls import walled_rows
+from opencontractserver.shared.services.authorization.other_rules import also_decides
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
@@ -1094,3 +1095,14 @@ class FolderCRUDService(BaseService):
         )
 
         return folder_map, created_count, reused_count, ""
+
+
+also_decides(
+    "corpuses.CorpusFolder",
+    "delete it with the folders in it",
+    "corpuses/services/folders.py::delete_folder",
+    lambda user, folder: access.can_access_folder(user, folder, PermissionTypes.DELETE)
+    and not access.folder_that_has_to_stay(
+        user, folder.descendants(), PermissionTypes.DELETE
+    ),
+)

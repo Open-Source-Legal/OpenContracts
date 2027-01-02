@@ -60,7 +60,8 @@ answer for rules that are not in the policy table, such as who may replace a doc
 moderate a thread or run an analyzer on a corpus. Those of the authorization package are in
 `explain.py::OTHER_RULES`, and an app service adds its own next to the rule with
 `also_decides` (`tests/architecture/test_explained_rules.py`). Asked about DELETE, it also
-says whether something that has to stay would go along. It names walls and groups, so treat
+says whether something that has to stay would go along. Corpuses, folders and documents have
+a line of their own for what their service deletes. It names walls and groups, so treat
 it as confidential.
 
 Most refused changes are logged at INFO with IDs that fit the command:

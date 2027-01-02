@@ -268,6 +268,7 @@ also_decides(
 also_decides(
     "badges.Badge",
     "take it back from somebody",
-    "badges/services/badge_service.py::_runs",
-    BadgeService._runs,
+    "badges/services/badge_service.py::revoke",
+    lambda user, badge: BadgeService._runs(user, badge)
+    and not walled(user, badge, PermissionTypes.UPDATE),
 )

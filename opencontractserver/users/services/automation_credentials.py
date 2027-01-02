@@ -414,6 +414,7 @@ def _check_import(user, kind, metadata):
 also_decides(
     "corpuses.Corpus",
     "issue API keys for it",
-    "users/services/automation_credentials.py::_management_corpuses",
-    lambda user, corpus: _management_corpuses(user).filter(pk=corpus.pk).exists(),
+    "users/services/automation_credentials.py::_check_issuance",
+    lambda user, corpus: site_admin(user)
+    or _management_corpuses(user).filter(pk=corpus.pk).exists(),
 )

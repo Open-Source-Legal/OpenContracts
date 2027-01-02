@@ -7,7 +7,6 @@ else: who starts an extract in a corpus, say. Those of this package are listed i
 
 from __future__ import annotations
 
-from collections import defaultdict
 from collections.abc import Callable
 from typing import Any, NamedTuple
 
@@ -20,8 +19,8 @@ class OtherRule(NamedTuple):
     holds: Callable[[Any, Any], Any]
 
 
-# By the label of the model, because most services load after the models.
-SERVICE_RULES: defaultdict[str, list[OtherRule]] = defaultdict(list)
+# By the label of the model, because most services load after the models, and by ``what``.
+SERVICE_RULES: dict[str, dict[str, OtherRule]] = {}
 
 
 def also_decides(
@@ -33,4 +32,4 @@ def also_decides(
     as ``app/services/file.py::name``, and ``holds(user, row)`` its answer. Nothing that it
     refuses is recorded.
     """
-    SERVICE_RULES[model].append(OtherRule(what, decided_by, holds))
+    SERVICE_RULES.setdefault(model, {})[what] = OtherRule(what, decided_by, holds)

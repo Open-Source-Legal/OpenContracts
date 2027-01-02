@@ -199,10 +199,13 @@ class DocumentVersionService(BaseService):
 
 
 def _restores(user, document) -> bool:
-    """In one of its corpuses."""
+    """In one of the corpuses that have some version of it."""
     from opencontractserver.documents.models import DocumentPath
 
-    corpuses = DocumentPath.objects.live(document=document).values_list("corpus_id")
+    paths = DocumentPath.objects.live(
+        document__version_tree_id=document.version_tree_id
+    )
+    corpuses = paths.values_list("corpus_id")
     return any(
         DocumentVersionService.can_restore(user, document, corpus_id)
         for (corpus_id,) in corpuses
@@ -211,7 +214,7 @@ def _restores(user, document) -> bool:
 
 also_decides(
     "documents.Document",
-    "put an earlier version of it back",
+    "put an earlier version back",
     "documents/services/versions.py::can_restore",
     _restores,
 )

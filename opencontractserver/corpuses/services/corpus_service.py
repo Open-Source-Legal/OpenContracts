@@ -369,16 +369,43 @@ class CorpusService(BaseService):
         return cls.delete_corpus(user, corpus)
 
     @classmethod
+    def deletion_error(cls, user: User, corpus: Corpus) -> str:
+        """Why ``user`` may not delete a corpus that they can read, or ``""``."""
+        if corpus.is_personal:
+            return (
+                "Cannot delete your personal 'My Documents' corpus. "
+                "This corpus is automatically managed and stores your "
+                "uploaded documents."
+            )
+
+        # User-lock check: the lock holder (or a superuser, via the
+        # ``require_permission`` gate below) may proceed even on a
+        # backend-held lock so users can abandon stalled corpora.
+        if is_locked_by_other(user, corpus):
+            return "Specified object is locked by another user. Cannot be deleted."
+
+        error = cls.require_permission(
+            corpus,
+            user,
+            PermissionTypes.DELETE,
+            error_message=cls.NOT_YOURS_TO_DELETE,
+        ) or cls.require_deletable(corpus, user)
+        memory = corpus.memory_document
+        if not error and memory is not None:
+            if walled(user, memory, PermissionTypes.DELETE):
+                refused(user, memory, PermissionTypes.DELETE)
+                error = "The shared memory of this corpus has to be kept."
+        return error
+
+    @classmethod
     def delete_corpus(
         cls,
         user: User,
         corpus: Corpus,
     ) -> ServiceResult[None]:
-        """Delete a corpus after the personal / lock / permission checks.
+        """Delete a corpus, unless ``deletion_error`` says why not.
 
-        Callers MUST have already gated corpus READ. The checks run in the
-        same order as the former inline mutation logic: personal-corpus
-        guard, then the user-lock guard, then the DELETE permission gate.
+        Callers MUST have already gated corpus READ.
 
         The corpus's documents stay, as standalone documents. Its shared
         memory is not one of them and is deleted with it. What the corpus
@@ -389,37 +416,9 @@ class CorpusService(BaseService):
         from opencontractserver.corpuses.models import Corpus
         from opencontractserver.documents.models import Document
 
-        if corpus.is_personal:
-            return ServiceResult.failure(
-                "Cannot delete your personal 'My Documents' corpus. "
-                "This corpus is automatically managed and stores your "
-                "uploaded documents."
-            )
-
-        # User-lock check: the lock holder (or a superuser, via the
-        # ``require_permission`` gate below) may proceed even on a
-        # backend-held lock so users can abandon stalled corpora.
-        if is_locked_by_other(user, corpus):
-            return ServiceResult.failure(
-                "Specified object is locked by another user. Cannot be deleted."
-            )
-
-        error = cls.require_permission(
-            corpus,
-            user,
-            PermissionTypes.DELETE,
-            error_message=cls.NOT_YOURS_TO_DELETE,
-        )
-        if error:
+        if error := cls.deletion_error(user, corpus):
             return ServiceResult.failure(error)
         memory = corpus.memory_document
-        kept = cls.require_deletable(corpus, user)
-        if not kept and memory is not None:
-            if walled(user, memory, PermissionTypes.DELETE):
-                refused(user, memory, PermissionTypes.DELETE)
-                kept = "The shared memory of this corpus has to be kept."
-        if kept:
-            return ServiceResult.failure(kept)
 
         cls.log_action("Deleting", corpus, user)
         try:
@@ -862,7 +861,14 @@ class CorpusService(BaseService):
 
 also_decides(
     "corpuses.Corpus",
-    "write its description, have a logo drawn and choose another embedder",
+    "write its description, have a logo drawn and embed it anew",
     "corpuses/services/corpus_service.py::creator_may_change",
     CorpusService.creator_may_change,
+)
+also_decides(
+    "corpuses.Corpus",
+    "delete it, with what it knows about its documents",
+    "corpuses/services/corpus_service.py::deletion_error",
+    lambda user, corpus: CorpusService.user_has(corpus, user, PermissionTypes.READ)
+    and not CorpusService.deletion_error(user, corpus),
 )

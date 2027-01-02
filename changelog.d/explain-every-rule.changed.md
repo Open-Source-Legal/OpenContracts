@@ -4,4 +4,4 @@
   (`opencontractserver/shared/services/authorization/other_rules.py`), and
   `opencontractserver/tests/architecture/test_explained_rules.py` fails for a rule that is
   not explained. Asked about DELETE, it says whether something that has to stay would go
-  along. Its own questions leave no entries in the audit trail or the access log.
+  along, and for a corpus, a folder or a document whether its service deletes it. Its own questions leave no entries in the audit trail or the access log.
