@@ -19,6 +19,7 @@ from opencontractserver.constants.artifacts import _MIN_DATED
 from opencontractserver.corpuses.models import Artifact, Corpus
 from opencontractserver.shared.services.authorization import (
     not_found,
+    opened,
     refused,
     went_without,
 )
@@ -123,8 +124,7 @@ class ArtifactService(BaseService):
             .select_related("corpus", "creator")
             .order_by("-created")
         )
-        if not artifacts:
-            not_found(user, Corpus, corpus_id)
+        (opened if artifacts else not_found)(user, Corpus, corpus_id)
         return artifacts
 
     # ------------------------------------------------------------------

@@ -18,6 +18,8 @@ and its record would go with it. And whether somebody else's row exists must not
 the time that an answer takes. So ``Refusals`` collects them and stores them afterwards: a
 request when the response is out, a socket after each message, and a task at its end. What
 is refused elsewhere, as in a script, is stored at once.
+
+What people open waits here for the same moment (``opened``, ``openings.py``).
 """
 
 from __future__ import annotations
@@ -35,7 +37,6 @@ from channels.db import database_sync_to_async
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
-from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import BigIntegerField, Model, QuerySet
@@ -48,8 +49,10 @@ from opencontractserver.constants.permissioning import (
     READ_REFUSED_ONCE_IN_SECONDS,
     WRITE_REFUSED,
 )
-from opencontractserver.shared.audit_actor import acting_id, upload_token, way_in
+from opencontractserver.shared.audit_actor import acting_id, credential, way_in
+from opencontractserver.shared.audit_news import forget_news, is_news, news_key
 from opencontractserver.shared.db_utils import in_event_loop, without_tree_walk
+from opencontractserver.shared.openings import Opening, Openings, is_recorded
 from opencontractserver.types.enums import PermissionTypes
 
 logger = logging.getLogger(__name__)
@@ -94,10 +97,12 @@ class Refusals:
         self.sought_to_write: list[_Sought] = []
         self.sought_to_read: list[_Sought] = []
         self.via: dict[_Refusal, str] = {}
-        # The token of a worker, which tells who of those that share its account it was.
+        # What they came with, if not with a login (``audit_actor.credential``).
         self.tokens: dict[_Refusal, Any] = {}
         # How many rows the name could mean, if it was not one.
         self.one_of: dict[_Refusal, int] = {}
+        # What was not refused.
+        self.openings = Openings()
         self.is_stored = False
 
     @contextmanager
@@ -114,6 +119,7 @@ class Refusals:
         if self.is_stored:
             return
         self.is_stored = True
+        self.openings.store()
         if not self._people:
             return
         writes = self._store(WRITE_REFUSED, self._refused_writes, MAX_REFUSALS_AT_ONCE)
@@ -148,7 +154,7 @@ class Refusals:
         except Exception:
             logger.exception("Could not store what %s were refused", self._people)
             if action == READ_REFUSED:
-                self._forget(stored)
+                forget_news(self._key_of(each) for each in stored)
             return []
         if more:
             logger.warning(
@@ -157,30 +163,14 @@ class Refusals:
         return refused
 
     def _is_news(self, refusal: _Refusal) -> bool:
-        """Not within ``READ_REFUSED_ONCE_IN_SECONDS`` of the last time."""
-        if self.at_once:
-            return True
-        try:
-            added = cache.add(self._key_of(refusal), True, READ_REFUSED_ONCE_IN_SECONDS)
-        except Exception:
-            added = None
-        # ``None`` if there is no cache (``DJANGO_REDIS_IGNORE_EXCEPTIONS``). Too many
-        # entries are better than none.
-        return added is not False
-
-    def _forget(self, refusals: list[_Refusal]) -> None:
-        try:
-            cache.delete_many([self._key_of(each) for each in refusals])
-        except Exception:
-            logger.warning("Could not forget refusals that were not stored")
+        return self.at_once or is_news(
+            self._key_of(refusal), READ_REFUSED_ONCE_IN_SECONDS
+        )
 
     def _key_of(self, refusal: _Refusal) -> str:
-        """An agent may ask for what its person has asked for as well."""
-        kind = self.via.get(refusal, "").partition(" ")[0]
         user_id, model, pk, _ = refusal
-        key = f"read-refused:{user_id}:{model._meta.label_lower}:{pk}:{kind}"
-        token = self.tokens.get(refusal)
-        return key if token is None else f"{key}:{token.pk}"
+        via, token = self.via.get(refusal, ""), self.tokens.get(refusal)
+        return news_key(READ_REFUSED, user_id, model, pk, via, token)
 
     def came_by(self, refusal: _Refusal, via: str, token: Any) -> None:
         """The first attempt counts, if there are several."""
@@ -189,8 +179,12 @@ class Refusals:
             if token is not None:
                 self.tokens[refusal] = token
 
+    @property
+    def has_any(self) -> bool:
+        return bool(self._people or self.openings)
+
     async def store_from_loop(self) -> None:
-        if self._people:
+        if self.has_any:
             await database_sync_to_async(self.store)()
         self.is_stored = True
 
@@ -299,7 +293,7 @@ def record(user_id: Any, model: type[Model], pk: Any, permission: str) -> None:
     refusal = _Refusal(user_id, model, pk, permission)
     with _notes_on(user_id, settings.AUDIT_REFUSED_WRITES) as notes:
         notes.known[refusal] = None
-        notes.came_by(refusal, way_in(), upload_token())
+        notes.came_by(refusal, way_in(), credential())
 
 
 def record_attempt(
@@ -315,7 +309,7 @@ def record_attempt(
     refusal = _Refusal(user_id, model, pk, permission)
     with _notes_on(user_id, settings.AUDIT_REFUSED_WRITES) as notes:
         notes.attempts[refusal].append(among)
-        notes.came_by(refusal, way_in(), upload_token())
+        notes.came_by(refusal, way_in(), credential())
         if in_any_case:
             notes.in_any_case.add(refusal)
 
@@ -339,7 +333,7 @@ def record_unseen(
             if key is None:
                 continue
             refusal = _Refusal(user_id, model, key, permission)
-            notes.came_by(refusal, way_in() if via is None else via, upload_token())
+            notes.came_by(refusal, way_in() if via is None else via, credential())
             if among is None:
                 notes.unfound[refusal] = None
             else:
@@ -360,6 +354,7 @@ class Write:
         self.is_refused = True  # Also if it ends with an exception.
         self.unfound: list[_Unfound] = []
         self.sought: list[_Sought] = []
+        self.opened: list[Opening] = []
 
 
 _write: ContextVar[Write | None] = ContextVar("current_write", default=None)
@@ -379,6 +374,9 @@ def writing() -> Iterator[Write]:
                 record_unseen(user_id, model, [pk], permission, among=among, via=via)
             elif among is None:
                 _record_unread(refusal, via)
+        if not write.is_refused:
+            for opening in write.opened:
+                _record_opening(opening)
         for sought in write.sought:
             if write.is_refused:
                 with _notes_on(sought.user_id, settings.AUDIT_REFUSED_WRITES) as notes:
@@ -416,18 +414,41 @@ def none_of(user_id: Any, rows: QuerySet, permission: str) -> None:
     ``rows`` are all that the name can mean, whoever may read them.
     """
     write = _write.get()
-    sought = _Sought(user_id, rows, permission, way_in(), upload_token())
+    sought = _Sought(user_id, rows, permission, way_in(), credential())
     if write is not None:
         write.sought.append(sought)
     else:
         _record_sought(sought)
 
 
+def opened(user_id: Any, model: type[Model], pk: Any) -> None:
+    """A lookup by READ found this row: the other end of ``not_found``.
+
+    A write shows what it looked up only if it succeeds. Visitors leave no entry, and
+    neither does a script, where nobody waits for an answer.
+    """
+    if not settings.AUDIT_OPENS or not is_recorded(model) or not _is_asking(user_id):
+        return
+    if (pk := as_key(model, pk)) is None:
+        return
+    opening = Opening(user_id, model, pk, way_in(), credential())
+    if (write := _write.get()) is not None:
+        write.opened.append(opening)
+    else:
+        _record_opening(opening)
+
+
+def _record_opening(opening: Opening) -> None:
+    refusals = _collected.get()
+    if refusals is not None and not refusals.is_stored:
+        refusals.openings.add(opening)
+
+
 def _record_unread(refusal: _Refusal, via: str) -> None:
     if _is_asking(refusal.user_id):
         with _notes_on(refusal.user_id, settings.AUDIT_REFUSED_READS) as notes:
             notes.unread[refusal] = None
-            notes.came_by(refusal, via, upload_token())
+            notes.came_by(refusal, via, credential())
 
 
 def _record_sought(sought: _Sought) -> None:
@@ -559,10 +580,22 @@ def stored_separately() -> Iterator[None]:
         refusals.store()
 
 
+def hand_over() -> Openings:
+    """What has been opened so far, for work that outlives the message or request and has to
+    store it. A socket has one thread for the database, and that work needs it next."""
+    openings = Openings()
+    if (current := _collected.get()) is not None:
+        openings, current.openings = current.openings, openings
+    return openings
+
+
 @asynccontextmanager
-async def stored_afterwards() -> AsyncIterator[None]:
-    """For one message of a socket, and for work that outlives the message."""
+async def stored_afterwards(openings: Openings | None = None) -> AsyncIterator[None]:
+    """For one message of a socket, and for work that outlives the message. ``openings``
+    come from ``hand_over``."""
     refusals = Refusals()
+    if openings is not None:
+        refusals.openings = openings
     try:
         with refusals.collecting():
             yield
@@ -588,7 +621,7 @@ async def stored_in_the_background() -> AsyncIterator[None]:
         with refusals.collecting():
             yield
     finally:
-        if refusals._people:
+        if refusals.has_any:
             task = asyncio.create_task(refusals.store_from_loop())
             _storing.add(task)
             task.add_done_callback(_storing.discard)

@@ -70,6 +70,10 @@ class AutomationCredential(django.db.models.Model):
     def __str__(self):
         return f"AutomationCredential({self.pk}, actor={self.user_id})"
 
+    def audit_detail(self) -> dict[str, str]:
+        """What an entry in the audit trail says about it. The name stays when it goes."""
+        return {"api_key_id": str(self.pk), "api_key": self.name}
+
 
 class UserProfileManager(DjangoUserManager["User"]):
     """

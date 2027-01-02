@@ -14,7 +14,7 @@ from opencontractserver.documents.readiness import (
     assess_documents,
     request_repair,
 )
-from opencontractserver.shared.services.authorization import not_found
+from opencontractserver.shared.services.authorization import not_found, opened
 from opencontractserver.shared.services.authorization.corpuses import covered_paths_of
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
@@ -79,6 +79,9 @@ class DocumentReadinessView(APIView):
         corpus = self._corpus(request, document, corpus_id)
         if corpus:
             require_access(request, corpus, PermissionTypes.READ)
+        opened(request.user, Document, document.pk)
+        if corpus_id is not None:
+            opened(request.user, Corpus, corpus.pk)
         return document, corpus
 
     def get(self, request, document_id):

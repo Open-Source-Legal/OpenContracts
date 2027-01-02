@@ -14,6 +14,7 @@ MAX_WALLED_IDS = 1000
 
 WRITE_REFUSED = "write_refused"
 READ_REFUSED = "read_refused"
+OPENED = "opened"
 MADE_PUBLIC = "made_public"
 MADE_PRIVATE = "made_private"
 GROUP_JOINED = "group_joined"
@@ -26,6 +27,7 @@ AUDIT_PRUNED = "audit_pruned"
 AUDIT_ACTIONS = {
     WRITE_REFUSED: "Write refused",
     READ_REFUSED: "Read refused",
+    OPENED: "Opened",
     MADE_PUBLIC: "Made public",
     MADE_PRIVATE: "Made private",
     GROUP_JOINED: "Person joined group",
@@ -48,6 +50,14 @@ MAX_REFUSALS_AT_ONCE = 100
 READ_REFUSED_ONCE_IN_SECONDS = 60 * 60
 """A page asks again and again for what it was refused. That is one entry in this time for
 each person, object and kind of way in, so an agent does not hide behind its person."""
+
+OPENED_MODELS = frozenset({"documents.document", "corpuses.corpus"})
+"""What leaves an entry when somebody opens it, with ``AUDIT_OPENS``."""
+
+OPENED_ONCE_IN_SECONDS = 60 * 60
+"""The same for what a person opens. One page looks a document up many times."""
+
+AUDIT_INSERT_BATCH_SIZE = 1_000
 
 AUDIT_MAINTENANCE = "opencontracts.audit_maintenance"
 """The setting of PostgreSQL that lets a transaction delete from the audit trail. See

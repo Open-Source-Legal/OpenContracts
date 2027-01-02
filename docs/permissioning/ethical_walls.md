@@ -288,8 +288,8 @@ long putting the query together takes, for 4 corpuses.
 ## Audit trail
 
 `walls.AuditEvent` (admin: **Walls → Audit events**, read-only) records who changed
-access, when, for which user or group, and on which object, and what people were
-[refused](#refusals):
+access, when, for which user or group, and on which object, what people were
+[refused](#refusals), and if you want to, what they [opened](#openings):
 
 - every change of a wall, its parties and its objects;
 - every permission that is granted or revoked. Saving the same grants again records
@@ -326,8 +326,8 @@ migrations and the personal corpus of a new account. In a script, wrap the chang
 
 Creating an object grants its creator rights, so a large import or extract adds several
 rows for each document or cell. Only `prune_audit_trail` deletes old entries.
-`WALLS_AUDIT_GRANTS=false` leaves grants out, and the last two [settings](#settings)
-refusals. Everything else is always recorded.
+`WALLS_AUDIT_GRANTS=false` leaves grants out, and two of the [settings](#settings)
+refusals. `AUDIT_OPENS=true` adds openings. Everything else is always recorded.
 
 ### Append-only
 
@@ -425,6 +425,35 @@ Most refused changes also write a line `Access denied: user=… action=… objec
 application log, visitors included. It has IDs only. If a person asked for a row that they
 may not change, the line is there even if no such row exists.
 
+### Openings
+
+With `AUDIT_OPENS=true` an entry `opened` says who opened which document or corpus, when,
+and in `via` by which way: `graphql corpusBySlugs`, `mcp get_document_text`,
+`agent ask_document`, `socket …`, `task …` or `http GET /api/…`. It is off by default,
+because the table then grows with use and says what people work on. If a program came with
+an API key of theirs, `api_key` and `api_key_id` say which. Refusals have them too.
+
+- Somebody opens what they ask for by its ID or address and can read. So each lookup leaves
+  one of two entries, `opened` or `read_refused`, and both come from the same places:
+  `BaseService.get_or_none`, `is_readable` and `find` by themselves, other code with
+  `authorization.opened` next to `not_found`.
+  `tests/architecture/test_openings_are_recorded.py` finds code that has only one of them.
+- The link to a file of a document counts as well, also in a list (`list documents`),
+  because the storage that serves the file does not know who asks for it. An icon shows
+  nothing and does not count.
+- One person and object leave one entry in `OPENED_ONCE_IN_SECONDS` for each kind of way in.
+  A page looks the same document up many times.
+- Entries are stored when the answer is out, like refusals, and take no query before
+  (`shared/openings.py`). If the server stops in between, they are lost.
+- It counts when the row is looked up. A socket or query can still end for another reason.
+- A mutation counts if it succeeds and looked the row up by READ. A run of an extract or
+  analyzer opens documents for whoever started it.
+- **Not recorded:** what a list or a search shows of a document, apart from links to files;
+  visitors; scripts; the Django admin site; downloads that start from a link somebody has
+  already.
+
+Delete old ones with `prune_audit_trail --older-than-days 90 --action opened`.
+
 ## Settings
 
 | Environment variable | Default | Meaning |
@@ -434,3 +463,4 @@ may not change, the line is there even if no such row exists.
 | `WALLS_AUDIT_GRANTS` | `true` | Also audit grants and revocations. |
 | `AUDIT_REFUSED_WRITES` | `true` | Also audit refused writes. |
 | `AUDIT_REFUSED_READS` | `true` | Also audit refused reads. |
+| `AUDIT_OPENS` | `false` | Also audit who [opens](#openings) a document or corpus. |

@@ -29,7 +29,7 @@ import pytest
 from asgiref.sync import async_to_sync, sync_to_async
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
-from django.test import TransactionTestCase
+from django.test import TransactionTestCase, override_settings
 from pydantic_ai.messages import (
     ModelResponse,
     TextPart,
@@ -61,6 +61,8 @@ from opencontractserver.llms.agents.pydantic_ai_agents import PydanticAIDocument
 from opencontractserver.llms.exceptions import ToolConfirmationRequired
 from opencontractserver.llms.tools.tool_factory import CoreTool
 from opencontractserver.llms.tools.tool_registry import TOOLS_REQUIRING_APPROVAL
+from opencontractserver.shared.audit_actor import acting_as
+from opencontractserver.shared.refusals import Refusals
 from opencontractserver.shared.services.authorization.corpus_actions import RunScope
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
@@ -352,6 +354,31 @@ class TestNestedApprovalGates(TransactionTestCase):
 
             self.assertIn("answer", result)
             self.assertEqual(result["answer"], "The document is about testing.")
+
+    @override_settings(AUDIT_OPENS=True)
+    async def test_ask_document_opens_the_document(self):
+        """The audit trail has it, whichever tools the sub-agent then uses."""
+        agent = await self._create_corpus_agent(sub_agent_events=[_FakeFinalEvent()])
+        collected = Refusals()
+        with (
+            patch(
+                _AGENTS_API_FOR_DOC_PATCH,
+                new_callable=AsyncMock,
+                return_value=agent._mock_sub_agent,
+            ),
+            acting_as(self.user),
+            collected.collecting(),
+        ):
+            await self._get_ask_doc(agent)(
+                self._make_ctx(document_id=None),
+                document_id=self.document.id,
+                question="What is it?",
+            )
+        opened = {
+            (each.model, each.pk, each.via)
+            for each in collected.openings.by_key.values()
+        }
+        self.assertIn((Document, self.document.id, "agent ask_document"), opened)
 
     def _create_cross_corpus_group_fixtures(self):
         """Sync ORM setup for the cross-corpus-group test (run off-thread)."""

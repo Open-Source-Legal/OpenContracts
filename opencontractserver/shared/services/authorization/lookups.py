@@ -7,7 +7,7 @@ from opencontractserver.shared import refusals
 from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.types.enums import PermissionTypes
 
-from . import MALFORMED_KEY, codename, not_found, refused
+from . import MALFORMED_KEY, codename, not_found, opened, refused
 from .corpuses import covered_documents
 from .policies import allowed, can
 
@@ -21,8 +21,8 @@ def is_readable(manager, pk, user, *, attempt=True):
         found = rows.filter(pk=pk).exists()
     except MALFORMED_KEY:
         return False
-    if attempt and not found:
-        not_found(user, manager.model, pk)
+    if attempt:
+        (opened if found else not_found)(user, manager.model, pk)
     return found
 
 
@@ -35,6 +35,8 @@ def find(rows, pk, user):
         return None
     if row is None:
         not_found(user, rows.model, pk)
+    else:
+        opened(user, rows.model, row.pk)
     return row
 
 
@@ -48,8 +50,8 @@ def lookup(manager, pk, user, permission=None, *, attempt=True, wanted_for=None)
     One row needs neither the walk over its whole tree nor the prefetches that
     save queries on a list of documents. Its relations load when they are read.
 
-    The audit trail names a row that the person asked for and cannot read. With
-    ``attempt=False`` it does not: for a row that nobody asked for, such as the corpus of
+    The audit trail names a row that the person asked for and cannot read, or a document or
+    corpus that they opened. With ``attempt=False`` it does not: for a row that nobody asked for, such as the corpus of
     a thread, whose title is shown if it can be.
 
     ``wanted_for`` is for the audit trail, with a lookup by READ. It says what a mutation is
@@ -69,7 +71,9 @@ def lookup(manager, pk, user, permission=None, *, attempt=True, wanted_for=None)
     except MALFORMED_KEY:
         return None
     if permission is None or permission == PermissionTypes.READ:
-        if found is None and attempt:
+        if found is not None and attempt:
+            opened(user, model, found.pk)
+        elif attempt:
             not_found(user, model, pk)
             if wanted_for is not None and model is Document:
                 refusals.not_found(
@@ -101,6 +105,8 @@ def lookup_all(manager, pks, user, permission):
     except (ValidationError, *MALFORMED_KEY):
         return None
     if found == wanted:
+        if permission == PermissionTypes.READ:
+            opened(user, manager.model, *found)
         return rows
     if permission == PermissionTypes.READ:
         for pk in wanted - found:

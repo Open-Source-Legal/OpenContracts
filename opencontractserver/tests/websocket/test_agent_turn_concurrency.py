@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncIterator, Callable
+from threading import Event
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
@@ -32,6 +33,7 @@ from opencontractserver.llms.agents.core_agents import (
     FinalEvent,
     MessageState,
 )
+from opencontractserver.shared.openings import Openings
 from opencontractserver.tests.base import WebsocketFixtureBaseTestCase
 from opencontractserver.tests.websocket_communicator import WebsocketCommunicator
 from opencontractserver.users.models import User
@@ -114,6 +116,33 @@ class AgentTurnConcurrencyTests(WebsocketFixtureBaseTestCase):
 
     def _tasks_left(self, baseline: set[asyncio.Task]) -> set[asyncio.Task]:
         return asyncio.all_tasks() - baseline
+
+    @override_settings(AUDIT_OPENS=True)
+    async def test_what_a_question_opens_is_stored_after_the_answer(self) -> None:
+        """The turn uses the same thread for the database, and must not wait for that."""
+        order: list[str] = []
+        stored = Event()
+
+        async def answer(query):
+            order.append("answer")
+            yield _final("Yes.")
+
+        def store(openings):
+            if openings:
+                order.append("store")
+                stored.set()
+
+        self._use_agent(ScriptedAgent(answer))
+        with patch.object(Openings, "store", store):
+            socket = await self._connect()
+            for _ in range(2):
+                # What came before, such as the connection, is through with that.
+                await asyncio.to_thread(stored.wait, 10)
+                stored.clear()
+                await socket.send_json_to({"query": "Is it signed?"})
+                await self._receive(socket, "ASYNC_FINISH")
+            await socket.disconnect()
+        self.assertEqual(order, ["store", *["answer", "store"] * 2])
 
     async def test_sub_agent_approval_reaches_the_turn_that_waits_for_it(self) -> None:
         """The decision is a later frame, so the turn must not block reading it.

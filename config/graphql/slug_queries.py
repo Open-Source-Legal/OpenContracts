@@ -36,6 +36,7 @@ from config.graphql._util import strip_unset
 from config.graphql.corpus_queries import _corpus_count_subqueries
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.services import DocumentAddressService
+from opencontractserver.shared.services.authorization import opened
 from opencontractserver.shared.services.base import BaseService
 
 
@@ -70,6 +71,8 @@ def _resolve_Query_corpus_by_slugs(root, info, user_slug: str, corpus_slug: str)
             Corpus.objects.filter(creator__slug=user_slug, slug=corpus_slug),
             info.context.user,
         )
+    else:
+        opened(info.context.user, Corpus, corpus.pk)
     return corpus
 
 

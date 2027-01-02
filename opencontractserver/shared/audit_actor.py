@@ -83,7 +83,17 @@ def upload_token() -> Any:
     the corpus, act for somebody else. So the token is not passed on to them.
     """
     token = getattr(_source.get(), "auth", None)
-    return token if hasattr(token, "audit_detail") else None
+    return token if hasattr(token, "worker_account") else None
+
+
+def credential() -> Any:
+    """What let the person in, if it was not a login: the token of a worker, or an
+    ``AutomationCredential``. Tasks are not told about either."""
+    source = _source.get()
+    if isinstance(source, _Sender):
+        return None
+    key = getattr(getattr(source, "user", None), "automation_credential", None)
+    return upload_token() or key
 
 
 @contextmanager

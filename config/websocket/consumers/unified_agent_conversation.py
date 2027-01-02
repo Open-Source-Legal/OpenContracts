@@ -88,7 +88,8 @@ from opencontractserver.llms.tools.delegation_tools import (
     filter_by_scope,
 )
 from opencontractserver.llms.types import AgentFramework
-from opencontractserver.shared.refusals import stored_afterwards
+from opencontractserver.shared.openings import Openings
+from opencontractserver.shared.refusals import hand_over, stored_afterwards
 from opencontractserver.shared.request_memo import deciding
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.utils.ids import primary_key
@@ -539,7 +540,7 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
                 )
             )
             return
-        task = asyncio.create_task(self._run_turn(turn))
+        task = asyncio.create_task(self._run_in_background(turn, hand_over()))
         self._frame_tasks.add(task)
         task.add_done_callback(self._frame_finished)
 
@@ -605,6 +606,14 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
             data={"error": f"Error during message processing: {error}"},
         )
 
+    async def _run_in_background(
+        self, turn: Callable[[], Awaitable[None]], opened: Openings
+    ) -> None:
+        """A turn can outlive its message, and what ``dispatch`` stores of it. ``opened`` is
+        what the message has opened before."""
+        async with stored_afterwards(opened):
+            await self._run_turn(turn)
+
     async def _run_turn(self, turn: Callable[[], Awaitable[None]]) -> None:
         """Run an agent turn once every turn requested before it has ended."""
         behind_other_frames = len(self._frame_tasks) > 1
@@ -615,23 +624,21 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
             # minutes ago if it had to wait.
             if behind_other_frames and not await self.ensure_authorized():
                 return
-            # It can outlive the message, and what ``dispatch`` stores of it.
-            async with stored_afterwards():
-                try:
-                    if not await self._may_write():
-                        await self._send_safe(
-                            msg_type="SYNC_CONTENT",
-                            data={"error": ConversationService.LOCKED},
-                        )
-                    elif not await self._has_agent_config():
-                        await self._send_safe(
-                            msg_type="SYNC_CONTENT",
-                            data={"error": "No agent is available for this chat."},
-                        )
-                    else:
-                        await turn()
-                except Exception as e:
-                    await self._report_frame_error(e)
+            try:
+                if not await self._may_write():
+                    await self._send_safe(
+                        msg_type="SYNC_CONTENT",
+                        data={"error": ConversationService.LOCKED},
+                    )
+                elif not await self._has_agent_config():
+                    await self._send_safe(
+                        msg_type="SYNC_CONTENT",
+                        data={"error": "No agent is available for this chat."},
+                    )
+                else:
+                    await turn()
+            except Exception as e:
+                await self._report_frame_error(e)
 
     async def _may_write(self) -> bool:
         """Whether the user can still write in the conversation of this socket.
