@@ -21,6 +21,7 @@ from opencontractserver.shared.services.authorization.corpus_actions import (
     start_or_refuse,
 )
 from opencontractserver.shared.services.authorization.corpuses import active_paths
+from opencontractserver.shared.services.authorization.other_rules import also_decides
 from opencontractserver.shared.services.authorization.roles import administers, owns
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
@@ -738,3 +739,20 @@ class CorpusActionService(BaseService):
             .values_list("document_id", flat=True)
             .distinct()
         )
+
+
+def _changes(user: Any, action: CorpusAction) -> bool:
+    change = PermissionTypes.UPDATE
+    return (
+        CorpusActionService.user_has(action.corpus, user, change)
+        and owns(user, action, change)
+        and (not action.run_on_all_corpuses or administers(user, action, change))
+    )
+
+
+also_decides(
+    "corpuses.CorpusAction",
+    "change it",
+    "corpuses/services/corpus_actions.py::update_action",
+    _changes,
+)

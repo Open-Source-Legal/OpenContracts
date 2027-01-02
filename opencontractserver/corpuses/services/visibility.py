@@ -20,6 +20,7 @@ from opencontractserver.constants.corpus_lifecycle import PUBLISH_BATCH_SIZE
 from opencontractserver.shared.access_events import set_public
 from opencontractserver.shared.services.authorization import refused
 from opencontractserver.shared.services.authorization.labels import can_show
+from opencontractserver.shared.services.authorization.other_rules import also_decides
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 
@@ -257,3 +258,11 @@ class CorpusVisibilityService(BaseService):
         return Document.objects.filter(
             version_tree_id__in=trees, is_public=True
         ).exclude(Exists(shown))
+
+
+also_decides(
+    "corpuses.Corpus",
+    "publish documents in it",
+    "corpuses/services/visibility.py::publish_error",
+    lambda user, corpus: not CorpusVisibilityService.publish_error(user, corpus),
+)

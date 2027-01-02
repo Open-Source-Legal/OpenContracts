@@ -23,6 +23,7 @@ from opencontractserver.shared.services.authorization.corpuses import (
 from opencontractserver.shared.services.authorization.deletion import (
     column_reaches_beyond,
 )
+from opencontractserver.shared.services.authorization.other_rules import also_decides
 from opencontractserver.shared.services.authorization.roles import own_row
 from opencontractserver.shared.services.authorization.sources import (
     editable_columns,
@@ -783,3 +784,17 @@ class ExtractService(BaseService):
                 user, corpus, include_caml=True
             )
         return documents.filter(pk__in=allowed.values("pk"))
+
+
+also_decides(
+    "corpuses.Corpus",
+    "start an extract in it",
+    "extracts/services/extract_service.py::corpus_to_run_in",
+    lambda user, corpus: ExtractService.corpus_to_run_in(user, corpus.pk),
+)
+also_decides(
+    "extracts.Extract",
+    "run it",
+    "extracts/services/extract_service.py::startable",
+    lambda user, extract: ExtractService.startable(user, extract.pk),
+)

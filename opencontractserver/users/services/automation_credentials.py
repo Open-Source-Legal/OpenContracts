@@ -21,6 +21,7 @@ from opencontractserver.constants.users import (
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.shared.access_events import record_credential
 from opencontractserver.shared.services.authorization import one_of, refused
+from opencontractserver.shared.services.authorization.other_rules import also_decides
 from opencontractserver.shared.services.authorization.roles import (
     owned_rows,
     site_admin,
@@ -408,3 +409,11 @@ def _check_import(user, kind, metadata):
         require_scope(user, Scope.CORPUS_PUBLISH, target)
     elif metadata.get("make_public"):
         require_scope(user, Scope.CORPUS_PUBLISH, target)
+
+
+also_decides(
+    "corpuses.Corpus",
+    "issue API keys for it",
+    "users/services/automation_credentials.py::_management_corpuses",
+    lambda user, corpus: _management_corpuses(user).filter(pk=corpus.pk).exists(),
+)

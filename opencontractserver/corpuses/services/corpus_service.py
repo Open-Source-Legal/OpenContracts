@@ -35,6 +35,7 @@ from opencontractserver.corpuses.services.visibility import CorpusVisibilityServ
 from opencontractserver.shared.db_utils import hold_row
 from opencontractserver.shared.services.authorization import opened, refused
 from opencontractserver.shared.services.authorization.ethical_walls import walled
+from opencontractserver.shared.services.authorization.other_rules import also_decides
 from opencontractserver.shared.services.authorization.roles import is_creator, owns
 from opencontractserver.shared.services.authorization.standard import (
     is_locked_by_other,
@@ -857,3 +858,11 @@ class CorpusService(BaseService):
         it, so all of them go. Grants to groups stay, and the corpus can be shared again.
         """
         set_permissions_for_obj_to_user(former_creator_id, corpus, [])
+
+
+also_decides(
+    "corpuses.Corpus",
+    "write its description, have a logo drawn and choose another embedder",
+    "corpuses/services/corpus_service.py::creator_may_change",
+    CorpusService.creator_may_change,
+)

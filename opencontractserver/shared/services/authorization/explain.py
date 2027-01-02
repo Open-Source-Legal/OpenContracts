@@ -6,32 +6,44 @@ for people to read, so nothing may be decided with them.
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass, replace
-from typing import Any, NamedTuple
+from importlib import import_module
+from pkgutil import iter_modules
+from typing import Any
 
-from django.db.models import Exists, OuterRef
+from django.apps import apps
+from django.db.models import Exists, Model, OuterRef
+from django.utils.module_loading import module_has_submodule
 from walls import barriers
 
 from opencontractserver.conversations.models import ChatMessage, Conversation
-from opencontractserver.corpuses.models import Corpus
+from opencontractserver.corpuses.models import Corpus, CorpusAction
 from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.extracts.models import Column
 from opencontractserver.shared.grant_cache import grant_table
+from opencontractserver.shared.refusals import only_asking
 from opencontractserver.shared.user_can_mixin import (
     is_deactivated,
     resolve_user_for_user_can,
 )
 from opencontractserver.types.enums import PermissionTypes as P
 
-from .actions import ALL, CRUD, VERBS
-from .corpus_actions import can_manage
+from .actions import ALL, CRUD, VERBS, components
+from .annotations import creation_paths
+from .corpus_actions import can_manage, can_start
 from .corpuses import (
     can_change_memory,
+    can_open,
+    can_read_memory,
     can_replace_document,
     can_view_moderators,
     covered_paths,
 )
+from .deletion import column_reaches_beyond, reaching_a_hold
 from .discussions import can_edit_message, can_moderate, can_remove, postable
+from .imports import import_destinations
+from .labels import can_extend_labels
+from .other_rules import SERVICE_RULES, OtherRule
 from .policies import can, policy_for
 from .standard import is_shown_by_public_corpus, readable_rows
 
@@ -62,14 +74,6 @@ class Explanation:
         return "\n".join(self.lines())
 
 
-class OtherRule(NamedTuple):
-    """What someone may do to a row by a rule that is not among ``POLICIES``."""
-
-    what: str
-    decided_by: str
-    holds: Callable[[Any, Any], bool]
-
-
 def _replaces(user, document) -> bool:
     """In one of its corpuses. That takes UPDATE there as well."""
     paths = DocumentPath.objects.live(document=document).select_related("corpus")
@@ -80,16 +84,46 @@ def _replaces(user, document) -> bool:
     )
 
 
+def _annotates(user, document) -> bool:
+    """In one of its corpuses."""
+    paths = DocumentPath.objects.live(document=document)
+    return any(
+        creation_paths(user, path.corpus_id).filter(document=document).exists()
+        for path in paths
+    )
+
+
+def _extends(user, corpus) -> bool:
+    return can_extend_labels(user, corpus, attempt=False)
+
+
+def _deletes_values(user, column) -> bool:
+    return can(user, column, P.DELETE) and not column_reaches_beyond(user, column)
+
+
+def _imports(user, corpus) -> bool:
+    return import_destinations(user).filter(pk=corpus.pk).exists()
+
+
+def _imports_annotated(user, corpus) -> bool:
+    corpuses = import_destinations(user, annotated=True)
+    return corpuses.filter(pk=corpus.pk).exists()
+
+
 def _writes_in(user, thread) -> bool:
     return postable(Conversation.objects.filter(pk=thread.pk), user).exists()
 
 
-OTHER_RULES: dict[Any, tuple[OtherRule, ...]] = {
+# The rules in this package, by model.
+OTHER_RULES: dict[type[Model], tuple[OtherRule, ...]] = {
     Document: (
+        OtherRule("annotate it", "annotations.py::creation_paths", _annotates),
+        OtherRule("open it in a corpus", "corpuses.py::can_open", can_open),
         OtherRule("replace it", "corpuses.py::can_replace_document", _replaces),
     ),
     Corpus: (
         OtherRule("run its actions", "corpus_actions.py::can_manage", can_manage),
+        OtherRule("read its memory", "corpuses.py::can_read_memory", can_read_memory),
         OtherRule(
             "change its memory", "corpuses.py::can_change_memory", can_change_memory
         ),
@@ -98,7 +132,17 @@ OTHER_RULES: dict[Any, tuple[OtherRule, ...]] = {
             "corpuses.py::can_view_moderators",
             can_view_moderators,
         ),
+        OtherRule(
+            "add labels to its label set", "labels.py::can_extend_labels", _extends
+        ),
+        OtherRule("upload to it", "imports.py::import_destinations", _imports),
+        OtherRule(
+            "upload to it with annotations",
+            "imports.py::import_destinations",
+            _imports_annotated,
+        ),
     ),
+    CorpusAction: (OtherRule("start it", "corpus_actions.py::can_start", can_start),),
     Conversation: (
         OtherRule("write in it", "discussions.py::postable", _writes_in),
         OtherRule(
@@ -112,16 +156,48 @@ OTHER_RULES: dict[Any, tuple[OtherRule, ...]] = {
         OtherRule("edit it", "discussions.py::can_edit_message", can_edit_message),
         OtherRule("delete it", "discussions.py::can_remove", can_remove),
     ),
+    Column: (
+        OtherRule(
+            "delete it with its values",
+            "deletion.py::column_reaches_beyond",
+            _deletes_values,
+        ),
+    ),
 }
+# For a row of any model, if the question is about deleting it. A wall around a record of
+# something that has to stay keeps what that hangs on.
+DELETED_ALONG = OtherRule(
+    "delete what goes along with it",
+    "deletion.py::reaching_a_hold",
+    lambda user, row: reaching_a_hold(user, [row]) is None,
+)
 
 
-def _besides(user, row) -> list[str]:
-    """What ``OTHER_RULES`` say about ``user``, whichever action was asked about."""
-    return [
-        f"{'may' if rule.holds(user, row) else 'may not'} {rule.what} "
-        f"({rule.decided_by})"
-        for rule in OTHER_RULES.get(type(row), ())
-    ]
+def load_service_rules() -> None:
+    """Import every app service. A command does not do that by itself."""
+    for config in apps.get_app_configs():
+        if config.name.startswith("opencontractserver.") and module_has_submodule(
+            config.module, "services"
+        ):
+            services = import_module(f"{config.name}.services")
+            # A single module in some apps.
+            for found in iter_modules(getattr(services, "__path__", ())):
+                import_module(f"{services.__name__}.{found.name}")
+
+
+def _besides(user, row, action) -> list[str]:
+    """What the rules outside the policy table say about ``user``. They answer whichever
+    action was asked about, except for ``DELETED_ALONG``."""
+    load_service_rules()
+    rules = [*OTHER_RULES.get(type(row), ()), *SERVICE_RULES[row._meta.label]]
+    if P.DELETE in components(action):
+        rules.append(DELETED_ALONG)
+    with only_asking():
+        return [
+            f"{'may' if rule.holds(user, row) else 'may not'} {rule.what} "
+            f"({rule.decided_by})"
+            for rule in sorted(rules, key=lambda rule: rule.what)
+        ]
 
 
 def _needed(action):
@@ -218,7 +294,7 @@ def explain_access(user: Any, row: Any, action: P) -> Explanation:
     answer = _explain(user, row, action)
     if actor is None or is_deactivated(actor):
         return answer
-    return replace(answer, besides=tuple(_besides(actor, row)))
+    return replace(answer, besides=tuple(_besides(actor, row, action)))
 
 
 def _explain(user, row, action) -> Explanation:

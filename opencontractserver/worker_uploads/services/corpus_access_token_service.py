@@ -17,7 +17,12 @@ from typing import TYPE_CHECKING, Any
 from django.db import transaction
 
 from opencontractserver.shared.services.authorization import one_of
-from opencontractserver.shared.services.authorization.roles import own_row, owned_rows
+from opencontractserver.shared.services.authorization.other_rules import also_decides
+from opencontractserver.shared.services.authorization.roles import (
+    own_row,
+    owned_rows,
+    owns,
+)
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
@@ -170,3 +175,11 @@ class CorpusAccessTokenService(BaseService):
             token.save(update_fields=["is_active"])
         cls.log_action("Revoked", token, user)
         return ServiceResult.success(None)
+
+
+also_decides(
+    "corpuses.Corpus",
+    "issue upload tokens for it",
+    "worker_uploads/services/corpus_access_token_service.py::create_token",
+    lambda user, corpus: owns(user, corpus, PermissionTypes.PERMISSION, admins=True),
+)

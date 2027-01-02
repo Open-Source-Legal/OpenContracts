@@ -8,6 +8,7 @@ from collections.abc import Collection
 from typing import TYPE_CHECKING, Any
 
 from opencontractserver.shared.services import BaseService, ServiceResult
+from opencontractserver.shared.services.authorization.other_rules import also_decides
 from opencontractserver.shared.services.authorization.roles import own_row
 from opencontractserver.types.enums import PermissionTypes
 
@@ -110,3 +111,11 @@ class ModeratorService(BaseService):
         moderator.permissions = list(permissions)
         moderator.save(update_fields=["permissions"])
         return ServiceResult.success(None)
+
+
+also_decides(
+    "corpuses.Corpus",
+    "appoint its moderators",
+    "conversations/services/moderators.py::_own_corpus",
+    lambda user, corpus: ModeratorService._own_corpus(user, corpus.pk),
+)

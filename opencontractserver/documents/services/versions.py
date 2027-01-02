@@ -27,6 +27,7 @@ from opencontractserver.shared.services.authorization.corpuses import (
     active_paths,
     can_replace_document,
 )
+from opencontractserver.shared.services.authorization.other_rules import also_decides
 from opencontractserver.shared.services.authorization.standard import readable_rows
 from opencontractserver.types.enums import PermissionTypes
 
@@ -195,3 +196,22 @@ class DocumentVersionService(BaseService):
             )
         cls.log_action(f"Restored document version {version.pk} in", corpus, user)
         return ServiceResult.success(new_path)
+
+
+def _restores(user, document) -> bool:
+    """In one of its corpuses."""
+    from opencontractserver.documents.models import DocumentPath
+
+    corpuses = DocumentPath.objects.live(document=document).values_list("corpus_id")
+    return any(
+        DocumentVersionService.can_restore(user, document, corpus_id)
+        for (corpus_id,) in corpuses
+    )
+
+
+also_decides(
+    "documents.Document",
+    "put an earlier version of it back",
+    "documents/services/versions.py::can_restore",
+    _restores,
+)

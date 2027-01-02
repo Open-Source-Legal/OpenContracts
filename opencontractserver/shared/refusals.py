@@ -271,13 +271,26 @@ class Refusals:
 
 
 _collected: ContextVar[Refusals | None] = ContextVar("refusals", default=None)
+_asking: ContextVar[bool] = ContextVar("only_asking", default=False)
+
+
+@contextmanager
+def only_asking() -> Iterator[None]:
+    """Nobody attempts anything in here. An administrator wants to know what somebody may
+    do, for instance. So neither the log nor the audit trail says that it was refused.
+    """
+    token = _asking.set(True)
+    try:
+        yield
+    finally:
+        _asking.reset(token)
 
 
 @contextmanager
 def _notes_on(user_id: Any, wanted: bool) -> Iterator[Refusals]:
     """``wanted`` is the setting for this kind of refusal."""
     refusals = _collected.get()
-    if user_id is None or not wanted:
+    if user_id is None or not wanted or _asking.get():
         yield Refusals()  # Nobody stores these.
     elif refusals is not None and not refusals.is_stored:
         yield refusals
@@ -440,7 +453,7 @@ def opened(user_id: Any, model: type[Model], pk: Any) -> None:
 
 def _record_opening(opening: Opening) -> None:
     refusals = _collected.get()
-    if refusals is not None and not refusals.is_stored:
+    if refusals is not None and not refusals.is_stored and not _asking.get():
         refusals.openings.add(opening)
 
 
@@ -464,6 +477,8 @@ def _is_asking(user_id: Any) -> bool:
 
 
 def write_line(user_id: Any, action: Any, model: type[Model], pk: Any) -> None:
+    if _asking.get():
+        return
     _access_log.info(
         "Access denied: user=%s action=%s object=%s:%s",
         user_id,
