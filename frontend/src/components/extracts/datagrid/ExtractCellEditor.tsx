@@ -8,9 +8,7 @@ import {
   Input,
 } from "@os-legal/ui";
 import { JSONSchema7 } from "json-schema";
-import JsonView from "@uiw/react-json-view";
-import { darkTheme } from "@uiw/react-json-view/dark";
-import { OS_LEGAL_COLORS } from "../../../assets/configurations/osLegalStyles";
+import { JsonEditor } from "../../widgets/json/JsonEditor";
 
 interface ExtractCellEditorProps {
   row: any;
@@ -49,8 +47,9 @@ export const ExtractCellEditor: React.FC<ExtractCellEditorProps> = ({
     setValue(event.target.checked);
   };
 
-  const handleJsonChange = (updatedValue: any) => {
-    setValue(updatedValue);
+  const closeJsonModal = () => {
+    setValue(initialValue);
+    setIsJsonModalOpen(false);
   };
 
   const handleCommit = () => {
@@ -59,7 +58,7 @@ export const ExtractCellEditor: React.FC<ExtractCellEditorProps> = ({
   };
 
   const renderJsonEditor = () => (
-    <Modal open={isJsonModalOpen} onClose={() => setIsJsonModalOpen(false)}>
+    <Modal open={isJsonModalOpen} onClose={closeJsonModal}>
       <ModalHeader>Edit {column.name}</ModalHeader>
       <ModalBody
         style={{
@@ -67,29 +66,20 @@ export const ExtractCellEditor: React.FC<ExtractCellEditorProps> = ({
           overflow: "auto",
         }}
       >
-        <JsonView
-          src={value}
-          theme={{
-            ...darkTheme,
-            backgroundColor: "#0f172a",
-            fontSize: "14px",
-            borderRadius: "8px",
-          }}
-          displayDataTypes={true}
-          displayObjectSize={true}
-          enableClipboard={true}
-          onEdit={(edit: any) => {
-            handleJsonChange(edit.updated_src);
-          }}
-          indentWidth={4}
-          collapsed={false}
+        <JsonEditor
+          initialValue={initialValue || (extractIsList ? [] : {})}
+          onChange={setValue}
         />
       </ModalBody>
       <ModalFooter>
-        <Button variant="secondary" onClick={() => setIsJsonModalOpen(false)}>
+        <Button variant="secondary" onClick={closeJsonModal}>
           Cancel
         </Button>
-        <Button variant="primary" onClick={handleCommit}>
+        <Button
+          variant="primary"
+          onClick={handleCommit}
+          disabled={value === undefined}
+        >
           Save
         </Button>
       </ModalFooter>

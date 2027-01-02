@@ -198,13 +198,13 @@ The engagement metrics system provides aggregated statistics about corpus partic
 
 ### GraphQL Integration
 
-**Type**: `CorpusEngagementMetricsType` — see [`config/graphql/graphene_types.py`](../../config/graphql/graphene_types.py) for the full type definition. Exposes all metric fields. Returns `None` if metrics haven't been calculated yet.
+**Type**: `CorpusEngagementMetricsType` — see [`config/graphql/corpus_types.py`](../../config/graphql/corpus_types.py) for the full type definition. Exposes all metric fields. Returns `None` if metrics haven't been calculated yet.
 
 **Corpus Field**: `engagementMetrics` on `CorpusType` — resolves the OneToOne relation.
 
 **User Reputation Fields**: `reputationGlobal` and `reputationForCorpus(corpusId)` on `UserType`. Both return 0 if no reputation record exists.
 
-**Leaderboard Queries**: [`config/graphql/queries.py`](../../config/graphql/queries.py) — `corpusLeaderboard(corpusId, limit)` and `globalLeaderboard(limit)` return top contributors by reputation score.
+**Leaderboard Queries**: [`config/graphql/social_queries.py`](../../config/graphql/social_queries.py) — `corpusLeaderboard(corpusId, limit)` and `globalLeaderboard(limit)` return top contributors by reputation score.
 
 ```graphql
 # Example: Get corpus engagement metrics

@@ -21,7 +21,7 @@ The notification system provides real-time alerts to users about important event
    - Automatically create notifications in response to events
    - Connected via Django signals (post_save)
 
-3. **GraphQL API** (`config/graphql/notification_mutations.py`, `config/graphql/queries.py`)
+3. **GraphQL API** (`config/graphql/notification_mutations.py`, `config/graphql/social_queries.py`)
    - Queries for retrieving notifications
    - Mutations for managing notifications
 
@@ -135,7 +135,7 @@ query {
     first: 20
     after: "cursor"
     isRead: false
-    notificationType: "REPLY"
+    notificationType: REPLY
   ) {
     edges {
       node {
@@ -406,8 +406,8 @@ Potential improvements:
 
 ## API Reference
 
-For complete API documentation including all fields and filters, see:
-- [GraphQL API Documentation](./graphql_api.md#notification-system)
+For all fields and filters, see:
+- `config/graphql/social_types.py::NotificationType` and `config/graphql/social_queries.py::q_notifications`
 - [Real-Time WebSocket Protocol](../frontend/real-time-notifications.md)
 
 ---

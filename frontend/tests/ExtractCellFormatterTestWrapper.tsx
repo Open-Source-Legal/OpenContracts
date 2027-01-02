@@ -11,6 +11,7 @@ interface WrapperProps {
   isExtractComplete: boolean;
   readOnly?: boolean;
   cell?: DatacellType;
+  onEdit?: (cellId: string, editedData: any) => void;
 }
 
 export const ExtractCellFormatterTestWrapper: React.FC<WrapperProps> = ({
@@ -19,6 +20,7 @@ export const ExtractCellFormatterTestWrapper: React.FC<WrapperProps> = ({
   isExtractComplete,
   readOnly = false,
   cell,
+  onEdit = () => {},
 }) => (
   <MockedProvider mocks={[]} addTypename={false}>
     <MemoryRouter>
@@ -29,7 +31,7 @@ export const ExtractCellFormatterTestWrapper: React.FC<WrapperProps> = ({
           cellId="test-cell-1"
           onApprove={() => {}}
           onReject={() => {}}
-          onEdit={() => {}}
+          onEdit={onEdit}
           readOnly={readOnly}
           isExtractComplete={isExtractComplete}
           schema={{ type: "string" }}

@@ -43,6 +43,7 @@ from opencontractserver.shared.services.authorization.wall_cover import copy_wal
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.shared.slug_utils import (
+    ambiguous_slug_message,
     format_corpus_address,
     parse_corpus_address,
 )
@@ -131,16 +132,17 @@ class CorpusService(BaseService):
             cls.not_found(user, Corpus.objects.filter(**meant))
             raise Corpus.DoesNotExist("Corpus matching query does not exist.")
         if len(found) > 1 and not is_creator(user, found[0]):
-            listed = [
-                format_corpus_address(slug, corpus.creator.slug)
-                for corpus in found[:MAX_AMBIGUOUS_CORPUSES_LISTED]
-            ]
-            if len(found) > MAX_AMBIGUOUS_CORPUSES_LISTED:
-                listed.append("and others")
             raise Corpus.MultipleObjectsReturned(
-                f"Several corpuses share the slug '{slug}'. Name the creator too, "
-                "by their creator_slug. The matches, as creator_slug/corpus_slug: "
-                f"{', '.join(listed)}"
+                ambiguous_slug_message(
+                    f"Several corpuses share the slug '{slug}'",
+                    creator_field="creator_slug",
+                    form="creator_slug/corpus_slug",
+                    addresses=[
+                        format_corpus_address(slug, corpus.creator.slug)
+                        for corpus in found
+                    ],
+                    limit=MAX_AMBIGUOUS_CORPUSES_LISTED,
+                )
             )
         cls.opened(user, Corpus, found[0].pk)
         return found[0]

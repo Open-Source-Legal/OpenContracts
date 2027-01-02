@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 if TYPE_CHECKING:
     from opencontractserver.annotations.models import Annotation, Relationship
@@ -14,6 +14,26 @@ if TYPE_CHECKING:
     from opencontractserver.llms.vector_stores.core_relationship_vector_store import (
         RelationshipVectorSearchResult,
     )
+
+
+# The columns of a document that make a ``DocumentName``, in its order.
+DOCUMENT_NAME_COLUMNS = ("slug", "title", "creator__slug")
+
+
+class DocumentName(NamedTuple):
+    """What a search hit says about the document it is in."""
+
+    slug: str | None = None
+    title: str | None = None
+    creator_slug: str | None = None
+
+    def as_fields(self) -> dict:
+        return {
+            "document_slug": self.slug,
+            # Needed to name the document when others in the corpus share the slug.
+            "document_creator_slug": self.creator_slug,
+            "document_title": self.title or "",
+        }
 
 
 def _truncate(text: str, max_chars: int) -> str:
@@ -73,6 +93,9 @@ def format_document_summary(document: Document) -> dict:
     """Format a document for list display."""
     return {
         "slug": document.slug,
+        # A document slug is unique per creator only; it takes both to name one. The
+        # key is that of the argument, because ``creator_slug`` means the corpus there.
+        "document_creator_slug": document.creator.slug,
         "title": document.title or "",
         "description": document.description or "",
         "page_count": document.page_count or 0,
@@ -107,7 +130,7 @@ def format_annotation(annotation: Annotation) -> dict:
 def format_search_passage(
     annotation: Annotation,
     similarity_score: float | None = None,
-    struct_doc_lookup: dict[int, tuple[str | None, str]] | None = None,
+    struct_doc_lookup: Mapping[int, tuple[str | None, ...]] | None = None,
 ) -> dict:
     """Format an annotation as a passage-level search hit.
 
@@ -115,7 +138,7 @@ def format_search_passage(
     FK. Structural annotations carry ``document_id=NULL`` and reach their
     document only through ``structural_set`` (mirrored by the document's
     ``structural_annotation_set``); for those, callers must pass a
-    ``struct_doc_lookup`` mapping ``structural_set_id -> (slug, title)``.
+    ``struct_doc_lookup`` mapping ``structural_set_id -> DocumentName``.
     The lookup is supplied (rather than resolved lazily) because a structural
     set can be shared across documents/corpuses, so the slug must be picked
     within the caller's corpus scope — an unscoped lookup could mislabel the
@@ -125,14 +148,13 @@ def format_search_passage(
     from opencontractserver.constants.mcp import MCP_SEARCH_SNIPPET_MAX_CHARS
 
     structural_set_id: int | None = getattr(annotation, "structural_set_id", None)
+    name = DocumentName()
     if annotation.document_id:
         doc = annotation.document
-        doc_slug = doc.slug if doc else None
-        doc_title = (doc.title or "") if doc else ""
+        if doc:
+            name = DocumentName(doc.slug, doc.title, doc.creator.slug)
     elif struct_doc_lookup and structural_set_id is not None:
-        doc_slug, doc_title = struct_doc_lookup.get(structural_set_id, (None, ""))
-    else:
-        doc_slug, doc_title = None, ""
+        name = DocumentName(*struct_doc_lookup.get(structural_set_id, name))
 
     return {
         "type": "passage",
@@ -143,8 +165,7 @@ def format_search_passage(
         # surface the same annotation once per stored vector). Matches the
         # ``annotation_id`` key used by ``format_relationship`` nodes.
         "annotation_id": str(annotation.id),
-        "document_slug": doc_slug,
-        "document_title": doc_title,
+        **name.as_fields(),
         "page": annotation.page,
         "text": _truncate(annotation.raw_text or "", MCP_SEARCH_SNIPPET_MAX_CHARS),
         "structural": annotation.structural,
@@ -156,35 +177,34 @@ def format_search_passage(
 
 def format_search_block(
     result: RelationshipVectorSearchResult,
-    doc_lookup: dict[int, tuple[str | None, str]] | None = None,
+    doc_lookup: Mapping[int, tuple[str | None, ...]] | None = None,
 ) -> dict:
     """Format a ``RelationshipVectorSearchResult`` as a block-level search hit.
 
     ``result`` already carries ``block_text``, ``label_text``, ``document_id``
-    and member ids, so only a light document slug/title lookup is needed.
+    and member ids, so only a light lookup of the document's name is needed.
     Expose the relationship id for stable deduplication of truncated previews.
 
     Callers formatting many blocks (e.g. ``search_corpus``) should pass a
-    pre-fetched ``doc_lookup`` mapping ``document_id -> (slug, title)`` to avoid
-    a per-block ``Document`` query (N+1). When omitted, the slug/title is looked
-    up lazily so single-block callers stay correct.
+    pre-fetched ``doc_lookup`` mapping ``document_id -> DocumentName`` to avoid
+    a per-block ``Document`` query (N+1). When omitted, the name is looked up
+    lazily so single-block callers stay correct.
     """
     from opencontractserver.constants.mcp import MCP_BLOCK_SNIPPET_MAX_CHARS
 
-    doc_slug, doc_title = None, ""
+    name = DocumentName()
     if result.document_id:
         if doc_lookup is not None:
-            doc_slug, doc_title = doc_lookup.get(result.document_id, (None, ""))
+            name = DocumentName(*doc_lookup.get(result.document_id, name))
         else:
             from opencontractserver.documents.models import Document
 
-            doc = (
+            found = (
                 Document.objects.filter(pk=result.document_id)
-                .only("slug", "title")
+                .values_list(*DOCUMENT_NAME_COLUMNS)
                 .first()
             )
-            if doc:
-                doc_slug, doc_title = doc.slug, (doc.title or "")
+            name = DocumentName(*(found or name))
 
     member_count = (1 if result.source_annotation_id else 0) + len(
         result.target_annotation_ids
@@ -194,8 +214,7 @@ def format_search_block(
         "relationship_id": (
             str(result.relationship.pk) if result.relationship is not None else None
         ),
-        "document_slug": doc_slug,
-        "document_title": doc_title,
+        **name.as_fields(),
         "page": None,
         "label": result.label_text,
         "text": _truncate(result.block_text or "", MCP_BLOCK_SNIPPET_MAX_CHARS),
