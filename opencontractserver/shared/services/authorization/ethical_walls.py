@@ -180,8 +180,8 @@ def _walled(user: Any, model: type[Model], pks: list[Any], permission: P) -> lis
     """For each ID whether a wall stands before it. At most one query.
 
     Permissions that no wall names share one answer: what the walls say that take
-    everything. A row that the request itself has made since then may be missing
-    (``_remembered``), until ``forget_memos``.
+    everything. A row that is newer than what the request remembers may be missing
+    (``_remembered``), until the next request or ``forget_memos``.
     """
     user = _whose(user)
     taken = _taken_away(user)
