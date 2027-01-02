@@ -90,7 +90,9 @@ def _imported() -> dict[str, set[str]]:
         where = path.relative_to(ROOT).as_posix()
         if PACKAGE in path.parents or where in DOORS:
             continue
-        for name in authorization_names(path.read_text(encoding="utf-8"), modules):
+        source = path.read_text(encoding="utf-8")
+        package = ".".join(path.relative_to(ROOT).parent.parts)
+        for name in authorization_names(source, modules, package):
             found.setdefault(name, set()).add(where)
     return found
 
@@ -124,10 +126,22 @@ def test_the_doors_are_there():
         ("from {s} import authorization\nauthorization.roles.owns()", {"roles.owns"}),
         ("from {p} import corpuses", {"corpuses"}),
         ("def f():\n    from {p}.roles import owns", {"roles.owns"}),
+        ("from .authorization.roles import owns", {"roles.owns"}),
+        ("from .authorization import refused", {"__init__.refused"}),
+        ("from ..services.authorization import roles\nroles.owns()", {"roles.owns"}),
+        ("from . import authorization as a\na.roles.owns(u, d)", {"roles.owns"}),
+        ("import {s} as s\ns.authorization.roles.owns(u, d)", {"roles.owns"}),
+        (
+            "from opencontractserver.shared import services\n"
+            "services.authorization.may(u, d)",
+            {"__init__.may"},
+        ),
         ("from {s} import BaseService", set()),
+        ("from .base import BaseService\nBaseService.owns(u, d)", set()),
     ],
 )
 def test_it_sees_each_way_to_import(source, expected):
     services = "opencontractserver.shared.services"
     source = source.format(p=f"{services}.authorization", s=services)
-    assert set(authorization_names(source, {"corpuses", "roles"})) == expected
+    names = authorization_names(source, {"corpuses", "roles"}, services)
+    assert set(names) == expected

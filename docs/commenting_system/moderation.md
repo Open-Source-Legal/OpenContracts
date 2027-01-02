@@ -413,7 +413,7 @@ mutation {
 **Effect**:
 - `is_locked` set to `True`
 - New messages and edits are refused, also from agents and open chat sockets
-  (`shared/services/authorization/discussions.py::postable`)
+  (`conversations/services/moderation_rules.py::postable`)
 - Existing messages remain visible
 - Can be unlocked later
 
@@ -547,7 +547,7 @@ mutation {
 
 ## Permission Checking
 
-`opencontractserver/shared/services/authorization/discussions.py::can_moderate`
+`opencontractserver/conversations/services/moderation_rules.py::can_moderate`
 decides who may run which action. `Conversation.can_moderate(user, action)`
 calls it.
 
