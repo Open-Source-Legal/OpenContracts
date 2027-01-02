@@ -712,41 +712,50 @@ def _decides(name: str) -> bool:
     return name in _DECISIONS or _A_RULE.search(name) is not None
 
 
-def authorization_names(source: str, modules: Collection[str]) -> Iterator[str]:
+def authorization_names(
+    source: str, modules: Collection[str], package: str = ""
+) -> Iterator[str]:
     """What ``source`` uses of the authorization package, as ``module.name``.
 
     ``modules`` are the modules of the package. Its own functions are in ``__init__``. A
-    module that is imported and never used is there by itself.
+    module that is imported and never used is there by itself. ``package`` is the one that
+    ``source`` is in, for relative imports.
     """
     tree = ast.parse(source)
-    root = _PACKAGE.rpartition(".")[0]
-    whole: dict[str, str] = {}  # Local names of the package and its modules.
+    # Local names of the package, of its modules and of the packages that it is in.
+    leads: dict[str, str] = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                if alias.name.startswith(_PACKAGE):
-                    whole[alias.asname or alias.name] = alias.name[len(_PACKAGE) + 1 :]
-        elif isinstance(node, ast.ImportFrom) and node.module is not None:
+                if alias.asname:
+                    leads[alias.asname] = alias.name
+                elif alias.name.startswith(_PACKAGE):
+                    leads[alias.name.partition(".")[0]] = alias.name.partition(".")[0]
+        elif isinstance(node, ast.ImportFrom):
+            above = package.split(".")[: len(package.split(".")) + 1 - node.level]
+            start = ".".join(above) if node.level else ""
+            origin = ".".join(filter(None, (start, node.module)))
             for alias in node.names:
-                local = alias.asname or alias.name
-                if f"{node.module}.{alias.name}" == _PACKAGE:
-                    whole[local] = ""
-                elif node.module == _PACKAGE and alias.name in modules:
-                    whole[local] = alias.name
-                elif node.module.startswith(_PACKAGE):
-                    yield f"{node.module[len(_PACKAGE) + 1 :] or '__init__'}.{alias.name}"
+                name = f"{origin}.{alias.name}"
+                inside = name.removeprefix(f"{_PACKAGE}.")
+                if inside != name and inside not in modules:
+                    yield inside if "." in inside else f"__init__.{inside}"
+                else:
+                    leads[alias.asname or alias.name] = name
     used = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute):
-            owner = ast.unparse(node.value)
-            for local, module in whole.items():
-                if owner == local and not (module == "" and node.attr in modules):
-                    used.add(local)
-                    yield f"{module or '__init__'}.{node.attr}"
-                elif module == "" and owner.startswith(f"{local}."):
-                    used.add(local)
-                    yield f"{owner[len(local) + 1 :]}.{node.attr}"
-    yield from (module or root for local, module in whole.items() if local not in used)
+            local, _, rest = ast.unparse(node.value).partition(".")
+            path = ".".join(filter(None, (leads.get(local, ""), rest)))
+            if path == _PACKAGE and node.attr not in modules:
+                used.add(local)
+                yield f"__init__.{node.attr}"
+            elif path.rpartition(".")[0] == _PACKAGE:
+                used.add(local)
+                yield f"{path.rpartition('.')[2]}.{node.attr}"
+    for local, name in leads.items():
+        if name.startswith(_PACKAGE) and local not in used:
+            yield name.rpartition(".")[2]
 
 
 _NOT_FOUND: frozenset[str] = frozenset({"not_found", "note_not_found"})

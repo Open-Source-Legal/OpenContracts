@@ -609,8 +609,8 @@ def import_annotated_document_for_user(
 ) -> ServiceResult[Corpus]:
     """Queue the import of a document that comes with annotations and labels.
 
-    ``corpus_id`` is a Relay global id. ``annotated_import_target`` says what it takes, and
-    the task asks again.
+    ``corpus_id`` is a Relay global id. ``ImportDestinationService.annotated_destination``
+    says what it takes, and the task asks again.
     """
     kind, corpus_pk = from_global_id(corpus_id)
     corpus = ImportDestinationService.annotated_destination(user, corpus_pk, data)
