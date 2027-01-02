@@ -74,6 +74,22 @@ class ExtractMentionsTests(SimpleTestCase):
         self.assertEqual(mentions[0].slug, "spec-doc")
         self.assertEqual(mentions[0].corpus_slug, "acme-corp")
 
+    def test_reads_the_creator_of_a_document_as_the_web_app_does(self):
+        for query, creator in (
+            ("", None),
+            ("?by=bob", "bob"),
+            ("?v=2&by=bob", "bob"),
+            ("?by=bob&by=ann", "bob"),
+            ("?by=&by=bob", None),
+            ("?ann=&by=bob", "bob"),
+        ):
+            with self.subTest(query=query):
+                [mention] = extract_mentions(f"[x](/d/jdoe/acme-corp/spec-doc{query})")
+                self.assertEqual(
+                    (mention.type, mention.slug, mention.creator_slug),
+                    ("document", "spec-doc", creator),
+                )
+
     def test_extracts_standalone_document_mention(self):
         body = "Read [Spec doc](/d/jdoe/spec-doc) closely."
         mentions = extract_mentions(body)

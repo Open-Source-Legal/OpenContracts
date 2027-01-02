@@ -12,7 +12,7 @@ writers must emit this canonical form.
 from __future__ import annotations
 
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, urlencode
 
 from opencontractserver.constants.links import (
     DOCUMENT_CREATOR_PARAM,
@@ -28,6 +28,11 @@ def with_query(path: str, **params: Any) -> str:
     if not query:
         return path
     return f"{path}{'&' if '?' in path else '?'}{query}"
+
+
+def query_values(query: str) -> dict[str, str]:
+    """What a query says, read as the frontend does: the first value counts, also a blank one."""
+    return dict(reversed(parse_qsl(query, keep_blank_values=True)))
 
 
 def document_in_corpus_path(

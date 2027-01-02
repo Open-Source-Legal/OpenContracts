@@ -14,7 +14,7 @@ Part of Issue #623 - @ Mentions Feature (Extended)
 import logging
 import re
 from typing import Any, NamedTuple, Optional
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import urlparse
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
@@ -24,6 +24,7 @@ from opencontractserver.constants.links import (
     DOCUMENT_VERSION_PARAM,
 )
 from opencontractserver.shared.services.base import BaseService
+from opencontractserver.utils.frontend_paths import query_values
 
 logger = logging.getLogger(__name__)
 
@@ -99,11 +100,7 @@ def parse_mentions_from_content(markdown_content: str) -> dict[str, Any]:
         # Parse URL to extract slugs/IDs
         parsed = urlparse(url)
         path = parsed.path
-        # The first value counts, also if it is blank, as in the web app.
-        query_params = {
-            name: values[0]
-            for name, values in parse_qs(parsed.query, keep_blank_values=True).items()
-        }
+        query_params = query_values(parsed.query)
 
         # User: /users/{userSlug}
         if path.startswith("/users/"):

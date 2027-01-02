@@ -60,8 +60,9 @@ the current title, the corpus of a document, and the content, label and document
 annotation. `config/graphql/conversation_types.py::resolve_mentions_for_user` leaves out
 what the reader cannot READ:
 
-- A document needs READ on the document itself. READ through a corpus does not count.
-- A document mentioned inside a corpus also needs READ on that corpus.
+- A document in a link of its own needs READ on the document itself. READ through a
+  corpus does not count.
+- A document in a link through a corpus needs READ on that corpus, which is enough.
 - An annotation needs READ on the annotation, which READ on its corpus gives. Its entry
   names its document.
 - Something hidden and something that does not exist look the same: no entry, no error.
