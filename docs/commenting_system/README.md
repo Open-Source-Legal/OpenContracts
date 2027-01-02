@@ -53,7 +53,7 @@ The frontend has partial implementation:
 
 ### 2. Voting & Reputation System
 
-- Upvote/downvote functionality on messages
+- Upvote/downvote functionality on messages and threads
 - User reputation tracking (both global and per-corpus)
 - Denormalized vote counts for performance
 - Asynchronous reputation calculation via signals

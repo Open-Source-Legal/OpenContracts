@@ -67,6 +67,7 @@ class DiscussionVoteService(BaseService):
         if is_creator(user, thread):
             return ServiceResult.failure("You cannot vote on your own threads")
         before = cls._cast(user, ConversationVote, wanted, conversation=thread)
+        cls._read_counts(thread)
         return ServiceResult.success(Vote(thread, before, wanted))
 
     @classmethod
@@ -101,12 +102,13 @@ class DiscussionVoteService(BaseService):
         if vote is None:
             return ServiceResult.success(Vote(thread, None, None))
         vote.delete()
+        cls._read_counts(thread)
         return ServiceResult.success(Vote(thread, vote.vote_type, None))
 
     @staticmethod
-    def _read_counts(message: "ChatMessage") -> None:
-        """A signal has counted the votes, but on the message that the vote had loaded."""
-        message.refresh_from_db(fields=["upvote_count", "downvote_count"])
+    def _read_counts(subject: Union["ChatMessage", "Conversation"]) -> None:
+        """A signal has counted the votes, but only in the database."""
+        subject.refresh_from_db(fields=["upvote_count", "downvote_count"])
 
     @staticmethod
     def _vote_type(given: str) -> str | None:

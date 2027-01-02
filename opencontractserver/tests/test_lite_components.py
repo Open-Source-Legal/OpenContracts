@@ -599,6 +599,7 @@ NON_SEEDING_DATA_MIGRATIONS = frozenset("""
     annotations.0108_evidence_unique_per_extract
     annotations.0110_parser_output_has_no_corpus
     annotations.0112_link_label_sets_made_for_a_corpus
+    conversations.0022_count_thread_votes
     research.0006_researchreport_source_records
     research.0007_hide_saved_run_chats
     sites.0003_set_site_domain_and_name

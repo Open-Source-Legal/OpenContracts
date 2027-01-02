@@ -38,6 +38,10 @@ All models are defined in [`opencontractserver/conversations/models.py`](../../o
 
 **Source**: [`models.py:1204-1255`](../../opencontractserver/conversations/models.py) — Tracks individual votes (`UPVOTE`/`DOWNVOTE`) on messages. Unique constraint on `(message, creator)` ensures one vote per user per message.
 
+#### ConversationVote
+
+**Source**: [`models.py`](../../opencontractserver/conversations/models.py) — The same for votes on threads. They do not count towards reputation.
+
 #### UserReputation
 
 **Source**: [`models.py:1344-1403`](../../opencontractserver/conversations/models.py) — Cached reputation scores per user, globally (`corpus=NULL`) and per-corpus. Denormalized for read performance; updated automatically via signals. Formula: `reputation_score = total_upvotes_received - total_downvotes_received`.
@@ -89,9 +93,9 @@ Signals provide automatic updates when data changes, ensuring consistency withou
 
 ### Vote Count Updates
 
-**Triggers**: `post_save` and `post_delete` on `MessageVote`
+**Triggers**: `post_save` and `post_delete` on `MessageVote` and `ConversationVote`
 
-Recalculates `upvote_count` and `downvote_count` on the parent `ChatMessage` from scratch using aggregation. See [`signals.py:27-50`](../../opencontractserver/conversations/signals.py) for `recalculate_message_vote_counts()`.
+Recalculates `upvote_count` and `downvote_count` on the parent `ChatMessage` or `Conversation` from scratch using aggregation. See `signals.py::recalculate_vote_counts`.
 
 ### Reputation Calculation
 
@@ -120,7 +124,7 @@ OpenContracts uses Django Guardian for object-level permissions. When threads ar
 
 ### 1. Denormalized Vote Counts
 
-`upvote_count` and `downvote_count` on `ChatMessage` are updated via signals on every vote change (recalculated from scratch to avoid drift). Fast reads without JOIN or COUNT queries.
+`upvote_count` and `downvote_count` on `ChatMessage` and `Conversation` are updated via signals on every vote change (recalculated from scratch to avoid drift). Fast reads without JOIN or COUNT queries.
 
 ### 2. Denormalized Reputation Scores
 

@@ -390,6 +390,11 @@ mutation RemoveVote($messageId: ID!) {
 5. Signal automatically updates reputation
 6. Returns updated message
 
+#### voteConversation / removeConversationVote
+
+**The same for a thread**, with `conversationId` instead of `messageId`. Both return the
+thread with its new counts. They do not change anybody's reputation.
+
 ### Moderation Mutations
 
 **Location**: `config/graphql/moderation_mutations.py`
@@ -673,6 +678,8 @@ See [`config/graphql/ratelimits.py`](../../config/graphql/ratelimits.py) for the
 | replyToMessage | 30/minute | Prevent reply spam |
 | voteMessage | 60/minute | Prevent vote manipulation |
 | removeVote | 60/minute | Prevent vote manipulation |
+| voteConversation | 60/minute | Prevent vote manipulation |
+| removeConversationVote | 60/minute | Prevent vote manipulation |
 | lockThread | 20/minute | Prevent moderation abuse |
 | unlockThread | 20/minute | Prevent moderation abuse |
 | pinThread | 20/minute | Prevent moderation abuse |
@@ -729,7 +736,7 @@ When rate limit is exceeded, the mutation returns an error with code `RATE_LIMIT
 
 ## Schema Integration
 
-All collaboration mutations are registered in [`config/graphql/mutations.py`](../../config/graphql/mutations.py). Thread mutations (`createThread`, `createThreadMessage`, `replyToMessage`, `deleteConversation`, `deleteMessage`), voting mutations (`voteMessage`, `removeVote`), and moderation mutations (`lockThread`, `unlockThread`, `pinThread`, `unpinThread`, `addModerator`, `removeModerator`, `updateModeratorPermissions`).
+All collaboration mutations are registered in [`config/graphql/mutations.py`](../../config/graphql/mutations.py). Thread mutations (`createThread`, `createThreadMessage`, `replyToMessage`, `deleteConversation`, `deleteMessage`), voting mutations (`voteMessage`, `removeVote`, `voteConversation`, `removeConversationVote`), and moderation mutations (`lockThread`, `unlockThread`, `pinThread`, `unpinThread`, `addModerator`, `removeModerator`, `updateModeratorPermissions`).
 
 ## Complete Example Workflow
 

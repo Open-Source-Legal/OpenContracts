@@ -33,7 +33,9 @@ BASELINE = {
 
 
 def _create_rows(apps) -> None:
-    """A research report and the chat its run saved, as that release left them."""
+    """What that release left: a research report, the chat its run saved, and a thread
+    with a vote that nothing has counted.
+    """
     creator = apps.get_model("users", "User").objects.create(username="researcher")
     corpus = apps.get_model("corpuses", "Corpus").objects.create(
         title="Leases", creator=creator
@@ -52,6 +54,12 @@ def _create_rows(apps) -> None:
         creator=creator,
         msg_type="HUMAN",
         content="Execute the research task described in your instructions.",
+    )
+    thread = apps.get_model("conversations", "Conversation").objects.create(
+        title="Rent", creator=creator, conversation_type="thread"
+    )
+    apps.get_model("conversations", "ConversationVote").objects.create(
+        conversation=thread, creator=creator, vote_type="downvote"
     )
 
 
