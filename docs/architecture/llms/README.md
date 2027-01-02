@@ -1646,7 +1646,7 @@ The framework enforces permissions at three distinct layers, creating a defense-
 
 **Location**: [`config/websocket/consumers/unified_agent_conversation.py`](../../../config/websocket/consumers/unified_agent_conversation.py)
 
-`UnifiedAgentConsumer.connect()` loads the corpus and the document only if the user can read them, and closes the socket otherwise. `_validate_resource_permissions()` asks again for every client frame and periodically, so a chat ends when the access does.
+`UnifiedAgentConsumer.connect()` loads the corpus and the document only if the user can read them, and closes the socket otherwise. `_validate_resource_permissions()` asks again for every client frame and every 30 seconds (`config/websocket/auth_handshake.py::_watch_authorization`), so a chat can go on for that long after access is taken away.
 
 **Purpose**: Ensure the user can even access the document/corpus before creating an agent.
 

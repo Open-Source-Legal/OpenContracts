@@ -135,7 +135,7 @@ query {
     first: 20
     after: "cursor"
     isRead: false
-    notificationType: "REPLY"
+    notificationType: REPLY
   ) {
     edges {
       node {

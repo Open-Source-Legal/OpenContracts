@@ -4,9 +4,10 @@ The permissioning guide once described classes that had been deleted long before
 pointer that no longer resolves is the first sign of that, so it fails here.
 
 Checked are relative links with their headings, and Python and TypeScript files in
-backticks, with the symbol after ``::``. A symbol only has to occur in the file. Of a
-pointer with line numbers only the file is checked. Links that start with ``/`` are
-paths of the app, such as ``/c/john/my-corpus``, and no files.
+backticks, with the symbol after ``::``. A symbol only has to occur in the file, and its
+arguments are not compared. Of a pointer with line numbers only the file is checked.
+Links that start with ``/`` are paths of the app, such as ``/c/john/my-corpus``, and
+no files.
 """
 
 import os
@@ -29,7 +30,7 @@ CODE = ("config", "opencontractserver", "frontend/src", "frontend/tests", "scrip
 
 LINK = re.compile(r"\]\((?!https?:|mailto:|/)([^)\s#]*)(?:#([^)\s]*))?\)")
 POINTER = re.compile(
-    r"`([\w/.-]*\w\.(?:py|tsx?))(?:::([\w.]+)(?:\(\))?|:\d+(?:-\d+)?)?`"
+    r"`([\w/.-]*\w\.(?:py|tsx?))(?:::([\w.]+)(?:\([^`)]*\))?|:\d+(?:-\d+)?)?`"
 )
 
 
@@ -81,7 +82,8 @@ class PermissionDocsTests(SimpleTestCase):
         text = (
             f"[gone](nowhere.md) [heading]({doc.name}#no-such-heading) `gone.py` "
             "`policies.py::Gone` `policies.py::POLICIE` `policies.py::POLICIES` "
-            "`explain.py::explain_access()` [here](README.md) "
+            "`explain.py::explain_access()` `policies.py::gone_call(user, pk=...)` "
+            "`policies.py::POLICIES(model)` [here](README.md) "
             "`gone_lines.py:12-34` `policies.py:1` [@john](/users/john-doe)"
         )
         self.assertEqual(
@@ -94,6 +96,7 @@ class PermissionDocsTests(SimpleTestCase):
                     "gone_lines.py",
                     "policies.py::Gone",
                     "policies.py::POLICIE",
+                    "policies.py::gone_call",
                 ]
             ),
         )
