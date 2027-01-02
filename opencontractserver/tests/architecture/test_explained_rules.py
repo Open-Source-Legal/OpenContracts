@@ -108,6 +108,7 @@ PART_OF_ANOTHER = {
     "corpuses/services/corpus_actions.py::runs_by_hand": _ADMINISTRATORS,
     "corpuses/services/corpus_category_service.py::_category_to_change": _ADMINISTRATORS,
     "corpuses/services/corpus_category_service.py::create_category": _ADMINISTRATORS,
+    "corpuses/services/corpus_category_service.py::update_category": _ADMINISTRATORS,
     "corpuses/services/corpus_documents.py::_may_file": "UPDATE in the policy of the "
     "corpus, for a document that it has.",
     "corpuses/services/corpus_documents.py::readable_article_versions": "READ in the "

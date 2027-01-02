@@ -218,8 +218,8 @@ CHECKED_BY_THE_SERVICE = {
     f"{_ENRICHMENT}/authority_namespace_service.py::detail": ["CorpusReference by id"],
     f"{_ENRICHMENT}/crawl_authorities_service.py::crawl": ["Analysis by id"],
     f"{_ENRICHMENT}/crawl_authorities_service.py::_estimate_tokens": ["Corpus by id"],
-    # A job. Whoever queues it is checked: ``enrichment_mutations.py`` asks for an
-    # authority administrator, and branding belongs to the owner of the corpus.
+    # A job. Whoever queues it is checked: ``enrichment_runs.py`` asks for an authority
+    # administrator, and branding belongs to the owner of the corpus.
     f"{_ENRICHMENT}/crawl_authorities_service.py::discover_selected": [
         "AuthorityFrontier by id"
     ],

@@ -160,7 +160,7 @@ class CorpusCategoryService(BaseService):
         color: str | None = None,
         sort_order: int | None = None,
     ) -> ServiceResult[CorpusCategory]:
-        """Apply a partial update to ``category``, which ``update_category_by_id`` looked up.
+        """Apply a partial update to ``category``.
 
         Only the provided (non-``None``) fields are written, via
         ``update_fields`` to avoid full-row writes. The unique-name constraint
@@ -169,6 +169,8 @@ class CorpusCategoryService(BaseService):
         it returns successfully without issuing a DB write (which would
         otherwise pointlessly bump ``modified``).
         """
+        if not administers(user, category, PermissionTypes.UPDATE):
+            return ServiceResult.failure(cls.FOR_ADMINISTRATORS)
         error = cls._validate_fields(
             name=name, description=description, icon=icon, color=color
         )

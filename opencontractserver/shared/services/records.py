@@ -23,9 +23,15 @@ from opencontractserver.utils.permissioning import set_permissions_for_obj_to_us
 class RecordService(BaseService):
     """The methods return the row, and raise if they refuse."""
 
+    # What a row can point at and somebody may not be meant to see. Annotations have a
+    # serializer that checks their label, which depends on the corpus. Categories are
+    # vocabulary of the installation.
+    PRIVATE_REFERENCES = ("label_set",)
+
     @classmethod
     def create(cls, user: Any, serializer: Any, data: dict[str, Any]) -> Any:
         """A new row of ``user``, who gets the rights to it."""
+        cls._check_references(user, serializer, data)
         checked = serializer(data={**data, "creator": user.pk})
         checked.is_valid(raise_exception=True)
         row = checked.save()
@@ -44,6 +50,7 @@ class RecordService(BaseService):
         serializer_context: dict[str, Any] | None = None,
     ) -> Any:
         """Change a row. It stays with whoever made it: UPDATE makes nobody its owner."""
+        cls._check_references(user, serializer, data)
         found = cls._named(user, model, pk, PermissionTypes.UPDATE)
         kept = {k: v for k, v in data.items() if k not in ("creator", "creator_id")}
         with transaction.atomic():
@@ -70,8 +77,7 @@ class RecordService(BaseService):
                 row, data=kept, partial=True, context=serializer_context or {}
             )
             checked.is_valid(raise_exception=True)
-            checked.save()
-        return row
+            return checked.save()
 
     @classmethod
     def delete(
@@ -117,12 +123,17 @@ class RecordService(BaseService):
         return row
 
     @classmethod
-    def check_reference(cls, user: Any, model: Any, field: str, pk: Any) -> None:
-        """Whether ``user`` can read what ``field`` of a ``model`` row is to point at.
+    def _check_references(
+        cls, user: Any, serializer: Any, data: dict[str, Any]
+    ) -> None:
+        """Whether ``user`` can read what the row is to point at.
 
         Being allowed to change a row is no reason to attach a private one of somebody
         else, and so to show it.
         """
-        related = model._meta.get_field(field).related_model
-        if cls.get_or_none(related, pk, user) is None:
-            raise serializers.ValidationError({field: REFERENCE_NOT_FOUND})
+        for field in cls.PRIVATE_REFERENCES:
+            if data.get(field) is None:
+                continue
+            related = serializer.Meta.model._meta.get_field(field).related_model
+            if cls.get_or_none(related, data[field], user) is None:
+                raise serializers.ValidationError({field: REFERENCE_NOT_FOUND})

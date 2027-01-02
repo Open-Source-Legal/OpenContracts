@@ -17,6 +17,7 @@ from anywhere, including from inside ``AppConfig.ready()``.
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 from opencontractserver.constants.tools import TOOL_ACTOR_IDENTITY_PARAMS
@@ -629,8 +630,13 @@ _DECISIONS: frozenset[str] = frozenset(
         "find",
         "get_all_or_none",
         "get_or_none",
+        "has_perm",
+        "has_perms",
         "is_readable",
+        "is_staff",
+        "is_superuser",
         "none_of",
+        "require_all_deletable",
         "require_deletable",
         "require_permission",
         "rights",
@@ -638,6 +644,11 @@ _DECISIONS: frozenset[str] = frozenset(
         "user_has",
         "visible_to_user",
     }
+)
+# So is asking a rule of a service, which is called something like these.
+_A_RULE = re.compile(
+    r"^(can|may|check|editable|readable|runnable|startable|administers)(_|$)"
+    r"|(able|_error|_to_change)$"
 )
 _PACKAGE = "opencontractserver.shared.services.authorization"
 
@@ -647,28 +658,37 @@ def access_decisions(source: str):
     service that carries something out.
 
     That is every use of the authorization package, of the questions that each service
-    inherits from ``BaseService``, and of the flags of an account.
+    inherits from ``BaseService``, of the rules that a service has besides, and of the flags
+    of an account. It counts also if the function is only named, and called elsewhere.
     """
     tree = ast.parse(source)
     functions = _functions(tree)
-    imported: set[str] = set()
+    asked: set[str] = set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and (node.module or "").startswith(
-            _PACKAGE
-        ):
-            imported |= {alias.asname or alias.name for alias in node.names}
+        if isinstance(node, ast.Import):
+            asked |= {
+                alias.asname or alias.name.partition(".")[0]
+                for alias in node.names
+                if alias.name.startswith(_PACKAGE)
+            }
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            asked |= {
+                alias.asname or alias.name
+                for alias in node.names
+                if f"{module}.{alias.name}".startswith(_PACKAGE)
+                or (module.startswith("opencontractserver") and _decides(alias.name))
+            }
     for node in ast.walk(tree):
         where = getattr(functions.get(node), "name", "the module")
-        if isinstance(node, ast.Name) and node.id in imported:
+        if isinstance(node, ast.Name) and node.id in asked:
             yield node.lineno, where, node.id
-        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-            if node.func.attr in _DECISIONS:
-                yield node.lineno, where, node.func.attr
-        elif isinstance(node, ast.Attribute) and node.attr in (
-            "is_superuser",
-            "is_staff",
-        ):
+        elif isinstance(node, ast.Attribute) and _decides(node.attr):
             yield node.lineno, where, node.attr
+
+
+def _decides(name: str) -> bool:
+    return name in _DECISIONS or _A_RULE.search(name) is not None
 
 
 _NOT_FOUND: frozenset[str] = frozenset({"not_found", "note_not_found", "none_of"})

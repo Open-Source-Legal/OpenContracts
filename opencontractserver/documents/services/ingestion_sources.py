@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 
 from opencontractserver.documents.models import IngestionSource
 from opencontractserver.shared.services import BaseService
@@ -42,9 +42,13 @@ class IngestionSourceService(BaseService):
         """A new source. Nobody has two with the same name."""
         # The constraint decides: another request could take the name after a check.
         try:
-            source = IngestionSource.objects.create(
-                name=name, source_type=source_type, config=config or {}, creator=user
-            )
+            with transaction.atomic():
+                source = IngestionSource.objects.create(
+                    name=name,
+                    source_type=source_type,
+                    config=config or {},
+                    creator=user,
+                )
         except IntegrityError as exc:
             logger.debug("IntegrityError on create, falling back to error: %s", exc)
             return ServiceResult.failure(cls._taken(name))
@@ -67,7 +71,8 @@ class IngestionSourceService(BaseService):
             setattr(source, field, value)
         if given:
             try:
-                source.save(update_fields=list(given))
+                with transaction.atomic():
+                    source.save(update_fields=list(given))
             except IntegrityError as exc:
                 logger.debug("IntegrityError on update, name conflict: %s", exc)
                 return ServiceResult.failure(cls._taken(source.name))

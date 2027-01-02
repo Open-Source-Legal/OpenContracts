@@ -54,9 +54,6 @@ from opencontractserver.annotations.models import AnnotationLabel, LabelSet
 from opencontractserver.annotations.services import LabelService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id, to_global_id
-from opencontractserver.utils.permissioning import (
-    set_permissions_for_obj_to_user,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -191,7 +188,6 @@ def _mutate_CreateLabelset(
     obj = None
 
     try:
-        user = info.context.user
         icon = ContentFile(
             base64.b64decode(
                 base64_icon_string.split(",")[1]
@@ -200,11 +196,9 @@ def _mutate_CreateLabelset(
             ),
             name=filename if filename is not None else "icon.png",
         )
-        obj = LabelSet(creator=user, title=title, description=description, icon=icon)
-        obj.save()
-
-        # Assign permissions for user to obj so it can be retrieved
-        set_permissions_for_obj_to_user(user, obj, [PermissionTypes.CRUD], is_new=True)
+        obj = LabelService.create_label_set(
+            info.context.user, title=title, description=description, icon=icon
+        )
 
         ok = True
         message = "Success"

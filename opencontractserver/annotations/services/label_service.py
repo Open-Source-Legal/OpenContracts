@@ -24,6 +24,7 @@ from opencontractserver.shared.services.authorization.roles import is_creator, o
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
+from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 
 class LabelService(BaseService):
@@ -36,6 +37,15 @@ class LabelService(BaseService):
     SET_NOT_FOUND = "LabelSet matching query does not exist."
     READ_ONLY = "Cannot %s read-only labels"
     IN_USE = "This label is in a label set or on content that you cannot change."
+
+    @staticmethod
+    def create_label_set(user: Any, **fields: Any) -> LabelSet:
+        """A label set of ``user``, without a label so far."""
+        label_set = LabelSet.objects.create(creator=user, **fields)
+        set_permissions_for_obj_to_user(
+            user, label_set, [PermissionTypes.CRUD], is_new=True
+        )
+        return label_set
 
     @classmethod
     def require_change(

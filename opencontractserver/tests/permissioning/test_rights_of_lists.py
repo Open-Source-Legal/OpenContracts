@@ -53,9 +53,9 @@ from opencontractserver.shared.db_utils import CompiledOnce
 from opencontractserver.shared.request_memo import answering, deciding
 from opencontractserver.shared.services.authorization.actions import VERBS
 from opencontractserver.shared.services.authorization.checked import (
+    Person,
     checked,
     is_checked,
-    Person,
     readable_by,
 )
 from opencontractserver.shared.services.authorization.policies import POLICIES, can
