@@ -12,21 +12,29 @@ Tests cover:
 6. Unique constraint enforcement (one vote per user per message)
 7. Signal-based automatic updates
 8. Rate limiting integration
+9. Vote counts of threads, and the migration that counted the votes cast before
 """
 
+from importlib import import_module
+from unittest import skipUnless
+
+from django.apps import apps
 from django.contrib.auth import get_user_model
-from django.db import IntegrityError
-from django.test import TestCase
+from django.db import IntegrityError, connection
+from django.test import TestCase, TransactionTestCase
+from django.utils import timezone
 
 from opencontractserver.conversations.models import (
     ChatMessage,
     Conversation,
     ConversationTypeChoices,
+    ConversationVote,
     MessageVote,
     UserReputation,
     VoteType,
 )
 from opencontractserver.corpuses.models import Corpus
+from opencontractserver.tests.helpers import run_while_uncommitted
 
 User = get_user_model()
 
@@ -320,6 +328,169 @@ class TestVoteCountDenormalization(TestCase):
 
         self.message.refresh_from_db()
         self.assertEqual(self.message.downvote_count, 0)
+
+
+class TestThreadVoteCounts(TestCase):
+    """The counts of a thread are its votes, whatever happens to them."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.author, cls.user1, cls.user2 = (
+            User.objects.create_user(username=name, password="testpass123")
+            for name in ("author", "voter1", "voter2")
+        )
+        cls.thread, cls.other_thread = (
+            Conversation.objects.create(
+                title=title,
+                conversation_type=ConversationTypeChoices.THREAD,
+                creator=cls.author,
+            )
+            for title in ("Discussion Thread", "Other Thread")
+        )
+
+    def vote(self, voter, vote_type, thread=None):
+        return ConversationVote.objects.create(
+            conversation=thread or self.thread, vote_type=vote_type, creator=voter
+        )
+
+    def counts(self, thread=None):
+        """What is stored, also for a deleted thread."""
+        rows = Conversation.all_objects.filter(pk=(thread or self.thread).pk)
+        return rows.values_list("upvote_count", "downvote_count").get()
+
+    def test_cast_changed_and_deleted_votes_are_counted(self):
+        first = self.vote(self.user1, VoteType.UPVOTE)
+        self.assertEqual(self.counts(), (1, 0))
+        second = self.vote(self.user2, VoteType.UPVOTE)
+        self.assertEqual(self.counts(), (2, 0))
+
+        first.vote_type = VoteType.DOWNVOTE
+        first.save()
+        self.assertEqual(self.counts(), (1, 1))
+
+        second.delete()
+        self.assertEqual(self.counts(), (0, 1))
+        first.delete()
+        self.assertEqual(self.counts(), (0, 0))
+
+    def test_votes_on_another_thread_are_not_counted(self):
+        self.vote(self.user1, VoteType.UPVOTE)
+        self.vote(self.user1, VoteType.DOWNVOTE, self.other_thread)
+        self.vote(self.user2, VoteType.DOWNVOTE, self.other_thread)
+        self.assertEqual(self.counts(), (1, 0))
+        self.assertEqual(self.counts(self.other_thread), (0, 2))
+
+    def test_a_vote_is_no_edit(self):
+        """Neither of the thread nor of a message, which share the code."""
+        message = ChatMessage.objects.create(
+            conversation=self.thread,
+            msg_type="HUMAN",
+            content="Voted on",
+            creator=self.author,
+        )
+        for subject, edited in (
+            (self.thread, ("modified", "updated_at")),
+            (message, ("modified",)),
+        ):
+            with self.subTest(type(subject).__name__):
+                rows = type(subject).objects.filter(pk=subject.pk).values(*edited)
+                before = rows.get()
+                vote = subject.votes.create(
+                    vote_type=VoteType.UPVOTE, creator=self.user1
+                )
+                vote.vote_type = VoteType.DOWNVOTE
+                vote.save()
+                self.assertEqual(rows.get(), before)
+                vote.delete()
+                self.assertEqual(rows.get(), before)
+
+    def test_a_vote_on_a_deleted_thread_goes_with_its_voter(self):
+        """Deleting a thread only marks it, and it can be restored."""
+        self.vote(self.user1, VoteType.UPVOTE)
+        self.vote(self.user2, VoteType.UPVOTE)
+        Conversation.objects.filter(pk=self.thread.pk).update(deleted_at=timezone.now())
+        self.user1.delete()
+        self.assertEqual(self.counts(), (1, 0))
+
+    def test_a_thread_can_be_removed_with_its_votes(self):
+        """From the database, as in the admin or with its creator's account."""
+        message = ChatMessage.objects.create(
+            conversation=self.thread,
+            msg_type="HUMAN",
+            content="Voted on",
+            creator=self.user2,
+        )
+        message.votes.create(vote_type=VoteType.UPVOTE, creator=self.user1)
+        self.vote(self.user1, VoteType.UPVOTE)
+        self.vote(self.user2, VoteType.DOWNVOTE)
+        self.vote(self.user1, VoteType.UPVOTE, self.other_thread)
+
+        self.thread.delete()
+        self.assertFalse(Conversation.all_objects.filter(pk=self.thread.pk).exists())
+        self.assertEqual(ConversationVote.objects.get().conversation, self.other_thread)
+        self.assertEqual(self.counts(self.other_thread), (1, 0))
+
+        self.author.delete()
+        self.assertFalse(Conversation.all_objects.exists())
+        self.assertFalse(ConversationVote.objects.exists())
+
+    def test_an_upgrade_counts_the_votes_cast_before(self):
+        removed, unvoted = (
+            Conversation.objects.create(
+                title=title,
+                conversation_type=ConversationTypeChoices.THREAD,
+                creator=self.author,
+            )
+            for title in ("Removed Thread", "Thread without votes")
+        )
+        self.vote(self.user1, VoteType.UPVOTE)
+        self.vote(self.user2, VoteType.DOWNVOTE)
+        self.vote(self.user1, VoteType.DOWNVOTE, self.other_thread)
+        self.vote(self.user1, VoteType.UPVOTE, removed)
+        Conversation.objects.filter(pk=removed.pk).update(deleted_at=timezone.now())
+        # As if nothing had counted them, which was so before the migration.
+        Conversation.all_objects.update(upvote_count=0, downvote_count=0)
+        edited = Conversation.all_objects.order_by("pk").values("modified")
+        before = list(edited)
+
+        migration = import_module(
+            "opencontractserver.conversations.migrations.0022_count_thread_votes"
+        )
+        for _ in range(2):
+            migration.count_votes(apps, connection.schema_editor())
+            self.assertEqual(
+                [
+                    self.counts(each)
+                    for each in (self.thread, self.other_thread, removed, unvoted)
+                ],
+                [(1, 1), (0, 1), (1, 0), (0, 0)],
+            )
+        self.assertEqual(list(edited.all()), before)
+
+
+@skipUnless(connection.vendor == "postgresql", "SQLite has no row locks")
+class TestVotesAtTheSameTime(TransactionTestCase):
+    def test_both_are_counted(self):
+        author, first, second = (
+            User.objects.create_user(username=name, password="testpass123")
+            for name in ("author", "voter1", "voter2")
+        )
+        thread = Conversation.objects.create(
+            title="Busy Thread",
+            conversation_type=ConversationTypeChoices.THREAD,
+            creator=author,
+        )
+        message = ChatMessage.objects.create(
+            conversation=thread, msg_type="HUMAN", content="Busy", creator=author
+        )
+        for subject in (thread, message):
+            with self.subTest(type(subject).__name__):
+                run_while_uncommitted(
+                    lambda: subject.votes.create(vote_type="upvote", creator=first),
+                    lambda: subject.votes.create(vote_type="downvote", creator=second),
+                )
+                subject.refresh_from_db()
+                self.assertEqual((subject.upvote_count, subject.downvote_count), (1, 1))
 
 
 class TestUserReputation(TestCase):

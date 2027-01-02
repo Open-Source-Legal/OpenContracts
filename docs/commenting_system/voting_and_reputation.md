@@ -2,7 +2,7 @@
 
 ## Overview
 
-The voting and reputation system enables community-driven content curation by allowing users to vote on messages and earn reputation based on the votes their contributions receive. The system tracks reputation both globally and per-corpus.
+The voting and reputation system enables community-driven content curation by allowing users to vote on messages and threads, and to earn reputation based on the votes their messages receive. The system tracks reputation both globally and per-corpus.
 
 ## Core Concepts
 
@@ -10,9 +10,9 @@ The voting and reputation system enables community-driven content curation by al
 
 - **Upvote**: Positive vote indicating valuable content
 - **Downvote**: Negative vote indicating low-quality content
-- **One vote per user per message**: Users can only vote once on each message
+- **One vote per user**: Users can only vote once on each message and each thread
 - **Vote changes allowed**: Users can change their vote (upvote → downvote or vice versa)
-- **No self-voting**: Users cannot vote on their own messages
+- **No self-voting**: Users cannot vote on their own messages or threads
 
 ### Reputation
 
@@ -61,6 +61,15 @@ class MessageVote(BaseOCModel):
 1. **Unique Constraint**: `(message, creator)` ensures one vote per user per message
 2. **Indexed for Performance**: Fast lookups for vote counts and user vote history
 3. **Cascade Delete**: Votes deleted when message or user is deleted
+
+### ConversationVote
+
+**Purpose**: Tracks individual votes on threads, in the same way as `MessageVote`.
+
+**Location**: `opencontractserver/conversations/models.py::ConversationVote`
+
+Votes on threads are counted on `Conversation`, but do not change anybody's reputation. The
+mutations are `voteConversation` and `removeConversationVote`.
 
 ### UserReputation
 
@@ -132,79 +141,28 @@ mutation {
 }
 ```
 
-**Implementation** (`config/graphql/voting_mutations.py:27-122`):
-
-```python
-@staticmethod
-@graphql_ratelimit(rate=RateLimits.VOTE)
-def mutate(root, info, message_id, vote_type):
-    user = info.context.user
-    message = ChatMessage.objects.get(id=message_id)
-
-    # Prevent self-voting
-    if message.creator == user:
-        return VoteMessageMutation(
-            ok=False,
-            message="Cannot vote on your own message"
-        )
-
-    # Create or update vote
-    vote, created = MessageVote.objects.update_or_create(
-        message=message,
-        creator=user,
-        defaults={"vote_type": vote_type}
-    )
-
-    # Vote counts updated automatically via signals
-    # Reputation updated automatically via signals
-
-    return VoteMessageMutation(
-        ok=True,
-        message="Vote recorded",
-        obj=message
-    )
-```
+**Implementation**: `DiscussionVoteService.vote_on_message`
+(`opencontractserver/conversations/services/votes.py`) checks that the user can read the
+message and did not write it, saves or changes the vote, and returns the message with its
+new counts.
 
 ### 2. Vote Count Update (Automatic)
 
-**Triggered by**: Django signal on MessageVote save/delete
+**Triggered by**: Django signals on `MessageVote` and `ConversationVote` save/delete
 
-**Signal Handler** (`opencontractserver/conversations/signals.py:18-24`):
-
-```python
-@receiver(post_save, sender=MessageVote)
-def update_vote_counts_on_save(sender, instance, created, **kwargs):
-    """Recalculate message vote counts when vote is created/updated"""
-    recalculate_message_vote_counts(instance.message)
-
-@receiver(post_delete, sender=MessageVote)
-def update_vote_counts_on_delete(sender, instance, **kwargs):
-    """Recalculate message vote counts when vote is deleted"""
-    recalculate_message_vote_counts(instance.message)
-```
-
-**Recalculation Logic** (`signals.py:27-50`):
-
-```python
-def recalculate_message_vote_counts(message):
-    """Recalculate vote counts from scratch to avoid drift"""
-
-    vote_counts = message.votes.aggregate(
-        upvotes=Count("id", filter=Q(vote_type=VoteType.UPVOTE)),
-        downvotes=Count("id", filter=Q(vote_type=VoteType.DOWNVOTE)),
-    )
-
-    message.upvote_count = vote_counts["upvotes"] or 0
-    message.downvote_count = vote_counts["downvotes"] or 0
-    message.save(update_fields=["upvote_count", "downvote_count"])
-```
+`opencontractserver/conversations/signals.py::recalculate_vote_counts` counts the votes on
+the message or the thread and stores both numbers. It uses `QuerySet.update`, so a vote does
+not look like an edit (`modified`), and deleting a message or a thread together with its
+votes works. Votes at the same time wait for each other (`hold_row`). The object in memory keeps its old counts: `DiscussionVoteService`
+(`opencontractserver/conversations/services/votes.py`) reads them again before it returns
+it, and other code calls `refresh_from_db()`.
 
 **Why Recalculate from Scratch?**
 
 - Prevents drift from incremental updates
 - Handles vote changes correctly (upvote → downvote)
 - Self-correcting if counts get out of sync
-- Small performance cost (only touches one message)
+- Small performance cost (only touches one message or thread)
 
 ### 3. Reputation Update (Automatic)
 
@@ -357,30 +315,8 @@ mutation {
 }
 ```
 
-**Implementation** (`voting_mutations.py:125-187`):
-
-```python
-@staticmethod
-@graphql_ratelimit(rate=RateLimits.VOTE)
-def mutate(root, info, message_id):
-    user = info.context.user
-    message = ChatMessage.objects.get(id=message_id)
-
-    try:
-        vote = MessageVote.objects.get(message=message, creator=user)
-        vote.delete()  # Triggers signal to update counts
-
-        return RemoveVoteMutation(
-            ok=True,
-            message="Vote removed",
-            obj=message
-        )
-    except MessageVote.DoesNotExist:
-        return RemoveVoteMutation(
-            ok=False,
-            message="No vote to remove"
-        )
-```
+**Implementation**: `DiscussionVoteService.take_back_from_message`. Without a vote to
+remove, `ok` is still true and nothing changes.
 
 ### 4. Rate Limiting
 
@@ -466,7 +402,7 @@ def resolve_top_contributors(self, info, corpus_id=None, limit=10):
 message.votes.filter(vote_type="upvote").count()
 ```
 
-**Solution**: Store counts on ChatMessage.
+**Solution**: Store counts on ChatMessage and Conversation.
 
 ```python
 # Fast query
@@ -480,7 +416,7 @@ message.upvote_count  # Already computed
 - Scales to millions of messages
 
 **Trade-off**:
-- Extra storage (8 bytes per message)
+- Extra storage (8 bytes per message or thread)
 - Must keep in sync (handled by signals)
 
 ### 2. Denormalized Reputation Scores
@@ -659,9 +595,9 @@ messages_query = ChatMessage.objects.filter(
 **Question**: What happens to votes when a user is deleted?
 
 **Current Behavior**:
-- CASCADE delete removes MessageVote records
+- CASCADE delete removes MessageVote and ConversationVote records
 - Signals trigger reputation recalculation
-- Message vote counts updated automatically
+- Message and thread vote counts updated automatically
 
 ### 3. Negative Reputation
 
@@ -726,6 +662,7 @@ The voting system has comprehensive test coverage.
 3. **Vote Removal**:
    - User can remove their vote
    - Counts update correctly
+   - The mutations answer with the stored counts
 
 4. **Self-Voting**:
    - User cannot vote on own message

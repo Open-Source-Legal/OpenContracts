@@ -1,23 +1,29 @@
 """
 Signal handlers for the conversations app.
 
-Handles automatic updates of denormalized vote counts and user reputation
-when votes are created, updated, or deleted. Keeps threads closed to creators who had
-lost the corpus or document when it is deleted. Records who moderates a corpus in the
-audit trail.
+Handles automatic updates of denormalized vote counts (messages and threads) and user
+reputation (messages) when votes are created, updated, or deleted. Keeps threads closed
+to creators who had lost the corpus or document when it is deleted. Records who moderates
+a corpus in the audit trail.
 """
 
 from django.contrib.auth import get_user_model
+from django.db import transaction
+from django.db.models import Count, Q
 from django.db.models.signals import post_delete, post_save, pre_delete, pre_save
 from django.dispatch import receiver
 
 from opencontractserver.conversations.models import (
+    ChatMessage,
+    Conversation,
+    ConversationVote,
     CorpusModerator,
     MessageVote,
     UserReputation,
     VoteType,
 )
 from opencontractserver.shared.access_events import record_moderator
+from opencontractserver.shared.db_utils import hold_row
 
 
 def _stored(appointment):
@@ -69,38 +75,36 @@ def keep_threads_closed(sender, instance, **kwargs):
 
 
 @receiver(post_save, sender=MessageVote)
-def update_vote_counts_on_save(sender, instance, created, **kwargs):
-    """
-    Update denormalized vote counts on ChatMessage when a vote is created or changed.
-    Always recalculate from scratch to ensure accuracy and avoid signal loops.
-    """
-    recalculate_message_vote_counts(instance.message)
-
-
 @receiver(post_delete, sender=MessageVote)
-def update_vote_counts_on_delete(sender, instance, **kwargs):
-    """
-    Update denormalized vote counts on ChatMessage when a vote is deleted.
-    Recalculate from scratch to ensure accuracy.
-    """
-    recalculate_message_vote_counts(instance.message)
+def count_votes_on_message(instance, **kwargs):
+    recalculate_vote_counts(ChatMessage, instance.message_id)
 
 
-def recalculate_message_vote_counts(message):
-    """
-    Recalculate vote counts for a message from scratch.
-    Used when a vote is changed to ensure accuracy.
-    """
-    from django.db.models import Count, Q
+@receiver(post_save, sender=ConversationVote)
+@receiver(post_delete, sender=ConversationVote)
+def count_votes_on_thread(instance, **kwargs):
+    recalculate_vote_counts(Conversation, instance.conversation_id)
 
-    vote_counts = message.votes.aggregate(
-        upvotes=Count("id", filter=Q(vote_type=VoteType.UPVOTE)),
-        downvotes=Count("id", filter=Q(vote_type=VoteType.DOWNVOTE)),
-    )
 
-    message.upvote_count = vote_counts["upvotes"] or 0
-    message.downvote_count = vote_counts["downvotes"] or 0
-    message.save(update_fields=["upvote_count", "downvote_count"])
+def recalculate_vote_counts(model, pk):
+    """Count the votes on a message or a thread again, and store the numbers.
+
+    From scratch, so that a wrong number is right after the next vote. Two votes at the
+    same time wait for each other, or neither would count the other one. With ``update``,
+    because a vote is no edit of what it is about (``modified``), and because there may be
+    no such row any more: deleting one deletes its votes.
+    """
+    rows = model._base_manager.filter(pk=pk)
+    with transaction.atomic():
+        hold_row(rows)
+        rows.update(
+            **rows.aggregate(
+                upvote_count=Count("votes", filter=Q(votes__vote_type=VoteType.UPVOTE)),
+                downvote_count=Count(
+                    "votes", filter=Q(votes__vote_type=VoteType.DOWNVOTE)
+                ),
+            )
+        )
 
 
 @receiver(post_save, sender=MessageVote)
@@ -144,10 +148,6 @@ def update_user_reputation(user, corpus=None):
         user: The user whose reputation to update
         corpus: The corpus to calculate reputation for (None = global)
     """
-    from django.db.models import Count, Q
-
-    from opencontractserver.conversations.models import ChatMessage
-
     # Get all messages by this user in the relevant scope
     messages_query = ChatMessage.objects.filter(creator=user)
 

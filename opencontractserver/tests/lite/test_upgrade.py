@@ -89,9 +89,16 @@ class LiteUpgradeTests(SimpleTestCase):
                 ).fetchone()
                 self.assertEqual(json.loads(searched), [corpus_id])
                 (deleted,) = db.execute(
-                    "SELECT deleted_at FROM conversations_conversation"
+                    "SELECT deleted_at FROM conversations_conversation "
+                    "WHERE conversation_type = 'chat'"
                 ).fetchone()
                 self.assertIsNotNone(deleted)
+                counts = db.execute(
+                    "SELECT upvote_count, downvote_count "
+                    "FROM conversations_conversation "
+                    "WHERE conversation_type = 'thread'"
+                ).fetchone()
+                self.assertEqual(counts, (0, 1))
             finally:
                 db.close()
 

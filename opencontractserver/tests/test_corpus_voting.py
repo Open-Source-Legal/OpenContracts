@@ -492,6 +492,31 @@ class CorpusVoteGraphQLTests(TransactionTestCase):
         self.assertEqual(payload["obj"]["score"], 1)
         self.assertEqual(payload["obj"]["myVote"], "UPVOTE")
 
+    def test_changed_and_removed_vote_return_the_stored_counts(self) -> None:
+        CorpusVoteService.cast_vote(self.alice, self.public_corpus.pk, "upvote")
+        for field, arguments, expected in (
+            ("voteCorpus", ', voteType: "downvote"', (0, 1, -1)),
+            ("removeCorpusVote", "", (0, 0, 0)),
+        ):
+            with self.subTest(field):
+                result = self.client.execute(
+                    f"mutation($id: String!) {{ {field}(corpusId: $id{arguments}) "
+                    "{ ok message obj { upvoteCount downvoteCount score } } }",
+                    variables={"id": _corpus_relay_id(self.public_corpus.pk)},
+                    context_value=self._build_request(self.alice),
+                )
+                self.assertIsNone(result.get("errors"))
+                payload = result["data"][field]
+                self.assertTrue(payload["ok"], msg=payload["message"])
+                self.public_corpus.refresh_from_db()
+                stored = (
+                    self.public_corpus.upvote_count,
+                    self.public_corpus.downvote_count,
+                    self.public_corpus.score,
+                )
+                self.assertEqual(stored, expected)
+                self.assertEqual(tuple(payload["obj"].values()), expected)
+
     def test_vote_corpus_anonymous_records_session_keyed_vote(self) -> None:
         query = """
             mutation($id: String!) {
