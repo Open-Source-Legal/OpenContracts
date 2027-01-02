@@ -136,12 +136,14 @@ query GetModerationActions(
 ```graphql
 mutation CreateThread(
   $corpusId: String
+  $documentId: String
   $title: String!
   $description: String
   $initialMessage: String!
 ) {
   createThread(
     corpusId: $corpusId
+    documentId: $documentId
     title: $title
     description: $description
     initialMessage: $initialMessage
@@ -358,6 +360,8 @@ A moderator who deletes someone else's message leaves a ModerationAction.
 | addModerator | 20/minute | Prevent permission abuse |
 | removeModerator | 20/minute | Prevent permission abuse |
 | updateModeratorPermissions | 20/minute | Prevent permission abuse |
+
+All mutations of a user count together, these and others: there is one counter per minute, and one per hour for limits such as that of `createThread`. After ten votes in a minute, for example, `deleteThread` is refused, because its limit is 10. `deleteConversation` and `deleteMessage` use the category `WRITE_LIGHT`, which a deployment can change (`config/settings/ratelimit.py`).
 
 ### Rate Limit Errors
 

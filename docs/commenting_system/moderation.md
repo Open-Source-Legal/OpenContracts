@@ -352,7 +352,7 @@ deletions = ModerationAction.objects.filter(
 
 ## Rate Limiting
 
-Each mutation has its own limit, see [Applied Rate Limits](./graphql_api.md#applied-rate-limits). They prevent abuse, and leave room for legitimate batches of actions.
+Each mutation has its own limit, but they share one counter, see [Applied Rate Limits](./graphql_api.md#applied-rate-limits). The limits prevent abuse, and leave room for legitimate batches of actions.
 
 ## Frontend Integration (Planned)
 

@@ -114,7 +114,7 @@ Updates both global (`corpus=None`) and corpus-specific reputation for the messa
 
 ### Integration with Django Walls
 
-[Django Walls](../permissioning/django_walls.md) stores object-level permissions. Whoever starts a thread gets CRUD on it (`opencontractserver/conversations/services/conversation_service.py::ConversationService.start_thread`). Who can read a thread otherwise follows from its corpus and document (`opencontractserver/shared/services/authorization/discussions.py::conversations`).
+[Django Walls](../permissioning/django_walls.md) stores object-level permissions. Whoever starts a thread gets CRUD on it (`opencontractserver/conversations/services/conversation_service.py::ConversationService.start_thread`). `opencontractserver/shared/services/authorization/discussions.py::conversations` decides who can read it: whoever can read the corpus and the document that it is about, whoever it was shared with, and everybody if it is public. An ethical wall overrides all of that.
 
 ## Performance Optimizations
 
