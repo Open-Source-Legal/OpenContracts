@@ -192,6 +192,7 @@ def test_the_catalogue_has_every_service():
     }
     unlisted = services.keys() - listed - OF_NO_APP
     assert not unlisted, f"Add to {PATTERNS.name}: {sorted(unlisted)}"
+    assert not listed - services.keys(), sorted(listed - services.keys())
     gone = [
         f"{named}: {method}"
         for named, methods in rows

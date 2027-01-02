@@ -142,7 +142,8 @@ It raises `TypeError` for a model whose queryset has no `visible_to_user`. `allo
 PermissionTypes.READ)` takes any.
 
 A corpus that the caller names and that is missing has to give nothing. Without `corpus_id` the
-question is another one: what somebody reads anywhere.
+question is another one: which documents somebody can read by themselves. Those that they read only
+through a corpus are not among them.
 
 GraphQL takes `myPermissions` from `rights`, once for each page. Connections and fields that
 return a plain list both make pages (`config/graphql/core/pages.py`).

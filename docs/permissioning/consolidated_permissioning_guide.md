@@ -46,7 +46,7 @@ access is taken away: see
 
 ## Which function do I call?
 
-Those without a class are methods of `BaseService`, which every service inherits.
+Those without a class are methods of `BaseService`, and so of the services that inherit it.
 
 | You want to | Call |
 | --- | --- |
@@ -65,9 +65,10 @@ Those without a class are methods of `BaseService`, which every service inherits
 | Know whether they can open a document, by itself or through any corpus | `CorpusDocumentService.can_open` |
 | Add an annotation or a relationship | `AnnotationService.place_for` says whether and where. What a relationship links: `AnnotationService.valid_endpoints` |
 | Use or add a label | `LabelService.can_use_label`, `LabelService.can_extend_labels` |
-| Write in a conversation, or moderate it | `ConversationService.can_post`, `ConversationService.can_moderate` |
+| Write in a conversation | `ConversationService.can_post` |
+| Moderate one | `ConversationService.can_moderate(conversation, user, action, message)`. Without an action it only says whether they moderate there at all. `message` is the one that it is about |
 | Run something in a corpus | `AnalysisLifecycleService.runnable_corpus`, `ExtractService.corpus_to_run_in` |
-| Run a corpus action | `CorpusActionService.start_or_refuse`, if it is not `disabled`. `CorpusActionService.can_start` is for showing a button |
+| Run a corpus action | `CorpusActionService.run_action` on one document, which is for administrators, or `CorpusActionService.batch_run_action`. They ask `start_or_refuse`. For a button, ask `CorpusActionService.can_start` and whether it is `disabled` |
 | Put documents or versions into a corpus | `ImportDestinationService.destination`, `DocumentVersionService.can_replace_document` |
 | Change the metadata or summary of a document | `DocumentRecordService.change_error` |
 | Know why | `manage.py explain_access`, as below |
@@ -77,8 +78,10 @@ A missing row and a forbidden one get the same answer. What else an app offers i
 
 **A rule of your own** belongs into a service. `by_own_rights(Model, user)` and
 `has_own_rights(user, row, action)` are what the row itself gives somebody, walls included.
-For anything else, ask for the walls as well (`ethical_walls.py::walled`, `fence`,
-`scope_fence`, or `unwalled` for loaded rows). Tell the audit trail what you turned away:
+For anything else, ask for the walls as well: `ethical_walls.py::walled(user, row, action)`, or
+`fence` and `scope_fence` in a query. These two are about READ unless you name the action, and
+`unwalled`, for loaded rows, always is. A legal hold lets people read and stops only the
+change, so before a write name what you are about to do. Tell the audit trail what you turned away:
 `one_of(rows, pk, user, action)` does so for a lookup among the rows of your rule, and
 `refused`, `not_found` and `went_without` are for the rest. `opened` is for a document or corpus that
 somebody asked for and got. A service returns rows that it has chosen by such a rule through
