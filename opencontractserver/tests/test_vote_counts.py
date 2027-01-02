@@ -9,8 +9,13 @@ from typing import Any
 
 from django.apps import apps
 from django.contrib.auth import get_user_model
-from django.db import connection
-from django.test import RequestFactory, TestCase
+from django.db import connection, transaction
+from django.test import (
+    RequestFactory,
+    TestCase,
+    TransactionTestCase,
+    skipUnlessDBFeature,
+)
 
 from config.graphql.schema import schema
 from config.graphql.testing import Client
@@ -20,7 +25,9 @@ from opencontractserver.conversations.models import (
     ConversationVote,
     MessageVote,
 )
+from opencontractserver.conversations.services import DiscussionVoteService
 from opencontractserver.corpuses.models import Corpus
+from opencontractserver.tests.helpers import run_while_uncommitted
 from opencontractserver.utils.ids import to_global_id
 
 User = get_user_model()
@@ -35,7 +42,9 @@ THREAD = (
 )
 
 
-class VoteCountsTests(TestCase):
+class _WithSubjects:
+    """A message and a thread of ``author``, and two people who can vote on them."""
+
     def setUp(self):
         self.author, self.voter, self.other = (
             User.objects.create_user(username=name, password="x")
@@ -60,6 +69,8 @@ class VoteCountsTests(TestCase):
         row = type(row).all_objects.get(pk=row.pk)
         return row.upvote_count, row.downvote_count
 
+
+class VoteCountsTests(_WithSubjects, TestCase):
     def send(self, user, kind, row, vote_type=None):
         """Vote, or take the vote back. The counts in the answer, and the own vote."""
         type_name, vote, remove, argument = kind
@@ -157,7 +168,28 @@ class VoteCountsTests(TestCase):
         migration = importlib.import_module(
             "opencontractserver.conversations.migrations.0022_count_votes_on_threads"
         )
-        with connection.schema_editor() as editor:
-            migration.count_votes(apps, editor)
+        # SQLite does not let a schema editor be entered in the transaction of a test.
+        migration.count_votes(apps, connection.schema_editor())
         self.assertEqual(self.stored(self.thread), (1, 1))
         self.assertEqual(self.stored(removed), (1, 0))
+
+
+@skipUnlessDBFeature("has_select_for_update")
+class VotesAtTheSameTimeTests(_WithSubjects, TransactionTestCase):
+    def test_both_are_counted(self):
+        """The second vote is cast before the first is committed, as in two requests."""
+        for vote, row in (
+            (DiscussionVoteService.vote_on_message, self.message),
+            (DiscussionVoteService.vote_on_thread, self.thread),
+        ):
+
+            def second():
+                with transaction.atomic():
+                    return vote(self.other, row.pk, "upvote").value
+
+            with self.subTest(vote=vote.__name__):
+                answer = run_while_uncommitted(
+                    lambda: vote(self.voter, row.pk, "upvote"), second
+                ).subject
+                self.assertEqual(self.stored(row), (2, 0))
+                self.assertEqual((answer.upvote_count, answer.downvote_count), (2, 0))

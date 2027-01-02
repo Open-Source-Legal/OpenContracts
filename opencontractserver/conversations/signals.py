@@ -8,6 +8,7 @@ audit trail.
 """
 
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.db.models.signals import post_delete, post_save, pre_delete, pre_save
 from django.dispatch import receiver
 
@@ -84,18 +85,22 @@ def update_thread_vote_counts(instance, **kwargs):
 def recalculate_vote_counts(subject):
     """Count the votes on a message or a thread again, and store the counts on it.
 
-    From scratch, so that a count that was wrong is right after the next vote.
+    From scratch, so that a count that was wrong is right after the next vote. Of two
+    people who vote at once, the second waits here until the vote of the first is there
+    to be counted.
     """
     from django.db.models import Count, Q
 
-    vote_counts = subject.votes.aggregate(
-        upvotes=Count("id", filter=Q(vote_type=VoteType.UPVOTE)),
-        downvotes=Count("id", filter=Q(vote_type=VoteType.DOWNVOTE)),
-    )
-
-    subject.upvote_count = vote_counts["upvotes"]
-    subject.downvote_count = vote_counts["downvotes"]
-    subject.save(update_fields=["upvote_count", "downvote_count"])
+    with transaction.atomic():
+        rows = type(subject)._base_manager.select_for_update(no_key=True)
+        rows.filter(pk=subject.pk).first()
+        vote_counts = subject.votes.aggregate(
+            upvotes=Count("id", filter=Q(vote_type=VoteType.UPVOTE)),
+            downvotes=Count("id", filter=Q(vote_type=VoteType.DOWNVOTE)),
+        )
+        subject.upvote_count = vote_counts["upvotes"]
+        subject.downvote_count = vote_counts["downvotes"]
+        subject.save(update_fields=["upvote_count", "downvote_count"])
 
 
 @receiver(post_save, sender=MessageVote)

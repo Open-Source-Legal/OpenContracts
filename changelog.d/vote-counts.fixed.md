@@ -1,4 +1,5 @@
 - **Votes on threads count, and a vote answers with the current counts.**
   - Nothing counted the votes on threads, so `upvoteCount` and `downvoteCount` of a conversation stayed 0, and so did the score in the list of threads. The signals in `opencontractserver/conversations/signals.py` count them like those on messages.
   - When a vote on a message was changed or taken back, `voteMessage` and `removeVote` answered with the counts from before, and the interface showed them until the next reload. `opencontractserver/conversations/services/votes.py` reads the counts again after each vote.
+  - Two people who vote on the same message or thread at once are both counted. Before, the stored count could be one short until the next vote.
   - Migration `conversations.0022_count_votes_on_threads` counts the votes that threads have already.
