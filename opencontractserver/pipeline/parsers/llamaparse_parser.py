@@ -1,7 +1,7 @@
 """
 LlamaParse Parser for OpenContracts.
 
-This parser uses the LlamaParse API (from LlamaIndex) to parse PDF documents
+This parser uses the LlamaParse v2 API (from LlamaIndex) to parse PDF documents
 and extract structural annotations with bounding boxes.
 
 Token extraction is performed using pdfplumber to enable word-level highlighting
@@ -53,7 +53,7 @@ class LlamaParseParser(DocChipperParser):
         "Parses PDF documents using the LlamaParse API with layout extraction."
     )
     author = "OpenContracts Team"
-    dependencies = ["llama-parse"]
+    dependencies = ["llama-cloud"]
     supported_file_types = [FileTypeEnum.PDF]
 
     @dataclass
@@ -91,13 +91,25 @@ class LlamaParseParser(DocChipperParser):
                 )
             },
         )
-        num_workers: int = field(
-            default=4,
+        tier: str = field(
+            default="cost_effective",
             metadata={
                 "pipeline_setting": PipelineSetting(
                     setting_type=SettingType.OPTIONAL,
-                    description="Number of parallel workers for processing",
-                    env_var="LLAMAPARSE_NUM_WORKERS",
+                    description="LlamaParse tier, which sets the price per page: "
+                    "fast, cost_effective, agentic or agentic_plus",
+                    env_var="LLAMAPARSE_TIER",
+                )
+            },
+        )
+        version: str = field(
+            default="latest",
+            metadata={
+                "pipeline_setting": PipelineSetting(
+                    setting_type=SettingType.OPTIONAL,
+                    description="Tier version: latest, or a release date such as "
+                    "2026-07-24 to keep results reproducible",
+                    env_var="LLAMAPARSE_VERSION",
                 )
             },
         )
@@ -108,16 +120,6 @@ class LlamaParseParser(DocChipperParser):
                     setting_type=SettingType.OPTIONAL,
                     description="Document language code (e.g., en, es, fr)",
                     env_var="LLAMAPARSE_LANGUAGE",
-                )
-            },
-        )
-        verbose: bool = field(
-            default=False,
-            metadata={
-                "pipeline_setting": PipelineSetting(
-                    setting_type=SettingType.OPTIONAL,
-                    description="Enable verbose logging from LlamaParse",
-                    env_var="LLAMAPARSE_VERBOSE",
                 )
             },
         )
@@ -197,9 +199,8 @@ class LlamaParseParser(DocChipperParser):
                 - api_key: Override the API key
                 - result_type: Override the result type
                 - extract_layout: Override layout extraction setting
-                - num_workers: Number of parallel workers
+                - tier, version: LlamaParse tier and its version
                 - language: Document language
-                - verbose: Enable verbose logging
 
         Returns:
             OpenContractDocExport with the parsed document data, or None if

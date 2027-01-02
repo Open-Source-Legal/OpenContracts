@@ -111,10 +111,9 @@ layout extraction:
 
 An alternative PDF parser using the LlamaParse cloud API:
 
-- Supports 17 element types (Title, Section Header, Heading, Text Block, Table,
-  Figure, Image, List, etc.)
-- Multimodal support for complex layouts
-- Requires a `LLAMAPARSE_API_KEY` environment variable
+- Labels headings, text, tables, images, lists, code and page headers and footers
+- Requires a `LLAMAPARSE_API_KEY` and is billed per page; see
+  [LlamaParse Parser](../pipelines/llamaparse_parser.md)
 
 ### TxtParser (Plain Text)
 

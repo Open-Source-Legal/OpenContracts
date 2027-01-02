@@ -10,6 +10,7 @@ storage, and the error type the Celery tasks retry on.
 from __future__ import annotations
 
 import dataclasses
+import logging
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -39,6 +40,8 @@ from opencontractserver.pipeline.base.exceptions import (
 from opencontractserver.pipeline.base.parser import BaseParser
 from opencontractserver.pipeline.base.thumbnailer import BaseThumbnailGenerator
 from opencontractserver.types.dicts import OpenContractDocExport
+
+logger = logging.getLogger(__name__)
 
 ChipperComponent = TypeVar("ChipperComponent", bound=ChipperComponentBase)
 
@@ -154,8 +157,15 @@ class DocChipperParser(DocChipperAdapter[ChipperBaseParser], BaseParser):
         kwargs here already carry OpenContracts' order, in which stored
         settings win (issue #2115), so that order is the one that applies.
         """
+        component = self.doc_chipper_component()
         with doc_chipper_errors():
-            export = self.doc_chipper_component().parse_document(document, **all_kwargs)
+            export = component.parse_document(document, **all_kwargs)
+        for diagnostic in component.diagnostics:
+            where = "" if diagnostic.page is None else f", page {diagnostic.page + 1}"
+            logger.warning(
+                f"{self.title}, document {document.document_id}{where}: "
+                f"{diagnostic.code}: {diagnostic.detail}"
+            )
         return cast(OpenContractDocExport, export)
 
     def parse_bytes_with_doc_chipper(

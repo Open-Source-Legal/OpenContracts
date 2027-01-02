@@ -2188,7 +2188,7 @@ class PipelineSettings(django.db.models.Model):
             {
                 "opencontractserver.pipeline.parsers.llamaparse_parser.LlamaParseParser": {
                     "api_key": {...},
-                    "num_workers": {...},
+                    "tier": {...},
                 },
                 ...
             }

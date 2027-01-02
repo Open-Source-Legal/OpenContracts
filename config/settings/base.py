@@ -1345,9 +1345,9 @@ _llamaparse_key = env.str("LLAMAPARSE_API_KEY", default="")
 LLAMAPARSE_API_KEY = _llamaparse_key or env.str("LLAMA_CLOUD_API_KEY", default="")
 LLAMAPARSE_RESULT_TYPE = env.str("LLAMAPARSE_RESULT_TYPE", default="json")
 LLAMAPARSE_EXTRACT_LAYOUT = env.bool("LLAMAPARSE_EXTRACT_LAYOUT", default=True)
-LLAMAPARSE_NUM_WORKERS = env.int("LLAMAPARSE_NUM_WORKERS", default=4)
+LLAMAPARSE_TIER = env.str("LLAMAPARSE_TIER", default="cost_effective")
+LLAMAPARSE_VERSION = env.str("LLAMAPARSE_VERSION", default="latest")
 LLAMAPARSE_LANGUAGE = env.str("LLAMAPARSE_LANGUAGE", default="en")
-LLAMAPARSE_VERBOSE = env.bool("LLAMAPARSE_VERBOSE", default=False)
 
 # ------------------------------------------------------------------------------
 # privacy-filter microservice (PII detection)
@@ -1579,9 +1579,9 @@ PARSER_KWARGS = {
         "api_key": LLAMAPARSE_API_KEY,
         "result_type": "json",
         "extract_layout": True,
-        "num_workers": 4,
+        "tier": LLAMAPARSE_TIER,
+        "version": LLAMAPARSE_VERSION,
         "language": "en",
-        "verbose": False,
     },
 }
 

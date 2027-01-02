@@ -79,7 +79,7 @@ class BaseParser(PipelineComponentBase, ABC):
         # component-config channel) WINS on key collisions — not
         # ``direct_kwargs``/legacy ``parser_kwargs``. This is intentional
         # (issue #2115): several parsers (e.g. LlamaParseParser's
-        # result_type/extract_layout/num_workers/language/verbose) seed the
+        # result_type/extract_layout/tier/version/language) seed the
         # same field names into both the component's Settings dataclass
         # defaults and the legacy Django-settings PARSER_KWARGS seed, so the
         # old direct_kwargs-wins order made GUI edits to component_settings

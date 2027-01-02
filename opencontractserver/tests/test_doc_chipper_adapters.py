@@ -12,10 +12,12 @@ import base64
 import io
 import os
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any, cast
 from unittest.mock import Mock, patch
 
 import doc_chipper.utils.pdf_token_extraction as chipper_images
+import httpx
 import requests
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -36,6 +38,7 @@ from doc_chipper.parsers.text_chunkers import (
 )
 from doc_chipper.parsers.warp_ingest_parser import WARP_INGEST_API_KEY_HEADER
 from doc_chipper.utils.image_store import get_image_store
+from llama_cloud import LlamaCloud
 from pypdf import PdfWriter
 
 from opencontractserver.documents.models import (
@@ -233,6 +236,30 @@ class DocChipperParserTests(SimpleTestCase):
             with doc_chipper_errors():
                 raise DocChipperError("unreadable", is_transient=False)
         self.assertFalse(raised.exception.is_transient)
+
+    def test_diagnostics_are_logged(self) -> None:
+        """An export cannot say that a page is missing from it; the log does."""
+
+        def parse(chipper: ChipperBaseParser, *args: Any, **kwargs: Any) -> Any:
+            chipper.report("partial", "page failed", page=1)
+            return {}
+
+        with (
+            patch.object(_RecordingChipperParser, "_parse_document_impl", parse),
+            self.assertLogs("opencontractserver.pipeline.base.doc_chipper") as logs,
+        ):
+            _RecordingParser().parse_with_doc_chipper(
+                DocumentInput(
+                    data=b"x",
+                    filename="a.txt",
+                    mime_type="text/plain",
+                    document_id="7",
+                )
+            )
+
+        self.assertEqual(len(logs.output), 1)
+        for part in ("document 7", "page 2", "partial", "page failed"):
+            self.assertIn(part, logs.output[0])
 
     def test_other_exceptions_pass_through(self) -> None:
         with self.assertRaises(TypeError):
@@ -609,9 +636,11 @@ class ServiceParserIngestTests(_IngestTestCase):
             "opencontractserver.pipeline.parsers.warp_ingest_parser.default_storage"
         )
 
-        with patch(f"{storage}.size", return_value=2 * 1024 * 1024), patch(
-            f"{storage}.open"
-        ) as open_file, patch("requests.post") as post:
+        with (
+            patch(f"{storage}.size", return_value=2 * 1024 * 1024),
+            patch(f"{storage}.open") as open_file,
+            patch("requests.post") as post,
+        ):
             with self.assertRaises(DocumentParsingError) as raised:
                 parser.parse_document(self.user.id, document.id)
 
@@ -729,31 +758,36 @@ class HostConfigurationTests(SimpleTestCase):
                 default_storage.delete(f"{storage_path}/{name}")
 
 
-def _llamaparse_result() -> list[dict[str, Any]]:
-    """LlamaParse's JSON for a one-page document with a title and a paragraph."""
-    return [
+def _llamaparse_responses(request: httpx.Request) -> httpx.Response:
+    """LlamaParse's answers for a one-page document: the job, then its result."""
+    job = {"id": "job-1", "project_id": "project-1", "status": "COMPLETED"}
+    if request.method == "POST":
+        return httpx.Response(200, json=job)
+    items = [
         {
-            "pages": [
-                {
-                    "text": "Agreement. The parties agree.",
-                    "width": 612,
-                    "height": 792,
-                    "items": [
-                        {
-                            "type": "title",
-                            "text": "Agreement",
-                            "bBox": {"x": 61.2, "y": 39.6, "w": 489.6, "h": 39.6},
-                        },
-                        {
-                            "type": "paragraph",
-                            "text": "The parties agree.",
-                            "bBox": {"x": 61.2, "y": 118.8, "w": 489.6, "h": 79.2},
-                        },
-                    ],
-                }
-            ]
-        }
+            "type": "heading",
+            "level": 1,
+            "value": "Agreement",
+            "md": "# Agreement",
+            "bbox": [{"x": 61.2, "y": 39.6, "w": 489.6, "h": 39.6}],
+        },
+        {
+            "type": "text",
+            "value": "The parties agree.",
+            "md": "The parties agree.",
+            "bbox": [{"x": 61.2, "y": 118.8, "w": 489.6, "h": 79.2}],
+        },
     ]
+    page = {"page_number": 1, "page_width": 612, "page_height": 792, "success": True}
+    text = {"page_number": 1, "text": "Agreement. The parties agree."}
+    return httpx.Response(
+        200,
+        json={
+            "job": job,
+            "items": {"pages": [{**page, "items": items}]},
+            "text": {"pages": [text]},
+        },
+    )
 
 
 class LlamaParseAdapterTests(_IngestTestCase):
@@ -769,14 +803,15 @@ class LlamaParseAdapterTests(_IngestTestCase):
         document = self._source_document(PDF_MIME, create_pdf_with_image(), "msa.pdf")
         self._configure()
 
-        with patch("llama_parse.LlamaParse") as llama_parse:
-            llama_parse.return_value.get_json_result.return_value = _llamaparse_result()
+        service = Mock(side_effect=_llamaparse_responses)
+        client = httpx.Client(transport=httpx.MockTransport(service))
+        with patch("llama_cloud.LlamaCloud", partial(LlamaCloud, http_client=client)):
             result = ingest_doc.si(user_id=self.user.id, doc_id=document.id).apply()
 
         self.assertEqual(result.get()["status"], "success")
-        self.assertEqual(llama_parse.call_args.kwargs["api_key"], "llx-test-key")
-        (uploaded_path,) = llama_parse.return_value.get_json_result.call_args.args
-        self.assertTrue(uploaded_path.endswith(".pdf"))
+        upload = service.call_args_list[0].args[0]
+        self.assertEqual(upload.headers["authorization"], "Bearer llx-test-key")
+        self.assertIn(b'"tier": "cost_effective"', upload.content)
 
         document.refresh_from_db()
         assert document.structural_annotation_set is not None
