@@ -234,7 +234,7 @@ which gives the arguments. Refused reads are in the audit trail only.
 | `conversations` | `services/moderators.py` (`ModeratorService`) | `appoint`, `dismiss`, `change_permissions` (only for the creator of the corpus) |
 | `conversations` | `services/votes.py` (`DiscussionVoteService`) | `vote_on_message`, `vote_on_thread`, `take_back_from_message`, `take_back_from_thread` |
 | `users` | `services/user_service.py` (`UserService`) | `get_visible_users`, `check_user_visibility` |
-| `users` | `services/exports.py` (`UserExportService`) | `start`, `check_usage_cap` |
+| `users` | `services/exports.py` (`UserExportService`) | `start` |
 | `research` | `services/research_reports.py` (`ResearchReportService`) | `start_by_id`, `cancel` |
 | `badges` | `services/badge_service.py` (`BadgeService`) | `get_visible_user_badges`, `check_user_badge_visibility`, `create`, `update`, `delete`, `award`, `revoke` |
 | `agents` | `services/agent_configuration_service.py` (`AgentConfigurationService`) | `list_visible_agents`, `search_mentionable_agents`, `get_active_agents_by_slugs`, `get_agent_by_id`, agent CRUD |

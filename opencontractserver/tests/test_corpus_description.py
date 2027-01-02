@@ -120,6 +120,8 @@ class UpdateDescriptionWritesThroughCamlTest(TestCase):
 
 
 class UpdateCorpusDescriptionMutationTest(TestCase):
+    """The captured callbacks write the description, as in the tests above."""
+
     def test_the_answer_names_the_version(self):
         user = User.objects.create_user(username="versions-user", password="x")
         corpus = Corpus.objects.create(title="C", creator=user)

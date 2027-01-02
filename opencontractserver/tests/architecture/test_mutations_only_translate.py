@@ -80,6 +80,8 @@ def test_no_mutation_decides_about_access():
         ("partial(may, user, corpus)", ["may"]),
         ("authorization.may(user, corpus, P.UPDATE)", ["authorization", "may"]),
         ("roles.owns(user, corpus, P.UPDATE)", ["roles"]),
+        ("services.authorization.roles.owns(user, corpus)", ["authorization"]),
+        ("BaseService.retrieval_documents(user)", ["retrieval_documents"]),
         ("user.has_perm('corpuses.update_corpus')", ["has_perm"]),
         ("administers_authorities(user, Row, P.UPDATE)", ["administers_authorities"]),
         ("ExtractService.editable_column(user, pk)", ["editable_column"]),
