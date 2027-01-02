@@ -102,9 +102,23 @@ the server's model revision. Set `embedding_model_revision` for the built-in
 microservice or configure the embedder class path in
 `EMBEDDING_MODEL_REVISIONS`. The component setting takes precedence.
 Every vector must be finite, nonzero and match the provider dimension.
-Invalid payloads receive HTTP 400. The server checks again before publication,
-so a model change can fail a pending upload. Omit `embeddings` to use the
-server's ingestion policy.
+Invalid payloads receive HTTP 400 with `Invalid embeddings payload: <code>.`,
+where the code is one of the reasons below
+(`opencontractserver/worker_uploads/embeddings.py::WorkerEmbeddingError`).
+The server checks again before publication, so a model change can fail a
+pending upload. Omit `embeddings` to use the server's ingestion policy.
+
+| Code | Meaning |
+|------|---------|
+| `embeddings_not_object` | `embeddings` is not a JSON object |
+| `embedder_path_required` | `embedder_path` is missing or blank |
+| `annotation_embeddings_not_object` | `annotation_embeddings` is not an object |
+| `no_precomputed_vectors` | Neither vector field was supplied; omit `embeddings` instead |
+| `provider_model_revision_required` | The server has no model revision pinned for `embedder_path` |
+| `provider_configuration_unavailable` | The server cannot load or fingerprint that embedder |
+| `model_identity_mismatch` | `model_identity` does not match the pinned revision |
+| `unsupported_embedding_dimension` | A vector's length is not a supported dimension |
+| `invalid_embedding_vector` | A vector is not finite, is all zeros, or has the wrong dimension for the provider |
 
 ## Upload Lifecycle
 

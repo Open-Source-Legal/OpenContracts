@@ -5,7 +5,10 @@ from typing import Any
 from rest_framework import serializers
 
 from opencontractserver.extracts.services.metadata import MetadataService
-from opencontractserver.worker_uploads.embeddings import verify_worker_embeddings
+from opencontractserver.worker_uploads.embeddings import (
+    WorkerEmbeddingError,
+    verify_worker_embeddings,
+)
 from opencontractserver.worker_uploads.models import (
     WorkerAuthoritySectionBatch,
     WorkerDocumentUpload,
@@ -55,9 +58,17 @@ class WorkerDocumentUploadSerializer(serializers.Serializer):
         if embeddings is not None:
             try:
                 verify_worker_embeddings(embeddings)
-            except ValueError:
+            except ValueError as exc:
                 logger.warning("Invalid embeddings payload in metadata.", exc_info=True)
-                raise serializers.ValidationError("Invalid embeddings payload.")
+                # An allowlisted code, never the exception text.
+                code = (
+                    exc.public_code
+                    if isinstance(exc, WorkerEmbeddingError)
+                    else WorkerEmbeddingError.default_code
+                )
+                raise serializers.ValidationError(
+                    f"Invalid embeddings payload: {code}."
+                )
 
         # Structured document metadata, if present, must be a JSON object —
         # it is stored verbatim on Document.custom_meta.

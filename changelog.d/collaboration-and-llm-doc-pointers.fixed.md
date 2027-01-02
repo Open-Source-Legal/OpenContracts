@@ -1,0 +1,3 @@
+- **The docs of the collaboration system and the LLM framework point at code that exists.** They named `config/graphql/graphene_types.py`, `queries.py` and `mutations.py`, which are split by feature now, and UI components that were removed (`NotificationBell.tsx`, `ModerationControls.tsx`, `MentionPicker.tsx` and others).
+  - `opencontractserver/tests/architecture/test_permission_docs.py` checks `docs/commenting_system/*.md` and `docs/architecture/llms/README.md` too. It now finds a deleted file behind a pointer with line numbers, and skips links to paths of the app such as `/c/john/my-corpus`.
+  - `docs/commenting_system/graphql_api.md` no longer describes the queries `userReputation` and `corpusModerators`, which the schema doesn't have. Reputation is on `UserType`.

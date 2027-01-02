@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import styled from "styled-components";
-import ReactJson from "react-json-view";
 import { OS_LEGAL_COLORS } from "../../../assets/configurations/osLegalStyles";
+import { JsonEditor } from "../../widgets/json/JsonEditor";
 
 interface CellEditorProps {
   value: any;
@@ -17,11 +17,6 @@ export const CellEditor: React.FC<CellEditorProps> = ({
   loading,
 }) => {
   const [editedValue, setEditedValue] = useState(value);
-
-  // Sync editedValue when value prop changes
-  useEffect(() => {
-    setEditedValue(value);
-  }, [value]);
 
   const isObject = typeof value === "object" && value !== null;
 
@@ -41,14 +36,7 @@ export const CellEditor: React.FC<CellEditorProps> = ({
         <CloseModalButton onClick={onClose}>&times;</CloseModalButton>
         <ModalHeader>Edit Value</ModalHeader>
         {isObject ? (
-          <ReactJson
-            src={editedValue}
-            onEdit={(edit) => setEditedValue(edit.updated_src)}
-            onAdd={(add) => setEditedValue(add.updated_src)}
-            onDelete={(del) => setEditedValue(del.updated_src)}
-            enableClipboard={false}
-            displayDataTypes={false}
-          />
+          <JsonEditor initialValue={value} onChange={setEditedValue} />
         ) : (
           <InputField
             type="text"
@@ -60,7 +48,11 @@ export const CellEditor: React.FC<CellEditorProps> = ({
           <Button onClick={onClose} disabled={loading}>
             Cancel
           </Button>
-          <Button primary onClick={handleSave} disabled={loading}>
+          <Button
+            primary
+            onClick={handleSave}
+            disabled={loading || editedValue === undefined}
+          >
             Save
           </Button>
         </ModalActions>

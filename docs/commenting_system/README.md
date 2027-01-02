@@ -124,7 +124,7 @@ This documentation is organized into the following sections:
 5. **[Moderation System](./moderation.md)** - Moderator roles, permissions, and actions
 6. **[Notifications](./notifications.md)** - Notification system and user alerts
 7. **[Testing](./testing.md)** - Test coverage and testing strategies
-8. **[Implementation Timeline](./implementation_timeline.md)** - What was built and when
+8. **[Implementation Guide](./IMPLEMENTATION_GUIDE.md)** - Where the code is, and which issue built what
 
 ## Quick Links
 
@@ -137,7 +137,9 @@ This documentation is organized into the following sections:
 - **Moderation Mutations**: `config/graphql/moderation_mutations.py`
 - **Badge Mutations**: `config/graphql/badge_mutations.py`
 - **Notification Mutations**: `config/graphql/notification_mutations.py`
-- **Queries**: `config/graphql/queries.py`
+- **Thread & Moderation Queries**: `config/graphql/conversation_queries.py`
+- **Mention Queries**: `config/graphql/search_queries.py`
+- **Badge, Agent, Notification & Leaderboard Queries**: `config/graphql/social_queries.py`
 - **Rate Limits**: `config/graphql/ratelimits.py`
 - **Mention Parser**: `opencontractserver/utils/mention_parser.py`
 

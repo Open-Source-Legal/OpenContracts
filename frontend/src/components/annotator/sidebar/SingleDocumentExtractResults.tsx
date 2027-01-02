@@ -34,7 +34,7 @@ import {
 } from "../../../graphql/cache";
 import { toast } from "react-toastify";
 import { convertToServerAnnotation } from "../../../utils/transform";
-import ReactJson from "react-json-view";
+import { JsonViewer } from "../../widgets/json/JsonViewer";
 import { useAnalysisManager } from "../hooks/AnalysisHooks";
 import { updateAnnotationDisplayParams } from "../../../utils/navigationUtils";
 
@@ -418,15 +418,10 @@ export const SingleDocumentExtractResults: React.FC<
               &times;
             </CloseModalButton>
             <ModalHeader>JSON View</ModalHeader>
-            <ReactJson
-              src={
+            <JsonViewer
+              value={
                 activeCell.correctedData?.data || activeCell.data?.data || {}
               }
-              theme="rjv-default"
-              style={{ padding: "20px" }}
-              enableClipboard={false}
-              displayDataTypes={false}
-              collapsed={2}
             />
           </ModalContent>
         </ModalOverlay>

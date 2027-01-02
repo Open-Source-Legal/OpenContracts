@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Sequence
 
 from django.conf import settings
 from django.db.models import QuerySet
@@ -121,12 +121,24 @@ def validate_user_slug_or_raise(slug: str) -> None:
 # address without one is just the corpus slug and may match several corpuses.
 CORPUS_ADDRESS_SEPARATOR = "/"
 
+# The same goes for a document among those of a corpus, which several people can
+# add to. Its address follows that of the corpus in a URI, where one more slash
+# would leave open which slug is whose, so it has a colon instead.
+DOCUMENT_ADDRESS_SEPARATOR = ":"
+
+
+def _format_address(slug: str, creator_slug: str | None, separator: str) -> str:
+    return f"{creator_slug}{separator}{slug}" if creator_slug else slug
+
+
+def _parse_address(address: str, separator: str) -> tuple[str, str | None]:
+    creator_slug, _, slug = address.rpartition(separator)
+    return slug, creator_slug or None
+
 
 def format_corpus_address(corpus_slug: str, creator_slug: str | None) -> str:
     """Return ``{creator_slug}/{corpus_slug}``, or the bare slug without a creator."""
-    if not creator_slug:
-        return corpus_slug
-    return f"{creator_slug}{CORPUS_ADDRESS_SEPARATOR}{corpus_slug}"
+    return _format_address(corpus_slug, creator_slug, CORPUS_ADDRESS_SEPARATOR)
 
 
 def parse_corpus_address(address: str) -> tuple[str, str | None]:
@@ -134,5 +146,39 @@ def parse_corpus_address(address: str) -> tuple[str, str | None]:
 
     The creator slug is ``None`` when the address is a bare corpus slug.
     """
-    creator_slug, _, corpus_slug = address.rpartition(CORPUS_ADDRESS_SEPARATOR)
-    return corpus_slug, creator_slug or None
+    return _parse_address(address, CORPUS_ADDRESS_SEPARATOR)
+
+
+def format_document_address(document_slug: str, creator_slug: str | None) -> str:
+    """Return ``{creator_slug}:{document_slug}``, or the bare slug without a creator."""
+    return _format_address(document_slug, creator_slug, DOCUMENT_ADDRESS_SEPARATOR)
+
+
+def parse_document_address(address: str) -> tuple[str, str | None]:
+    """Split an address into ``(document_slug, creator_slug)``.
+
+    The creator slug is ``None`` when the address is a bare document slug.
+    """
+    return _parse_address(address, DOCUMENT_ADDRESS_SEPARATOR)
+
+
+def ambiguous_slug_message(
+    problem: str,
+    *,
+    creator_field: str,
+    form: str,
+    addresses: Sequence[str],
+    limit: int,
+) -> str:
+    """What to answer when a slug fits several rows.
+
+    ``addresses`` are the full names of those the caller can read, written as
+    ``form``. Only ``limit`` of them are listed, so one more is enough to pass.
+    """
+    listed = list(addresses[:limit])
+    if len(addresses) > limit:
+        listed.append("and others")
+    return (
+        f"{problem}. Name the creator too, by their {creator_field}. "
+        f"The matches, as {form}: {', '.join(listed)}"
+    )
