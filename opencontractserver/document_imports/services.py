@@ -61,6 +61,9 @@ from opencontractserver.document_imports.serializers import (
 )
 from opencontractserver.documents.document_service import DocumentService
 from opencontractserver.documents.models import Document
+from opencontractserver.documents.services.ingestion_sources import (
+    IngestionSourceService,
+)
 from opencontractserver.pipeline.registry import get_allowed_mime_types
 from opencontractserver.pipeline.utils import resolve_convertible_upload
 from opencontractserver.shared.services.authorization.roles import site_admin
@@ -471,6 +474,9 @@ def import_document_for_user(
     """
     Core upload path for a single document.
 
+    ``lineage_kwargs`` says where the document comes from: ``external_id``,
+    ``ingestion_metadata``, and ``ingestion_source_pk`` for a source that ``user`` may use.
+
     Performs:
       - usage-cap enforcement
       - mime-type detection + allowlist check
@@ -518,6 +524,15 @@ def import_document_for_user(
     # the per-user document cap does not apply to it, matching worker-uploads.
     if access_token is None:
         check_usage_cap(user)
+
+    lineage = dict(lineage_kwargs or {})
+    if "ingestion_source_pk" in lineage:
+        source = IngestionSourceService.for_upload(
+            user, lineage.pop("ingestion_source_pk")
+        )
+        if source is None:
+            return ImportResult(document=None, error=IngestionSourceService.NOT_FOUND)
+        lineage["ingestion_source"] = source
 
     # MIME detection — sniff only a header when streaming so a multi-GB upload
     # isn't pulled into memory just to read its magic bytes.
@@ -585,7 +600,7 @@ def import_document_for_user(
             backend_lock=True,
             is_public=make_public,
             slug=slug,
-            **(lineage_kwargs or {}),
+            **lineage,
         )
     except Exception as e:  # noqa: BLE001
         logger.error(f"[IMPORT] Error importing document: {e}")

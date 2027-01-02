@@ -345,17 +345,9 @@ def _mutate_UpdateAgentConfigurationMutation(
                     message="Agent configuration not found",
                     agent=None,
                 )
-            agent = AgentConfigurationService.get_agent_by_id(user, agent_pk)
-            if agent is None:
-                return UpdateAgentConfigurationMutation(
-                    ok=False,
-                    message="Agent configuration not found",
-                    agent=None,
-                )
-
-            result = AgentConfigurationService.update_agent(
+            result = AgentConfigurationService.update_agent_by_id(
                 user,
-                agent,
+                agent_pk,
                 name=name,
                 slug=slug,
                 description=description,
@@ -506,14 +498,7 @@ def _mutate_DeleteAgentConfigurationMutation(payload_cls, root, info, agent_id):
                     ok=False,
                     message="Agent configuration not found",
                 )
-            agent = AgentConfigurationService.get_agent_by_id(user, agent_pk)
-            if agent is None:
-                return DeleteAgentConfigurationMutation(
-                    ok=False,
-                    message="Agent configuration not found",
-                )
-
-            result = AgentConfigurationService.delete_agent(user, agent)
+            result = AgentConfigurationService.delete_agent_by_id(user, agent_pk)
             if not result.ok:
                 return DeleteAgentConfigurationMutation(
                     ok=False,

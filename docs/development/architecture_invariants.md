@@ -273,9 +273,10 @@ settings of the pipeline are validated and saved in `pipeline_settings_mutations
 row that `PipelineSettingsService.for_change` hands to administrators.
 
 `opencontractserver/tests/architecture/test_mutations_only_translate.py` fails for a
-mutation that asks by itself. The scan is `architecture_audit.py::access_decisions`. It goes
-by what such questions are called, and `ANSWERED_ELSEWHERE` in the test lists what only looks
-like one.
+mutation that asks by itself. The scan is `architecture_audit.py::access_decisions`. It knows
+the methods in the modules of rules (`*_rules.py`) and goes by what other questions are called.
+It has to see each rule that `explain_access` asks a service. `ANSWERED_ELSEWHERE` in the test
+lists what only looks like a question.
 
 ### Also enforced (tests only)
 

@@ -269,15 +269,9 @@ def _mutate_UpdateCorpusGroupMutation(
                     ok=False, message="Malformed id argument", corpus_group=None
                 )
 
-            group = CorpusGroupService.get_group_by_id(user, group_pk)
-            if group is None:
-                return payload_cls(
-                    ok=False, message=GROUP_NOT_FOUND_MESSAGE, corpus_group=None
-                )
-
-            result = CorpusGroupService.update_group(
+            result = CorpusGroupService.update_group_by_id(
                 user,
-                group,
+                group_pk,
                 title=title,
                 slug=slug,
                 description=description,
@@ -381,11 +375,7 @@ def _mutate_DeleteCorpusGroupMutation(payload_cls, root, info, corpus_group_id):
             except Exception:
                 return payload_cls(ok=False, message=GROUP_NOT_FOUND_MESSAGE)
 
-            group = CorpusGroupService.get_group_by_id(user, group_pk)
-            if group is None:
-                return payload_cls(ok=False, message=GROUP_NOT_FOUND_MESSAGE)
-
-            result = CorpusGroupService.delete_group(user, group)
+            result = CorpusGroupService.delete_group_by_id(user, group_pk)
             if not result.ok:
                 return payload_cls(ok=False, message=result.error)
             return payload_cls(ok=True, message="Corpus group deleted successfully")

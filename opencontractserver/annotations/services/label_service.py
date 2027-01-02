@@ -19,6 +19,7 @@ from opencontractserver.shared.services.authorization.labels import label_reache
 from opencontractserver.shared.services.authorization.other_rules import also_decides
 from opencontractserver.shared.services.authorization.roles import is_creator
 from opencontractserver.shared.services.conventions import ServiceResult
+from opencontractserver.shared.services.records import RecordService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
@@ -68,6 +69,18 @@ class LabelService(LabelRules):
             cls.refused(user, label, action)
             return ServiceResult.failure(cls.IN_USE)
         return ServiceResult.success(label)
+
+    @classmethod
+    def update(
+        cls, user: Any, label_id: Any, serializer: Any, data: dict[str, Any]
+    ) -> ServiceResult[AnnotationLabel]:
+        """Change a label as ``RecordService.update`` does, if ``require_change`` lets."""
+        result = cls.require_change(user, label_id, PermissionTypes.UPDATE)
+        if not result.ok:
+            return result
+        return ServiceResult.success(
+            RecordService.update(user, AnnotationLabel, label_id, serializer, data)
+        )
 
     @classmethod
     def delete_labels(cls, user: Any, label_ids: Iterable[Any]) -> ServiceResult[int]:

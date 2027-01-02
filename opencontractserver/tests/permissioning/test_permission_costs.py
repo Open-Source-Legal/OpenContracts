@@ -18,6 +18,12 @@ from opencontractserver.annotations.models import (
     Annotation,
     StructuralAnnotationSet,
 )
+from opencontractserver.conversations.models import (
+    Conversation,
+    ConversationTypeChoices,
+    ModerationAction,
+)
+from opencontractserver.conversations.services import ConversationService
 from opencontractserver.corpuses.models import Corpus, CorpusFolder
 from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.documents.models import Document, DocumentPath
@@ -443,6 +449,25 @@ class TreeWalkTests(TestCase):
             (folders.all().tree_exclude(name="Top"), [self.other]),
         ):
             self.assertCountEqual(CorpusFolder.objects.filter(pk__in=walked), expected)
+
+
+class ModerationHistoryTests(TestCase):
+    def test_it_takes_one_query(self):
+        """Its own rule is narrower than the policy, which would look for lost threads."""
+        owner = User.objects.create_user(username="owner")
+        corpus = Corpus.objects.create(title="Deals", creator=owner)
+        thread = Conversation.objects.create(
+            title="Thread",
+            chat_with_corpus=corpus,
+            creator=owner,
+            conversation_type=ConversationTypeChoices.THREAD,
+        )
+        thread.lock(owner)
+        done = ModerationAction.objects.all()
+        with self.assertNumQueries(1):
+            self.assertEqual(
+                ConversationService.moderation_history(done, owner).count(), 1
+            )
 
 
 class RequestMemoTests(SimpleTestCase):

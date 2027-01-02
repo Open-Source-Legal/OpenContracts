@@ -67,6 +67,7 @@ class CorpusActionService(CorpusActionRules):
     # string, so an attacker cannot enumerate corpus actions via differential
     # error responses.
     _NOT_FOUND_MESSAGE = "Corpus action not found."
+    RUN_BY_ADMINISTRATORS = "Only administrators run an action on a single document."
 
     @staticmethod
     def with_readable_setup(user: Any, action_ids: Iterable[int]) -> set[int]:
@@ -436,14 +437,6 @@ class CorpusActionService(CorpusActionRules):
         return ServiceResult.success(action)
 
     @classmethod
-    def runs_by_hand(cls, user: User, action_pk: Any) -> bool:
-        """Whether ``user`` may choose a document and run an action on it. That is for
-        site administrators, and ``run_action`` asks for more."""
-        from opencontractserver.corpuses.models import CorpusAction
-
-        return cls.administers(user, CorpusAction, PermissionTypes.UPDATE, pk=action_pk)
-
-    @classmethod
     def run_action(
         cls, user: User, action_pk: Any, document_pk: Any
     ) -> ServiceResult[CorpusActionExecution]:
@@ -455,8 +448,10 @@ class CorpusActionService(CorpusActionRules):
         from opencontractserver.documents.models import Document
         from opencontractserver.tasks.agent_tasks import run_agent_corpus_action
 
-        if not cls.runs_by_hand(user, action_pk):
-            return ServiceResult.failure(cls._NOT_FOUND_MESSAGE)
+        if not cls.administers(
+            user, CorpusAction, PermissionTypes.UPDATE, pk=action_pk
+        ):
+            return ServiceResult.failure(cls.RUN_BY_ADMINISTRATORS)
         action = cls.get_or_none(CorpusAction, action_pk, user)
         if action is None or action.disabled or not cls.start_or_refuse(user, action):
             return ServiceResult.failure(cls._NOT_FOUND_MESSAGE)

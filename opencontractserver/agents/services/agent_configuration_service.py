@@ -30,6 +30,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+AGENT_NOT_FOUND_MESSAGE = "Agent configuration not found"
+
 
 class AgentConfigurationService(BaseService):
     """Agent-configuration CRUD and visibility queries.
@@ -234,6 +236,24 @@ class AgentConfigurationService(BaseService):
         return ServiceResult.success(agent)
 
     @classmethod
+    def update_agent_by_id(
+        cls, user: Any, agent_pk: Any, **changes: Any
+    ) -> ServiceResult[AgentConfiguration]:
+        """``update_agent`` for an agent that ``user`` can see."""
+        agent = cls.get_agent_by_id(user, agent_pk)
+        if agent is None:
+            return ServiceResult.failure(AGENT_NOT_FOUND_MESSAGE)
+        return cls.update_agent(user, agent, **changes)
+
+    @classmethod
+    def delete_agent_by_id(cls, user: Any, agent_pk: Any) -> ServiceResult[None]:
+        """``delete_agent`` for an agent that ``user`` can see."""
+        agent = cls.get_agent_by_id(user, agent_pk)
+        if agent is None:
+            return ServiceResult.failure(AGENT_NOT_FOUND_MESSAGE)
+        return cls.delete_agent(user, agent)
+
+    @classmethod
     def update_agent(
         cls,
         user: Any,
@@ -257,13 +277,13 @@ class AgentConfigurationService(BaseService):
         Returns the unified IDOR-safe failure message when the caller lacks
         permission so the GraphQL response cannot distinguish "not found"
         from "exists but forbidden". Callers MUST have already gated READ
-        (the wrapper does so via :func:`get_agent_by_id`).
+        (``update_agent_by_id`` does).
         """
         error = cls.require_permission(
             agent,
             user,
             PermissionTypes.CRUD,
-            error_message="Agent configuration not found",
+            error_message=AGENT_NOT_FOUND_MESSAGE,
         )
         if error:
             return ServiceResult.failure(error)
@@ -332,7 +352,7 @@ class AgentConfigurationService(BaseService):
     ) -> ServiceResult[None]:
         """Delete an agent configuration after CRUD-permission verification.
 
-        Callers MUST have already gated READ. Returns the unified IDOR-safe
+        Callers MUST have already gated READ (``delete_agent_by_id`` does). Returns the unified IDOR-safe
         failure message on permission denial so the GraphQL response cannot
         distinguish "not found" from "exists but forbidden".
         """
@@ -340,7 +360,7 @@ class AgentConfigurationService(BaseService):
             agent,
             user,
             PermissionTypes.CRUD,
-            error_message="Agent configuration not found",
+            error_message=AGENT_NOT_FOUND_MESSAGE,
         )
         if error:
             return ServiceResult.failure(error)

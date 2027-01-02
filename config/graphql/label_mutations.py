@@ -52,7 +52,6 @@ from config.graphql.ratelimits import RateLimited, RateLimits, graphql_ratelimit
 from config.graphql.serializers import LabelsetSerializer
 from opencontractserver.annotations.models import AnnotationLabel, LabelSet
 from opencontractserver.annotations.services import LabelService
-from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id, to_global_id
 
 logger = logging.getLogger(__name__)
@@ -363,13 +362,6 @@ def m_update_annotation_label(
     )
     require_authenticated(info)
     _write_medium_rate_gate(None, info)
-    result = LabelService.require_change(
-        info.context.user,
-        from_global_id(id)[1],
-        PermissionTypes.UPDATE,
-    )
-    if not result.ok:
-        return UpdateLabelMutation(ok=False, message=result.error, obj_id=None)
     # ``drf_mutation`` would count this request against the limit a second time.
     return _drf_mutation_body(
         payload_cls=UpdateLabelMutation,
@@ -380,6 +372,7 @@ def m_update_annotation_label(
         lookup_field="id",
         info=info,
         kwargs=kwargs,
+        update=LabelService.update,
     )
 
 
