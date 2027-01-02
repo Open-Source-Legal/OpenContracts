@@ -517,6 +517,25 @@ class AutomationCredentialAdminTests(TestCase):
             credentials.authenticate_token(result["token"]).user_id, self.principal.pk
         )
 
+    def test_a_missing_person_is_not_the_operator(self):
+        original = self.cli_credential()
+        calls = {
+            "mint": lambda: credentials.mint(
+                user=self.admin,
+                actor=None,
+                name="Nobody",
+                scopes=["corpus:configure"],
+                corpus_ids=None,
+            ),
+            "rotate": lambda: credentials.rotate(original["id"], actor=None),
+            "revoke": lambda: credentials.revoke(original["id"], actor=None),
+        }
+        for name, call in calls.items():
+            with self.subTest(name), self.assertRaises(credentials.LoginRequired):
+                call()
+        row = AutomationCredential.objects.get()
+        self.assertEqual((row.rotated_at, row.revoked_at), (None, None))
+
     def test_demotion_rechecks_scope_and_corpus_limits_before_issuing_secrets(self):
         original = self.cli_credential()
         get_user_model().objects.filter(pk=self.admin.pk).update(is_superuser=False)

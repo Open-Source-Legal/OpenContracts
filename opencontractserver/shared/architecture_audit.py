@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import ast
 import re
+from collections import defaultdict
 from collections.abc import Collection, Iterator, Mapping
 from functools import lru_cache
 from pathlib import Path
@@ -637,6 +638,9 @@ _DECISIONS: frozenset[str] = frozenset(
         "find",
         "for_upload",
         "get_all_or_none",
+        "get_by_address",
+        "get_for_user",
+        "get_message_for_edit",
         "get_or_none",
         "has_own_rights",
         "has_perm",
@@ -664,9 +668,11 @@ _DECISIONS: frozenset[str] = frozenset(
         "schema_for",
         "shared_beyond",
         "shared_with",
+        "still_allowed",
         "unwalled",
         "user_can",
         "user_has",
+        "user_has_permission",
         "valid_endpoints",
         "visible_to_user",
         "went_without",
@@ -772,7 +778,8 @@ def authorization_names(
     """
     tree = ast.parse(source)
     # Local names of the package, of its modules and of the packages that it is in.
-    leads: dict[str, str] = {}
+    # Two functions may import different things under one name.
+    leads: dict[str, set[str]] = defaultdict(set)
     loaded = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -780,23 +787,25 @@ def authorization_names(
                 loaded.add(alias.name)
                 top = alias.name.partition(".")[0]
                 if alias.asname or top == _PACKAGE.partition(".")[0]:
-                    leads[alias.asname or top] = alias.name if alias.asname else top
+                    leads[alias.asname or top].add(alias.name if alias.asname else top)
     for name, local in _imports_from(tree, package):
         name = passed_on.get(name, name)
         inside = name.removeprefix(f"{_PACKAGE}.")
         if inside != name and inside not in modules:
             yield inside if "." in inside else f"__init__.{inside}"
         else:
-            leads[local] = name
+            leads[local].add(name)
             loaded.add(name)
     used: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute):
             local, _, rest = ast.unparse(node.value).partition(".")
-            path = ".".join(filter(None, (leads.get(local, ""), rest, node.attr)))
-            inside = passed_on.get(path, path).removeprefix(f"{_PACKAGE}.")
-            if path.startswith(f"{_PACKAGE}.") or path in passed_on:
+            for lead in leads.get(local, ()):
+                path = ".".join(filter(None, (lead, rest, node.attr)))
+                if not path.startswith(f"{_PACKAGE}.") and path not in passed_on:
+                    continue
                 used |= {path.rpartition(".")[0], _PACKAGE}
+                inside = passed_on.get(path, path).removeprefix(f"{_PACKAGE}.")
                 if inside.count(".") == 1:
                     yield inside
                 elif "." not in inside and inside not in modules:

@@ -139,6 +139,11 @@ def test_the_doors_are_there():
         ("from {s} import authorization\nauthorization.roles.owns()", {"roles.owns"}),
         ("from {p} import corpuses", {"corpuses"}),
         ("import {p}.roles", {"roles"}),
+        (
+            "def f():\n    from {p} import corpuses\n    corpuses.can_open(u, d)\n"
+            "def g():\n    from opencontractserver import corpuses",
+            {"corpuses.can_open"},
+        ),
         ("import {p}.roles\nregister({p}.roles)", {"roles"}),
         ("def f():\n    from {p}.roles import owns", {"roles.owns"}),
         ("from .authorization.roles import owns", {"roles.owns"}),
