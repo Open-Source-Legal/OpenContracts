@@ -435,7 +435,7 @@ class DocumentService:
 
 also_decides(
     "documents.Document",
-    "delete it for good, with its later versions",
+    "delete it for good, while no corpus has it",
     "documents/document_service.py::deletable",
     lambda user, document: bool(DocumentService.deletable(user, {document.pk})),
 )

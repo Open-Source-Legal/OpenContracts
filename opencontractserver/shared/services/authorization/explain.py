@@ -107,9 +107,7 @@ def _reads_memory(user, corpus) -> bool:
 
 
 def _extends(user, corpus) -> bool:
-    return can(user, corpus, P.UPDATE) and can_extend_labels(
-        user, corpus, attempt=False
-    )
+    return can_extend_labels(user, corpus, attempt=False)
 
 
 def _starts(user, action) -> bool:
