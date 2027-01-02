@@ -232,6 +232,7 @@ public notes only. Writing one in a corpus takes what an annotation takes there,
 CREATE on the document without a corpus, in the app and through an agent
 (`NoteService.create_note`). In the app only the author edits a note. Deleting it, and
 changing it through an agent, also works with the right on the document and the corpus.
+The answers to a note stay when it is deleted, because they belong to whoever wrote them.
 
 Feedback can be read by whoever can read the annotation. Only its author, or a grant,
 changes it. All copies of a file share its parser output, and feedback on a
@@ -282,7 +283,7 @@ Labels that are later added to or removed from the default set don't change the 
 started from it. A label itself is shared, so a new name or color shows everywhere.
 
 Renaming or deleting a label is for its creator, and only if they may change every label
-set and row that carries it
+set and row that carries it. Deleting it also stops at a wall around one of these rows
 ([`label_service.py`](../../opencontractserver/annotations/services/label_service.py)).
 Nobody changes one that is read-only. `myPermissions` of a label says whose it is. Where it
 is in use is asked when it changes.
@@ -295,13 +296,18 @@ is in use is asked when it changes.
   also limited to documents with READ of their own. Results may be visible in the corpus
   as well, see [Private results](#private-results).
 - Visitors can see a public analysis in a public corpus. They never see extracts.
-- Starting an extract takes UPDATE on it and READ on its schema
-  (`ExtractService.startable`).
+- Starting an extract writes results into its corpus. So it takes UPDATE there, whichever
+  mutation or tool starts it, and so does making one in a corpus
+  (`ExtractService.corpus_to_run_in`). It also takes UPDATE on the extract and READ on its
+  schema (`ExtractService.startable`). An extract without a corpus takes READ on its
+  documents.
 - Running an analyzer on a corpus takes UPDATE on the corpus, and the analyzer must be
   readable and enabled. Superusers can run one on any corpus they can read, unless a legal
   hold stops changes to it (`AnalysisLifecycleService.runnable_corpus`). Nobody else hears whether one is running.
   `analyzer/services/run_input.py::vetted_run_input` decides which options are allowed.
+  A run on documents that are named takes READ on each of them.
   On a document outside a corpus, READ is enough, and the results are private.
+  Agents go by the same rules (`AnalysisLifecycleService.start_document_analysis`).
 - Rights can go while a job waits in a queue. So the jobs that run an analyzer, send
   documents to an external one, store what that one reports, delete or publish an analysis,
   or embed a corpus again ask for them once more (`AnalysisLifecycleService.still_allowed`, `deletable` and
@@ -376,8 +382,9 @@ later, the thread stays closed to them (`Conversation.closed_to_creator`), and s
 to a creator who had access until then.
 
 Sharing a chat therefore lets people write in it. `discussions.py::postable` is that rule.
-GraphQL and MCP write through `ConversationService.post_message` and `edit_message`, which
-also hold the length limit, link mentions and call mentioned agents. An agent writes for
+GraphQL, MCP and agents write through `ConversationService.post_message`, and GraphQL edits
+through `edit_message`. Both hold the length limit, link mentions and call mentioned agents,
+except for what an agent posts. An agent writes for
 the user who called it, and only where that user could at the start of the turn. It may
 use everything that user can read, also in a thread whose other readers cannot open it.
 Owning the corpus does not open other people's chats. A message can be read with its
@@ -395,6 +402,8 @@ them, the owner of its corpus or document, and a `CorpusModerator` with the powe
 Moderating is not a way to read: a moderator without READ gets the outcome only.
 Whoever deletes someone else's thread or message leaves a `ModerationAction`, whichever
 mutation or tool they use, and its author is notified, if they can still read the thread.
+Agents moderate by the same methods as the mutations (`ConversationService.moderate`,
+`delete`), and always leave one, with their reason.
 An author who takes back their own
 with `deleteConversation` or `deleteMessage` leaves none (`ConversationService.delete`).
 Undoing an action takes the power to do the opposite, and it must be the latest of its kind
@@ -458,10 +467,12 @@ when the socket opens and with every message, when its tools are chosen
 (`llms/tools/pydantic_ai_tools.py::_check_user_permissions`). Tools that write need CRUD
 on the agent's document, or on its corpus if it has no document, and on every corpus,
 document, annotation and note they name. What the agent of a document adds to the corpus
-also takes UPDATE there. Writing a summary and moving, renaming or trashing a document
-change the corpus alone. Those tools take READ on the document and, on the corpus, what
-`constants/tools.py::CORPUS_ENTRY_RIGHTS` names: DELETE to trash, UPDATE for the rest. They
-then follow the rules for [changing a corpus](#changing-a-corpus). In a tool, permission
+also takes UPDATE there. Writing a summary, moving, renaming or trashing a document, and
+running an extract or analyzer change the corpus alone. Those tools take READ on the document
+and, on the corpus, what `constants/tools.py::CORPUS_ENTRY_RIGHTS` names: DELETE to trash,
+UPDATE for the rest. They then follow the rules for [changing a corpus](#changing-a-corpus)
+and for [runs](#analyses-and-extracts). Posting in a thread and moderating it take what the
+thread takes (`THREAD_TOOLS`), and no right on the corpus. In a tool, permission
 errors stop the run; other errors go back to the model as text. Tools check rights with
 `BaseService.user_has` or `get_or_none`, inside `database_sync_to_async`.
 
@@ -489,6 +500,12 @@ on every call, and an editor can add or remove only members they can see. See
 [Corpus groups](../features/corpus_groups.md).
 
 **Categories** are for everyone. Superusers manage them.
+
+**Links between authorities** (`AuthorityRelationship`) belong to the installation. Whoever
+imports the text of an authority may add some. Only an authority administrator
+(`roles.py::is_authority_admin`) changes or removes one, and that goes for the owner of a
+corpus that a worker pushes sections into as well
+(`authorities.py::AuthorityCorpusBootstrapper._sync_relationships`).
 
 ## Retrieval scope
 

@@ -1,17 +1,21 @@
 """Extract result queries requiring source, parent and document access."""
 
-from typing import Optional
+from collections.abc import Iterable
+from typing import Any, Optional
+from uuid import uuid4
 
 from django.db import transaction
-from django.db.models import Exists, OuterRef, QuerySet
+from django.db.models import Exists, F, OuterRef, Q, QuerySet
+from django.utils import timezone
 
-from opencontractserver.corpuses.models import Corpus
+from opencontractserver.corpuses.models import Corpus, CorpusAction
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.shared.db_utils import hold_row, lock_current
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization import (
     one_of,
     refused,
+    went_without,
 )
 from opencontractserver.shared.services.authorization.deletion import (
     column_reaches_beyond,
@@ -24,6 +28,7 @@ from opencontractserver.shared.services.authorization.sources import (
 )
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
+from opencontractserver.utils.extract import create_and_setup_extract
 
 
 class ExtractService(BaseService):
@@ -139,6 +144,10 @@ class ExtractService(BaseService):
             raise ValueError("A finished extract cannot be edited.")
         return extract
 
+    CORPUS_REFUSED = "Corpus not found, or you may not start an extract in it."
+    SCHEMA_REFUSED = "Fieldset not found or access denied."
+    DOCUMENT_REFUSED = "Document not found or access denied."
+
     @classmethod
     def for_action(
         cls, action, corpus, fieldset, creator_id: int
@@ -162,16 +171,152 @@ class ExtractService(BaseService):
 
     @classmethod
     def startable(cls, user, extract_id) -> "Extract | None":
-        """The extract, if ``user`` may run it: with UPDATE, and READ on its schema.
+        """The extract, if ``user`` may run it: with UPDATE on it and on its corpus, as for
+        a new one (``corpus_to_run_in``), and READ on its schema.
 
         ``run_extract`` asks again.
         """
-        schemas = cls.filter_visible(Fieldset, user)
+        corpuses = cls.allowed(Corpus.objects.all(), user, PermissionTypes.UPDATE)
         return one_of(
-            cls._editable(user).filter(fieldset__in=schemas),
+            cls._editable(user).filter(
+                Q(corpus__isnull=True) | Q(corpus__in=corpuses),
+                fieldset__in=cls.filter_visible(Fieldset, user),
+            ),
             extract_id,
             user,
             PermissionTypes.UPDATE,
+        )
+
+    @classmethod
+    def corpus_to_run_in(cls, user, corpus_id) -> "Corpus | None":
+        """The corpus, if ``user`` may start an extract in it. That takes UPDATE, however
+        it is started, as running an analyzer there does."""
+        return cls.get_or_none(Corpus, corpus_id, user, PermissionTypes.UPDATE)
+
+    @classmethod
+    def schema_for(
+        cls, user, fieldset_id, corpus: "Corpus | None"
+    ) -> "Fieldset | None":
+        """A schema that ``user`` can read and that goes with ``corpus``: the metadata
+        schema of another corpus does not."""
+        fieldset = cls.get_or_none(Fieldset, fieldset_id, user)
+        if fieldset is None:
+            return None
+        if fieldset.corpus_id and fieldset.corpus_id != (corpus and corpus.pk):
+            went_without(user, Fieldset, [fieldset_id])
+            return None
+        return fieldset
+
+    @classmethod
+    def create(
+        cls,
+        user,
+        *,
+        name: str,
+        fieldset: "Fieldset",
+        corpus: "Corpus | None" = None,
+        document_ids: Iterable[Any] | None = None,
+        corpus_action: "CorpusAction | None" = None,
+        start: bool = False,
+        **fields: Any,
+    ) -> "Extract":
+        """A new extract of ``user``, which runs at once with ``start``.
+
+        ``corpus_to_run_in`` and ``schema_for`` have found the corpus and the schema. Of
+        ``document_ids``, or of all documents in the corpus, it gets those that a run
+        accepts (``filter_documents_in_scope``).
+        """
+        from opencontractserver.corpuses.services import CorpusDocumentService
+        from opencontractserver.documents.models import Document
+
+        documents = Document.objects.none()
+        if document_ids is not None:
+            documents = cls.filter_documents_in_scope(
+                user, corpus, Document.objects.filter(pk__in=list(document_ids))
+            )
+        elif corpus is not None:
+            documents = CorpusDocumentService.get_corpus_documents_visible_to_user(
+                user, corpus
+            )
+        with transaction.atomic():
+            extract = create_and_setup_extract(
+                user.pk,
+                corpus=corpus,
+                fieldset=fieldset,
+                name=name,
+                document_ids=list(documents.values_list("pk", flat=True)),
+                corpus_action=corpus_action,
+                **fields,
+            )
+            if start:
+                cls.run(user, extract)
+        return extract
+
+    @classmethod
+    def start_for_document(
+        cls, user, document_id, fieldset_id, corpus_id=None
+    ) -> ServiceResult["Extract"]:
+        """Run a schema on one document, in a corpus or by itself."""
+        from opencontractserver.documents.models import Document
+
+        document = cls.get_or_none(
+            Document, document_id, user, wanted_for=PermissionTypes.CREATE
+        )
+        corpus = None
+        if corpus_id:
+            corpus = cls.corpus_to_run_in(user, corpus_id)
+            if corpus is None:
+                return ServiceResult.failure(cls.CORPUS_REFUSED)
+        fieldset = cls.schema_for(user, fieldset_id, corpus)
+        if fieldset is None:
+            return ServiceResult.failure(cls.SCHEMA_REFUSED)
+        if (
+            document is None
+            or not cls.filter_documents_in_scope(
+                user, corpus, Document.objects.filter(pk=document.pk)
+            ).exists()
+        ):
+            return ServiceResult.failure(cls.DOCUMENT_REFUSED)
+        extract = cls.create(
+            user,
+            name=f"Extract {uuid4()} for {document.title}",
+            corpus=corpus,
+            fieldset=fieldset,
+            document_ids=[document.pk],
+            start=True,
+        )
+        return ServiceResult.success(extract)
+
+    @classmethod
+    def start(cls, user, extract_id) -> "Extract | None":
+        """Run an extract that is there already (``startable``)."""
+        extract = cls.startable(user, extract_id)
+        if extract is not None:
+            cls.run(user, extract)
+        return extract
+
+    @staticmethod
+    def run(user, extract: "Extract") -> None:
+        """Queue a run of ``extract``, which ``user`` may start."""
+        from opencontractserver.tasks.extract_orchestrator_tasks import run_extract
+
+        extract.started = timezone.now()
+        extract.error = None
+        extract.save(update_fields=["started", "error", "modified"])
+        transaction.on_commit(
+            lambda: run_extract.s(str(extract.pk), user.pk).apply_async()
+        )
+
+    NOT_RUN = "The run did not begin: whoever started it may not run it any more."
+
+    @classmethod
+    def call_off(cls, extract: "Extract") -> None:
+        """For a queued run that its person may no longer start. It counts as failed, and
+        somebody else can start it again. If a run ended after the last start, this is an
+        old start, and the results stay as they are."""
+        running = Q(finished__isnull=True) | Q(finished__lt=F("started"))
+        Extract.objects.filter(running, pk=extract.pk).update(
+            error=cls.NOT_RUN, modified=timezone.now()
         )
 
     @classmethod

@@ -3,8 +3,8 @@
 A wall (``walls.models.Wall``) takes access away and overrides every other
 rule here: creator, public flag, direct grant, group grant. Nothing in this
 module does anything unless ``WALLS_ENFORCE_WALLS`` is on; with it off no
-query changes and no query is added. With it on, one short query finds out what
-walls take away from the user (:func:`_taken_away`). Where that is nothing, the
+query changes and no query is added. With it on, one short query finds out which
+walls stand in the way of the user (:func:`_walls_in_the_way`). Where there is none, the
 queries stay as they are too.
 
 ``policies`` asks about the wall around the row itself, for every model and action.
@@ -22,10 +22,21 @@ What else a wall covers is in ``wall_cover.py``. See ``docs/permissioning/ethica
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Iterable
 from typing import Any
 
-from django.db.models import Model, Q, QuerySet
+from django.db.models import (
+    BigIntegerField,
+    Case,
+    CharField,
+    F,
+    Model,
+    Q,
+    QuerySet,
+    When,
+)
+from django.db.models.functions import Cast
 from walls import barriers
 from walls.ctypes import get_content_type
 from walls.models import Wall, WallObject
@@ -41,6 +52,9 @@ from opencontractserver.shared.request_memo import current_scope, request_memo
 from opencontractserver.types.enums import PermissionTypes as P
 
 from .actions import VERBS, components
+
+# An ID as ``str`` writes it: "1", and not "01" or "x". PostgreSQL and SQLite read this alike.
+_A_NUMBER = r"\A[1-9][0-9]{0,17}\Z"
 
 
 def _codenames(model: type[Model], action: P) -> frozenset[str]:
@@ -62,11 +76,11 @@ def _whose(user: Any) -> Any:
     return token.worker_account.user if user.pk == token.corpus.creator_id else user
 
 
-def _taken_away(user: Any) -> frozenset[str | None] | None:
-    """Codenames of the permissions that some wall takes from ``user`` somewhere.
+def _walls_in_the_way(user: Any) -> dict[int, frozenset[str | None]] | None:
+    """What each wall that stands in the way of ``user`` takes from them, by its ID.
 
-    ``None`` in the set stands for a wall that takes all of them. A screen counts for
-    the people on it, a restricted wall for everyone who is not.
+    That is codenames of permissions, and ``None`` for a wall that takes all of them. A
+    screen counts for the people on it, a restricted wall for everyone who is not.
 
     The answer is worth a query only where it is remembered, for a request or for one
     decision (``request_memo``). Without either, or inside an event loop, where a query
@@ -74,16 +88,24 @@ def _taken_away(user: Any) -> frozenset[str | None] | None:
     """
     user = _whose(user)
     if not barriers.enforced_for(user):
-        return frozenset()
+        return {}
     memo = request_memo("ethical walls of a user")
     key = _person(user)
     if key not in memo:
         if current_scope() is None or in_event_loop():
             return None
         walls = barriers.applicable_walls(user).order_by()
-        names = walls.values_list("permissions__codename", flat=True)
-        memo[key] = frozenset(names.distinct())
+        taken: defaultdict[int, set[str | None]] = defaultdict(set)
+        for wall, codename in walls.values_list("pk", "permissions__codename"):
+            taken[wall].add(codename)
+        memo[key] = {wall: frozenset(names) for wall, names in taken.items()}
     return memo[key]
+
+
+def _taken_away(user: Any) -> frozenset[str | None] | None:
+    """Everything that ``_walls_in_the_way`` take from ``user`` somewhere."""
+    walls = _walls_in_the_way(user)
+    return None if walls is None else frozenset[str | None]().union(*walls.values())
 
 
 def _person(user: Any) -> tuple[bool, Any]:
@@ -94,12 +116,10 @@ def _person(user: Any) -> tuple[bool, Any]:
 def walls_for(user: Any) -> list[int]:
     """The IDs of the walls in the way of ``user``. Numbers that are kept longer than a
     request hold for as long as these are the same."""
-    user = _whose(user)
-    if not barriers.enforced_for(user):
-        return []
-    return list(
-        barriers.applicable_walls(user).order_by("pk").values_list("pk", flat=True)
-    )
+    walls: Any = _walls_in_the_way(user)
+    if walls is None:  # Nothing is remembered here, so this looks them up itself.
+        walls = barriers.applicable_walls(_whose(user)).values_list("pk", flat=True)
+    return sorted(walls)
 
 
 def applies(user: Any, model: type[Model], action: P = P.READ) -> bool:
@@ -160,7 +180,8 @@ def _walled(user: Any, model: type[Model], pks: list[Any], permission: P) -> lis
     """For each ID whether a wall stands before it. At most one query.
 
     Permissions that no wall names share one answer: what the walls say that take
-    everything.
+    everything. A row that is newer than what the request remembers may be missing
+    (``_remembered``), until the next request or ``forget_memos``.
     """
     user = _whose(user)
     taken = _taken_away(user)
@@ -175,14 +196,34 @@ def _walled(user: Any, model: type[Model], pks: list[Any], permission: P) -> lis
     place = (_person(user), model._meta.label_lower, names)
     unknown = [pk for pk in pks if (*place, pk) not in memo]
     if unknown:
-        blocked = barriers.blocked_any_q(user, model, names)
-        rows = without_tree_walk(model._base_manager.filter(pk__in=unknown))
-        closed = set(rows.filter(blocked).values_list("pk", flat=True))
+        closed = _remembered(user, model, names)
+        if closed is None:
+            blocked = barriers.blocked_any_q(user, model, names)
+            rows = without_tree_walk(model._base_manager.filter(pk__in=unknown))
+            closed = frozenset(rows.filter(blocked).values_list("pk", flat=True))
         memo.update({(*place, pk): pk in closed for pk in unknown})
     return [memo[*place, pk] for pk in pks]
 
 
-def _closed(user: Any, model: type[Model], action: P) -> tuple[int, ...] | QuerySet:
+def _naming(user: Any, names: frozenset[str]) -> frozenset[int] | None:
+    """The walls in the way of ``user`` that take everything or one of ``names``."""
+    walls = _walls_in_the_way(user)
+    if walls is None:
+        return None
+    return frozenset(
+        wall for wall, taken in walls.items() if None in taken or names & taken
+    )
+
+
+def _remembered(
+    user: Any, model: type[Model], names: frozenset[str]
+) -> frozenset[Any] | None:
+    """What ``_closed`` has found out in this request, if that was a list of IDs."""
+    found = request_memo("rows behind walls").get((_naming(user, names), model))
+    return frozenset(found) if isinstance(found, tuple) else None
+
+
+def _closed(user: Any, model: type[Model], action: P) -> tuple[Any, ...] | QuerySet:
     """The IDs of the ``model`` rows that a wall keeps ``user`` from.
 
     A request looks them up once, where every list and every rule used to repeat the
@@ -191,25 +232,62 @@ def _closed(user: Any, model: type[Model], action: P) -> tuple[int, ...] | Query
     """
     user = _whose(user)
     names = _codenames(model, action)
-    memo = request_memo("closed rows")
-    # Permissions that no wall names share one answer, as in ``_walled``.
-    named = names & (_taken_away(user) or names)
-    key = (_person(user), model._meta.label_lower, named)
-    if memo.get(key) is not None:
-        return memo[key]
-    blocked = barriers.blocked_any_q(user, model, names)
-    rows = without_tree_walk(model._base_manager.filter(blocked)).values("pk")
-    if key in memo or current_scope() is None or in_event_loop():
-        return rows
-    found = rows.order_by().values_list("pk", flat=True)[: MAX_WALLED_IDS + 1]
-    memo[key] = ids = tuple(found)
-    if len(ids) > MAX_WALLED_IDS:
-        memo[key] = None
-        return rows
-    return ids
+    walls = _naming(user, names)
+    if walls is None or in_event_loop():
+        blocked = barriers.blocked_any_q(user, model, names)
+        return without_tree_walk(model._base_manager.filter(blocked)).values("pk")
+    return _rows_behind(walls, model)
 
 
-def _among(ids: tuple[int, ...] | QuerySet, lookup: str = "pk") -> Q:
+def _rows_behind(
+    walls: frozenset[int], model: type[Model]
+) -> tuple[Any, ...] | QuerySet:
+    """The IDs of the ``model`` rows that ``walls`` are around, or around a parent.
+
+    The same rows as ``barriers.blocked_any_q``. That asks for the walls of a person, for
+    the parents of a row and for theirs in one query, which takes Django longer to put
+    together than the database to answer. Here each model starts from what was found for
+    its parents (``wall_cover.register_cascades``).
+    """
+    memo, key = request_memo("rows behind walls"), (walls, model)
+    if key not in memo:
+        ctype = get_content_type(model)
+        around = WallObject.objects.filter(wall__in=walls, content_type=ctype)
+        keys = _keys_in(around, model).values_list("key", flat=True)
+        found = tuple(keys[: MAX_WALLED_IDS + 1])
+        if len(found) <= MAX_WALLED_IDS:
+            closed = Q(pk__in=found)
+        else:
+            closed = Q(pk__in=_keys_in(around, model))
+        through_parents = False
+        for parent, via in barriers.cascades_for(model) if walls else ():
+            pks = _rows_behind(walls, parent)
+            if pks != ():
+                closed |= via(pks) if callable(via) else Q(**{f"{via}__in": pks})
+                through_parents = True
+        rows = without_tree_walk(model._base_manager.filter(closed)).order_by()
+        if through_parents:
+            found = tuple(rows.values_list("pk", flat=True)[: MAX_WALLED_IDS + 1])
+        memo[key] = found if len(found) <= MAX_WALLED_IDS else rows.values("pk")
+    return memo[key]
+
+
+def _keys_in(around: QuerySet, model: type[Model]) -> QuerySet:
+    """The IDs of the ``model`` rows that these ``WallObject`` rows name, as ``key``.
+
+    The column holds the IDs of every model as text, and what somebody has typed in. So a
+    number is read as one only if it is written like one (``_A_NUMBER``), and only after a
+    look at the model. Anything else names no row."""
+    if isinstance(model._meta.pk, CharField):  # Such as an analyzer.
+        return around.annotate(key=F("object_pk")).values("key")
+    number = Cast("object_pk", BigIntegerField())
+    ctype = get_content_type(model)
+    written = When(content_type=ctype, object_pk__regex=_A_NUMBER, then=number)
+    numbers = around.annotate(key=Case(written, output_field=BigIntegerField()))
+    return numbers.filter(key__isnull=False).values("key")
+
+
+def _among(ids: tuple[Any, ...] | QuerySet, lookup: str = "pk") -> Q:
     return Q(**{f"{lookup}__in": ids})
 
 
@@ -235,7 +313,7 @@ def closed_to_some_readers(corpus: Corpus, model: type[Model]) -> Q:
         object_pk=str(corpus.pk),
     )
     walls = _walls_on_reading(model).exclude(pk__in=around.values("wall_id"))
-    return _behind(list(walls.values_list("pk", flat=True)), model)
+    return _among(_rows_behind(frozenset(walls.values_list("pk", flat=True)), model))
 
 
 def _walls_on_reading(model: type[Model]) -> QuerySet:
@@ -243,19 +321,6 @@ def _walls_on_reading(model: type[Model]) -> QuerySet:
     read = f"{VERBS[P.READ]}_{model._meta.model_name}"
     named = Q(permissions__isnull=True) | Q(permissions__codename=read)
     return Wall.objects.in_force().filter(named)
-
-
-def _behind(walls: list[int], model: type[Model]) -> Q:
-    """``Q`` matching the ``model`` rows that ``walls`` are around, or around a parent."""
-    around = WallObject.objects.filter(
-        wall__in=walls, content_type=get_content_type(model)
-    )
-    closed = Q(pk__in=list(around.values_list("object_pk", flat=True)))
-    for parent, via in barriers.cascades_for(model) if walls else ():
-        rows = parent._base_manager.filter(_behind(walls, parent))
-        pks = without_tree_walk(rows).values("pk")
-        closed |= via(pks) if callable(via) else Q(**{f"{via}__in": pks})
-    return closed
 
 
 def rows_behind_walls(

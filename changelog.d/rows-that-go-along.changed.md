@@ -1,0 +1,5 @@
+- **The answers to a note stay when it is deleted**, without a note above them (`opencontractserver/annotations/models.py::Note`, migration `annotations/0114`, which changes nothing in the database).
+- **Links between authorities (`AuthorityRelationship`) are changed and removed by authority administrators.** They belong to the whole installation. An import by anybody else adds the links that are missing (`opencontractserver/enrichment/authorities.py::AuthorityCorpusBootstrapper._sync_relationships`).
+  - **If a worker pushes authority sections**, the owner of its corpus counts. Unless that is an authority administrator, a later batch adds links and leaves those that exist as they are.
+- **Deleting a label takes the walls and legal holds around each row that carries it into account**, and those around an annotation below one of these (`labels.py::label_reaches_beyond`, `LabelService.delete_labels`). Deleting an annotation does the same for the ones below it (`deletion.py::reaching_a_hold`).
+- **A new iteration of an extract copies the columns that its author can read** (`config/graphql/extract_mutations.py::_clone_fieldset_for_iteration`).

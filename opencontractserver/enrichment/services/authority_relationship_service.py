@@ -23,6 +23,7 @@ class AuthorityRelationshipService:
         origin: str,
         baseline: bool = False,
         replace: bool = False,
+        only_new: bool = False,
     ) -> dict[str, int]:
         """Converge stable-key edges without deleting another owner's rows.
 
@@ -36,6 +37,10 @@ class AuthorityRelationshipService:
         rows in that slice which are absent from the input are deleted; manual,
         baseline/provider rows of the other source class, and foreign origins
         remain untouched.
+
+        The edges belong to the whole installation, so changing or deleting one is for
+        authority administrators. With ``only_new`` every edge that exists stays as it
+        is, for anybody else.
         """
 
         created = updated = unchanged = preserved_manual = preserved_baseline = 0
@@ -65,6 +70,9 @@ class AuthorityRelationshipService:
             )
             if was_created:
                 created += 1
+                continue
+            if only_new:
+                unchanged += 1
                 continue
             if row.source == "manual":
                 preserved_manual += 1
@@ -115,7 +123,7 @@ class AuthorityRelationshipService:
             row.save(update_fields=[*changed, "modified"])
             updated += 1
 
-        if replace:
+        if replace and not only_new:
             owned_rows = list(
                 AuthorityRelationship.objects.select_for_update()
                 .filter(

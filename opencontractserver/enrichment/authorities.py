@@ -22,6 +22,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
@@ -46,6 +47,7 @@ from opencontractserver.shared.services.authorization.corpuses import (
     active_paths,
     can_replace_document,
 )
+from opencontractserver.shared.services.authorization.roles import is_authority_admin
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.files import read_field_file_text
 
@@ -700,6 +702,7 @@ class AuthorityCorpusBootstrapper:
             if source_key in kept_keys:
                 continue  # Whoever may replace the document decides about these too.
             self._sync_relationships(
+                user=user,
                 source_key=source_key,
                 relationships=tuple(relationships),
                 origin=managed_relationship_origin,
@@ -1181,11 +1184,14 @@ class AuthorityCorpusBootstrapper:
     @staticmethod
     def _sync_relationships(
         *,
+        user: Any,
         source_key: str,
         relationships: tuple[SourceRelationship, ...],
         origin: str,
         baseline: bool,
     ) -> None:
+        """Whoever imports an authority may add links between authorities. Changing and
+        removing them takes an authority administrator."""
         from opencontractserver.enrichment.services.authority_relationship_service import (
             AuthorityRelationshipService,
         )
@@ -1196,6 +1202,7 @@ class AuthorityCorpusBootstrapper:
             origin=origin,
             baseline=baseline,
             replace=not baseline,
+            only_new=not is_authority_admin(user),
         )
 
     @classmethod

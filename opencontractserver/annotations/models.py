@@ -1633,13 +1633,14 @@ class Note(BaseOCModel, HasEmbeddingMixin):
         related_name="notes",
     )
 
-    # Hierarchical relationship
+    # The note that this one answers. Answers belong to whoever wrote them, so they stay
+    # when that note is deleted.
     parent = django.db.models.ForeignKey(
         "self",
         null=True,
         blank=True,
         related_name="children",
-        on_delete=django.db.models.CASCADE,
+        on_delete=django.db.models.SET_NULL,
     )
 
     corpus = django.db.models.ForeignKey(

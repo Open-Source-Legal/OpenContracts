@@ -481,7 +481,7 @@ class GraphQLAnalyzerTestCase(TestCase):
         other_corpus.is_public = True
         other_corpus.save()
 
-        # Test with a public corpus not owned by the user (should succeed)
+        # Reading a public corpus is not enough to write results into it
         public_response = self.graphene_client.execute(
             CREATE_EXTRACT_MUTATION,
             variables={
@@ -490,6 +490,6 @@ class GraphQLAnalyzerTestCase(TestCase):
                 "fieldsetName": "Public Fieldset",
             },
         )
-        self.assertTrue(public_response["data"]["createExtract"]["ok"])
+        self.assertFalse(public_response["data"]["createExtract"]["ok"])
 
         logger.info("SUCCESS - Extract creation permission checks passed")

@@ -20,10 +20,6 @@ from opencontractserver.notifications.signals import (
     broadcast_notification_via_websocket,
 )
 from opencontractserver.shared.services import BaseService
-from opencontractserver.shared.services.authorization.sources import (
-    extract_details,
-)
-from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.celery_tasks import get_extract_task_by_name
 
 logger = logging.getLogger(__name__)
@@ -71,6 +67,9 @@ def mark_extract_complete(extract_id):
     extract = Extract.objects.get(pk=extract_id)
     extract.finished = timezone.now()
     extract.save(update_fields=["finished", "modified"])
+    # That was about another start than the one that is done.
+    refused = Extract.objects.filter(pk=extract.pk, error=ExtractService.NOT_RUN)
+    refused.update(error=None)
 
     # Mark any related CorpusActionExecutions as completed
     # These were set to RUNNING when the extract tasks were queued
@@ -159,26 +158,21 @@ def run_extract(extract_id: Optional[str | int], user_id: str | int):
         requesting_user = User.objects.get(pk=user_id, is_active=True)
     except User.DoesNotExist:
         logger.error(f"User {user_id} not found — aborting extract {extract_id}")
+        ExtractService.call_off(extract)
         return
 
-    if (
-        BaseService.require_permission(extract, requesting_user, PermissionTypes.UPDATE)
-        or not extract_details(requesting_user)
-        .filter(
-            pk=extract.pk,
-            fieldset__in=BaseService.filter_visible(Fieldset, requesting_user),
-        )
-        .exists()
-    ):
+    if ExtractService.startable(requesting_user, extract.pk) is None:
         logger.error(
             f"User {user_id} lacks permission for extract {extract_id} — aborting"
         )
+        ExtractService.call_off(extract)
         return
 
     logger.info(f"Setting started timestamp for extract {extract.id}")
     with transaction.atomic():
         extract.started = timezone.now()
-        extract.save(update_fields=["started", "modified"])
+        extract.error = None
+        extract.save(update_fields=["started", "error", "modified"])
         logger.info(f"Extract {extract.id} marked as started at {extract.started}")
 
     fieldset = extract.fieldset

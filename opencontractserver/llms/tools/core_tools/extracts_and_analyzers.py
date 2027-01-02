@@ -4,14 +4,13 @@ These tools let an LLM agent discover the Fieldsets and Analyzers visible
 to the calling user and dispatch them just like a human would — without
 inventing schemas or analyzers from scratch.
 
-Permissioning matches the existing GraphQL surface:
+Permissioning is that of the GraphQL surface:
 
 * Discovery tools (``list_*``) are read-only and filter via the model
   manager's ``visible_to_user`` (auth-aware; respects ``is_public``).
-* Run tools (``start_extract`` / ``start_analysis``) are write,
-  approval-gated, and require WRITE permission on the corpus. They
-  re-use the same Celery dispatch path as the
-  ``StartExtract`` / ``StartDocumentAnalysisMutation`` GraphQL mutations.
+* Run tools (``start_extract`` / ``start_analysis``) are approval-gated and go through
+  ``ExtractService`` and ``AnalysisLifecycleService``, as the mutations do. So they take
+  the same rights, and queue the same jobs.
 
 Document scoping convention (start_extract / start_analysis):
 
@@ -22,7 +21,8 @@ Document scoping convention (start_extract / start_analysis):
       deps): defaults to ``[document_id]`` — single-doc scope.
 * Any ``document_ids`` the LLM passes are intersected with the corpus's
   active document set so the agent can never reach documents outside
-  the corpus it's working in.
+  the corpus it's working in. A document that is named takes READ of its own, as in the
+  mutations.
 
 Parameter naming matches ``build_inject_params_for_context`` in
 ``opencontractserver.llms.tools.tool_factory`` — ``corpus_id``,
@@ -36,11 +36,10 @@ import json
 import logging
 from typing import Any
 
-from django.db import transaction
 from django.db.models import Count, Prefetch, Q
 
 from opencontractserver.analyzer.models import Analysis, Analyzer
-from opencontractserver.analyzer.services.run_input import vetted_run_input
+from opencontractserver.analyzer.services import AnalysisLifecycleService
 from opencontractserver.constants.tools import (
     ANALYZER_INPUT_SCHEMA_MAX_INLINE_CHARS,
 )
@@ -66,14 +65,20 @@ from opencontractserver.extracts.models import Column, Extract, Fieldset
 from opencontractserver.extracts.services import ExtractService
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization.corpus_actions import RunScope
-from opencontractserver.tasks.corpus_tasks import process_analyzer
-from opencontractserver.tasks.extract_orchestrator_tasks import run_extract
-from opencontractserver.types.enums import JobStatus, PermissionTypes
-from opencontractserver.utils.extract import create_and_setup_extract
+from opencontractserver.types.enums import JobStatus
 
 from ._helpers import _db_sync_to_async, clamp_limit, get_user_or_none
 
 logger = logging.getLogger(__name__)
+
+
+def _require_user(user_id: int | None, tool_name: str) -> Any:
+    if user_id is None:
+        raise PermissionError(f"{tool_name} requires an authenticated user.")
+    user = get_user_or_none(user_id)
+    if user is None:
+        raise PermissionError(f"User {user_id} not found.")
+    return user
 
 
 def _clamp_limit(limit: int | None, default: int) -> int:
@@ -91,33 +96,20 @@ def _resolve_target_document_ids(
     """Resolve which document IDs an extract/analysis run should target.
 
     Intersects with the corpus's active document set in SQL so the agent
-    can never escape the corpus scope it was created in. The branches
-    avoid materialising the full corpus document list into Python:
-
-    - ``requested_ids`` supplied → ``Document`` filter scoped by the
-      corpus + ``pk__in=requested_ids``. Cost is bounded by the
-      requested list size, not corpus cardinality.
-    - ``agent_document_id`` supplied (document-agent context) → a
-      single membership check via ``exists()``.
-    - Neither supplied (corpus-agent default scope) → returns the
-      whole corpus document set, which is unavoidable but at least
-      streamed via ``values_list(flat=True)`` rather than re-collected
-      from a Python set.
+    can never escape the corpus scope it was created in. Documents that are named, and
+    the one of a document agent, take READ of their own. Without either it is the whole
+    corpus, as far as ``user`` can read that.
     """
-
     # The caller has checked the corpus. A wall around one of its documents still counts.
-    corpus_doc_qs = CorpusDocumentService.get_corpus_documents(user, corpus)
+    named = CorpusDocumentService.get_corpus_documents_visible_to_user(user, corpus)
 
     if requested_ids:
-        normalized = {int(d) for d in requested_ids}
-        if not normalized:
-            return []
-        filtered = corpus_doc_qs.filter(pk__in=normalized).values_list("id", flat=True)
-        return sorted(filtered)
+        asked_for = {int(d) for d in requested_ids}
+        return sorted(named.filter(pk__in=asked_for).values_list("id", flat=True))
 
     if agent_document_id is not None:
         agent_doc_pk = int(agent_document_id)
-        if corpus_doc_qs.filter(pk=agent_doc_pk).exists():
+        if named.filter(pk=agent_doc_pk).exists():
             return [agent_doc_pk]
         # Silent fallback to full corpus is dangerous: a document agent
         # wired to one doc would quietly become a corpus-wide dispatch.
@@ -128,7 +120,8 @@ def _resolve_target_document_ids(
             "pass document_ids explicitly or omit them to use the full "
             "corpus scope."
         )
-    return sorted(corpus_doc_qs.values_list("id", flat=True))
+    everything = CorpusDocumentService.get_corpus_documents(user, corpus)
+    return sorted(everything.values_list("id", flat=True))
 
 
 def _extract_status(extract: Extract) -> str:
@@ -348,41 +341,21 @@ def start_extract(
     corpus_action_id: int | None = None,
     document_id: int | None = None,
 ) -> dict[str, Any]:
-    """Create a new Extract record and queue ``run_extract``.
+    """Create a new Extract of the caller in this corpus, and run it.
 
-    Validates fieldset visibility and corpus UPDATE permission, scopes the
-    document set via ``_resolve_target_document_ids`` (respects the
-    agent's ``document_id`` if it's a document agent), grants the user
-    CRUD on the resulting Extract, and dispatches the Celery pipeline on
-    transaction commit.
+    ``ExtractService`` decides about the corpus, the fieldset and the documents. Which
+    documents are meant is up to ``_resolve_target_document_ids``, which keeps an agent of
+    one document to that.
     """
-
-    if user_id is None:
-        raise PermissionError("start_extract requires an authenticated user.")
-    user = get_user_or_none(user_id)
-    if user is None:
-        raise PermissionError(f"User {user_id} not found.")
-
-    corpus = BaseService.get_or_none(Corpus, corpus_id, user)
+    user = _require_user(user_id, "start_extract")
+    corpus = ExtractService.corpus_to_run_in(user, corpus_id)
     if corpus is None:
-        raise PermissionError(f"User {user_id} cannot access corpus {corpus_id}.")
-
-    if BaseService.require_permission(corpus, user, PermissionTypes.UPDATE):
-        raise PermissionError(
-            f"User {user_id} lacks UPDATE permission on corpus {corpus_id}."
-        )
-
-    fieldset = BaseService.get_or_none(Fieldset, fieldset_id, user)
+        raise PermissionError(f"User {user_id} cannot run extracts on {corpus_id}.")
+    fieldset = ExtractService.schema_for(user, fieldset_id, corpus)
     if fieldset is None:
-        raise PermissionError(f"User {user_id} cannot access fieldset {fieldset_id}.")
-
-    # Fieldsets pinned as another corpus's metadata schema are private to that corpus.
-    if fieldset.corpus_id is not None and fieldset.corpus_id != corpus_id:
         raise PermissionError(
-            f"Fieldset {fieldset_id} is the metadata schema for corpus "
-            f"{fieldset.corpus_id} and cannot be applied to corpus {corpus_id}."
+            f"User {user_id} cannot use fieldset {fieldset_id} on corpus {corpus_id}."
         )
-
     if not fieldset.columns.filter(is_manual_entry=False).exists():
         raise ValueError(
             f"Fieldset {fieldset_id} has no extractable columns "
@@ -392,59 +365,43 @@ def start_extract(
     corpus_action = _resolve_corpus_action(
         corpus_action_id, corpus_id=corpus_id, tool_name="start_extract"
     )
-
-    target_ids = _resolve_target_document_ids(
-        user,
-        corpus,
-        requested_ids=document_ids,
-        agent_document_id=document_id,
-    )
-    # Analyses stay corpus-as-gate; extraction returns document text, so it
-    # keeps only documents the user can read (the cell worker refuses others).
+    # Extraction returns document text, so it takes READ on each document itself.
     target_ids = sorted(
         ExtractService.filter_documents_in_scope(
-            user, corpus, Document.objects.filter(pk__in=target_ids)
+            user,
+            corpus,
+            Document.objects.filter(
+                pk__in=_resolve_target_document_ids(
+                    user,
+                    corpus,
+                    requested_ids=document_ids,
+                    agent_document_id=document_id,
+                )
+            ),
         ).values_list("pk", flat=True)
     )
-
     if not target_ids:
         raise ValueError(
             f"No documents available to extract on corpus {corpus_id} "
             "(after permission and scope filtering)."
         )
 
-    extract_name = name or (
-        f"Agent extract: {fieldset.name} on {corpus.title or 'corpus'}"
+    extract = ExtractService.create(
+        user,
+        name=name or f"Agent extract: {fieldset.name} on {corpus.title or 'corpus'}",
+        corpus=corpus,
+        fieldset=fieldset,
+        document_ids=target_ids,
+        corpus_action=corpus_action,
+        start=True,
     )
-
-    # The CRUD grant and atomic boundary live inside
-    # ``create_and_setup_extract`` so every caller (here, the GraphQL
-    # mutations, and the CorpusAction pipeline) gets the same guarantee
-    # without having to remember it.
-    with transaction.atomic():
-        extract = create_and_setup_extract(
-            user.id,
-            corpus=corpus,
-            fieldset=fieldset,
-            name=extract_name,
-            document_ids=target_ids,
-            corpus_action=corpus_action,
-        )
-
-        extract_id = extract.id
-        run_user_id = user.id
-
-        def _dispatch() -> None:
-            run_extract.s(extract_id, run_user_id).apply_async()
-
-        transaction.on_commit(_dispatch)
 
     return {
         "extract_id": extract.id,
         "name": extract.name,
         "fieldset_id": fieldset.id,
         "fieldset_name": fieldset.name,
-        "document_count": len(target_ids),
+        "document_count": extract.documents.count(),
         "corpus_action_id": corpus_action.id if corpus_action else None,
         "status": EXTRACT_STATUS_QUEUED,
     }
@@ -606,85 +563,47 @@ def start_analysis(
 ) -> dict[str, Any]:
     """Create an Analysis and dispatch the configured analyzer.
 
-    Mirrors ``process_analyzer`` (the existing GraphQL/CorpusAction entry
-    point) so the agent path and the human path produce identical
-    Analysis records.
+    ``AnalysisLifecycleService`` decides about the corpus, the analyzer and its input, as
+    for a run that a person starts. It drops internal arguments (an agent is exposed to
+    prompt injection through document content) and refuses options that need a right of
+    their own. Whether the rest fits the analyzer is for its task to say.
     """
-
-    if user_id is None:
-        raise PermissionError("start_analysis requires an authenticated user.")
-    user = get_user_or_none(user_id)
-    if user is None:
-        raise PermissionError(f"User {user_id} not found.")
-
-    corpus = BaseService.get_or_none(Corpus, corpus_id, user)
+    user = _require_user(user_id, "start_analysis")
+    corpus = AnalysisLifecycleService.runnable_corpus(user, corpus_id)
     if corpus is None:
-        raise PermissionError(f"User {user_id} cannot access corpus {corpus_id}.")
-
-    if BaseService.require_permission(corpus, user, PermissionTypes.UPDATE):
-        raise PermissionError(
-            f"User {user_id} lacks UPDATE permission on corpus {corpus_id}."
-        )
-
+        raise PermissionError(f"User {user_id} cannot run analyzers on {corpus_id}.")
     analyzer = BaseService.get_or_none(Analyzer, analyzer_id, user)
     if analyzer is None:
         raise PermissionError(f"User {user_id} cannot access analyzer {analyzer_id}.")
-
     if analyzer.disabled:
         raise ValueError(f"Analyzer {analyzer_id} is disabled.")
 
     corpus_action = _resolve_corpus_action(
         corpus_action_id, corpus_id=corpus_id, tool_name="start_analysis"
     )
-
     target_ids = _resolve_target_document_ids(
         user,
         corpus,
         requested_ids=document_ids,
         agent_document_id=document_id,
     )
-
     if not target_ids:
         raise ValueError(
             f"No documents available to analyze on corpus {corpus_id} "
             "(after permission and scope filtering)."
         )
 
-    # widened for process_analyzer's list[str | int] param (list[int] is invariant)
-    widened_ids: list[str | int] = list(target_ids)
-    # analysis_input_data is intentionally NOT validated here against
-    # analyzer.input_schema. Validation is the per-analyzer task's
-    # responsibility — the schema is a freeform JSON-Schema sourced from
-    # the analyzer's Python decorator, and ``run_task_name_analyzer``
-    # spreads the payload directly into the task function call as
-    # ``**(analysis_input_data or {})``. The task function is therefore
-    # the canonical validation boundary; a malformed payload fails at
-    # task execution so the agent path stays bug-compatible with the
-    # human GraphQL / CorpusAction path that also doesn't pre-validate.
-    #
-    # What the caller may pass at all is decided by ``vetted_run_input``, which
-    # the GraphQL path shares: it drops internal arguments (an agent is exposed
-    # to prompt injection through document content) and refuses options that
-    # need a right of their own.
-    #
-    # ``process_analyzer`` itself does NOT wrap its work in
-    # ``transaction.atomic()`` — it creates the Analysis row then
-    # registers a ``transaction.on_commit`` callback to dispatch Celery.
-    # In Django autocommit mode (Celery workers, ``manage.py shell``),
-    # ``on_commit`` fires immediately, so without an explicit outer
-    # ``atomic()`` an error after the call would still kick off the
-    # downstream task. Wrap in ``atomic()`` here for symmetry with
-    # ``start_extract`` and to give callers a clean rollback boundary.
-    safe_input_data = vetted_run_input(user, analyzer, analysis_input_data, run_scope)
-    with transaction.atomic():
-        analysis = process_analyzer(
-            user_id=user.id,
-            analyzer=analyzer,
-            corpus_id=corpus.id,
-            document_ids=widened_ids,
-            corpus_action=corpus_action,
-            analysis_input_data=safe_input_data,
-        )
+    analysis, error = AnalysisLifecycleService.start_document_analysis(
+        user,
+        analyzer_pk=analyzer.pk,
+        corpus_pk=corpus.pk,
+        document_pks=target_ids,
+        analysis_input_data=analysis_input_data,
+        corpus_action=corpus_action,
+        run_scope=run_scope,
+    )
+    if analysis is None:
+        raise ValueError(error)
 
     return {
         "analysis_id": analysis.id,

@@ -240,6 +240,21 @@ The scanners are in `opencontractserver/shared/access_write_audit.py`. They read
 expression at a time, so look at these in review: a dictionary put together beforehand, an
 attribute whose name is a variable, and a filter added in a later statement.
 
+### A delete or a copy asks about the other rows too (tests only)
+
+The check of a row says nothing about the rows that the database deletes along with it, or
+about those that a copy repeats to somebody else.
+`opencontractserver/tests/architecture/test_rows_that_go_along.py` fails for
+
+| Found | Do this |
+|---|---|
+| `delete()` in a function that does not call `BaseService.require_deletable` | Call it. If nothing goes along with the row, list its model in `ALONE`, which is checked. If something else asks, say what in `ASKED_ELSEWHERE` |
+| A new foreign key with `CASCADE` between models with access rules | Say in `GOES_ALONG` why whoever deletes the one may delete the other. If they may not, use `SET_NULL` or ask about it |
+| A row that is made out of another one | Start from `BaseService.filter_visible`, or say in `COPIES` who asks for READ on the original |
+
+It finds copies by the fields they share with one variable. One that goes through a file or a
+dictionary, such as an export, is for review.
+
 ### One function says who administers the installation (tests only)
 
 Code that decides about access asks

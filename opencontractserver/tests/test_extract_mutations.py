@@ -121,7 +121,9 @@ class ExtractsMutationTestCase(TestCase):
             }}
         """.format(to_global_id("ExtractType", self.extract.id))
 
-        with patch("config.graphql.extract_mutations.run_extract") as mock_task:
+        with patch(
+            "opencontractserver.tasks.extract_orchestrator_tasks.run_extract"
+        ) as mock_task:
             # Setup the mock to handle .s().apply_async() chain
             from unittest.mock import MagicMock
 

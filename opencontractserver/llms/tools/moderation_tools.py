@@ -9,10 +9,8 @@ These tools allow agents to:
 People are named by their public handle (``User.public_handle``) under the
 ``*_username`` keys. Login names are private.
 
-All moderation actions use existing model methods which handle:
-- Permission checking (can_moderate)
-- Audit logging (ModerationAction creation)
-- Proper state management
+They go through ``ConversationService``, like the mutations: the same rights, the same
+lock on the thread, and the same record (``ModerationAction``).
 
 ## Permission Model for Automated Actions
 
@@ -20,8 +18,8 @@ All moderation actions use existing model methods which handle:
 `constants/tools.py`): the agent factory binds it to the factory's `user_id`
 and hides it from the LLM, so neither the model nor a caller-supplied argument
 can substitute another moderator. `_check_target_permissions`
-(`pydantic_ai_tools.py`) asks `can_moderate()` before a tool runs, and the model
-methods ask again. It grants access to:
+(`pydantic_ai_tools.py`) asks `ConversationService.may_run` before a tool runs, and the
+service asks again once it holds the thread. It grants access to:
 - Superusers
 - Thread creator
 - Corpus owner
@@ -31,7 +29,7 @@ For automated actions triggered by corpus actions, the corpus owner (who
 configured the action) inherently has moderation rights, so passing their
 user ID as moderator_id will always succeed. For an agent acting for anyone else a call
 fails with PermissionError, the same for a hidden thread as for one that does not exist.
-The functions here make the same distinction for themselves (``_to_moderate``).
+The functions here make the same distinction for themselves (``_refuse``).
 """
 
 from __future__ import annotations
@@ -41,10 +39,7 @@ from typing import Any
 
 from asgiref.sync import sync_to_async
 
-from opencontractserver.shared.services.authorization import refused
-from opencontractserver.shared.services.authorization.discussions import changed_by
 from opencontractserver.shared.services.base import BaseService
-from opencontractserver.types.enums import PermissionTypes
 
 from .core_tools._helpers import get_user_or_none
 
@@ -251,32 +246,24 @@ def _moderator(moderator_id: int) -> Any:
     return moderator
 
 
-def _to_moderate(model: Any, pk: int, action: str, moderator_id: int) -> tuple:
-    """The thread or message with this ID, and the account that is to moderate it.
+def _refuse(model: Any, pk: int, moderator: Any) -> None:
+    """Raise for a thread or message that the service did not let ``moderator`` change.
 
     Whoever can neither moderate nor read it is told that it does not exist, and a
     reader that they may not. Only a moderator learns what state it is in.
     """
-    row = model.objects.filter(pk=pk).first()
-    moderator = _moderator(moderator_id)
-    thread = getattr(row, "conversation", row)
-    message = None if row is thread else row
-    if thread is not None:
-        if thread.can_moderate(moderator, action, message):
-            return row, moderator
-        refused(moderator, row, changed_by(action))
-    if row is None or not BaseService.user_has(row, moderator, PermissionTypes.READ):
+    if not BaseService.is_readable(model, pk, moderator, attempt=False):
         kind = "Message" if model.__name__ == "ChatMessage" else "Thread"
         raise ValueError(f"{kind} with id={pk} does not exist.")
     raise PermissionError("Only a moderator of the thread can do this")
 
 
-# The field an action sets, to what, and how it is reported.
+# How an action is reported, and what to say if there is nothing to do.
 _THREAD_ACTIONS = {
-    "lock": ("is_locked", True, "locked"),
-    "unlock": ("is_locked", False, "unlocked"),
-    "pin": ("is_pinned", True, "pinned"),
-    "unpin": ("is_pinned", False, "unpinned"),
+    "lock": ("locked", "already locked"),
+    "unlock": ("unlocked", "not locked"),
+    "pin": ("pinned", "already pinned"),
+    "unpin": ("unpinned", "not pinned"),
 }
 
 
@@ -284,19 +271,23 @@ def _moderate_thread(
     action: str, thread_id: int, reason: str, moderator_id: int
 ) -> dict[str, Any]:
     from opencontractserver.conversations.models import Conversation
+    from opencontractserver.conversations.services import ConversationService
 
-    field, value, done = _THREAD_ACTIONS[action]
-    thread, moderator = _to_moderate(Conversation, thread_id, action, moderator_id)
-    if getattr(thread, field) == value:
-        state = f"already {done}" if value else f"not {done.removeprefix('un')}"
+    done, nothing_to_do = _THREAD_ACTIONS[action]
+    moderator = _moderator(moderator_id)
+    result = ConversationService.moderate(
+        moderator, thread_id, action, reason, again=False
+    )
+    if result.error == ConversationService.NO_CHANGE:
         return {
             "success": False,
             "thread_id": thread_id,
             "action": action,
-            "message": f"Thread is {state}",
+            "message": f"Thread is {nothing_to_do}",
         }
-    getattr(thread, action)(moderator=moderator, reason=reason)
-    logger.info(f"Thread {thread_id} {done} by agent (moderator: {moderator.username})")
+    if not result.ok:
+        _refuse(Conversation, thread_id, moderator)
+    logger.info(f"Thread {thread_id} {done} by agent (moderator: {moderator.pk})")
     return {
         "success": True,
         "thread_id": thread_id,
@@ -311,9 +302,7 @@ def delete_message(
     moderator_id: int,
 ) -> dict[str, Any]:
     """
-    Soft delete a message.
-
-    Uses existing model method for proper audit logging via ModerationAction.
+    Soft delete a message, and record it with the reason.
 
     Args:
         message_id: ID of the message to delete
@@ -324,15 +313,16 @@ def delete_message(
         Success status and details
     """
     from opencontractserver.conversations.models import ChatMessage
+    from opencontractserver.conversations.services import ConversationService
 
-    msg, moderator = _to_moderate(
-        ChatMessage, message_id, "soft_delete_message", moderator_id
+    moderator = _moderator(moderator_id)
+    result = ConversationService.delete(
+        moderator, ChatMessage, message_id, reason=reason or ""
     )
-    msg.soft_delete_message(moderator=moderator, reason=reason)
+    if not result.ok:
+        _refuse(ChatMessage, message_id, moderator)
 
-    logger.info(
-        f"Message {message_id} deleted by agent (moderator: {moderator.username})"
-    )
+    logger.info(f"Message {message_id} deleted by agent (moderator: {moderator.pk})")
 
     return {
         "success": True,
@@ -442,25 +432,7 @@ def add_thread_message(
         Created message details
     """
     from opencontractserver.agents.models import AgentConfiguration
-    from opencontractserver.conversations.models import (
-        ChatMessage,
-        Conversation,
-        MessageTypeChoices,
-    )
     from opencontractserver.conversations.services import ConversationService
-
-    # The agent writes for ``creator_id``, so it can post where they can.
-    creator = get_user_or_none(creator_id)
-    thread = BaseService.get_or_none(Conversation, thread_id, creator)
-    if thread is None:
-        raise ValueError(f"Thread with id={thread_id} does not exist.")
-    if not ConversationService.can_post(creator, thread.pk):
-        raise ValueError(
-            f"Thread {thread_id} is locked, or user {creator_id} cannot post in it"
-        )
-    error = ConversationService.content_error(content)
-    if error:
-        raise ValueError(error)
 
     try:
         agent_config = AgentConfiguration.objects.get(pk=agent_config_id)
@@ -471,17 +443,21 @@ def add_thread_message(
     if not agent_config.is_active:  # Whoever manages it can see and so name it.
         raise ValueError(f"AgentConfiguration with id={agent_config_id} is not active.")
 
-    # Create message with LLM type and agent attribution
-    # Note: We set _skip_signals to prevent triggering additional corpus actions
-    message = ChatMessage(
-        conversation=thread,
-        msg_type=MessageTypeChoices.LLM,
-        content=content,
-        creator_id=creator_id,
-        agent_configuration=agent_config,
+    # The agent writes for ``creator_id``, so it can post where they can.
+    saved, error = ConversationService.post_message(
+        get_user_or_none(creator_id),
+        content,
+        conversation_id=thread_id,
+        agent=agent_config,
     )
-    message._skip_signals = True
-    message.save()
+    if error == ConversationService.NOT_FOUND:
+        raise ValueError(f"Thread with id={thread_id} does not exist.")
+    if error == ConversationService.LOCKED:
+        raise ValueError(
+            f"Thread {thread_id} is locked, or user {creator_id} cannot post in it"
+        )
+    if saved is None:
+        raise ValueError(error)
 
     logger.info(
         f"Agent message posted to thread {thread_id} (agent_config: {agent_config.name})"
@@ -489,7 +465,7 @@ def add_thread_message(
 
     return {
         "success": True,
-        "message_id": message.id,
+        "message_id": saved.message.pk,
         "thread_id": thread_id,
         "content_preview": content[:200] if len(content) > 200 else content,
     }

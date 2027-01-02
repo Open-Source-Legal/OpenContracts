@@ -17,7 +17,6 @@ from django.db import OperationalError, connection, transaction
 from django.test import TransactionTestCase
 from rest_framework.test import APIRequestFactory
 
-from config.graphql import extract_mutations
 from config.graphql.core import mutations
 from opencontractserver.analyzer.models import Analysis, Analyzer
 from opencontractserver.analyzer.views import AnalysisCallbackView
@@ -149,7 +148,7 @@ class OtherChangesTests(NamesTestCase):
             with (
                 self.subTest(name),
                 self.closed_after(*finder),
-                patch.object(extract_mutations.run_extract, "s"),
+                patch.object(run_extract, "s"),
             ):
                 done = execute_as(
                     self.owner,

@@ -219,7 +219,7 @@ def label_reaches_beyond(user, label, action):
     new name or color takes UPDATE on the row's corpus. Parser output shows in
     every copy of its document, so there it takes UPDATE on each copy, or on the
     corpus that copy is in. Deleting a label deletes the row, so it takes the
-    same rights as deleting that row.
+    same rights as deleting that row, and stops at a wall around it.
     """
     editable = LabelSet.objects.filter(label_sets(user, P.UPDATE))
     if label.included_in_labelsets.exclude(pk__in=editable.values("pk")).exists():
@@ -238,8 +238,15 @@ def label_reaches_beyond(user, label, action):
         foreign_copies = copies_outside(Q(pk__in=documents) | Q(Exists(paths)))
         own |= in_corpus | (Q(structural_set__isnull=False) & ~Exists(foreign_copies))
         own_links |= in_corpus
+
+    def outside(model) -> Q:
+        # ``allowed_by_parents`` says nothing about walls around the rows themselves.
+        return fence(model, user, action) if action == P.DELETE else Q()
+
     return any(
-        model.objects.filter(**{field: label}).exclude(allowed).exists()
+        model.objects.filter(**{field: label})
+        .exclude(allowed & outside(model))
+        .exists()
         for model, field, allowed in (
             (Annotation, "annotation_label", own),
             (Relationship, "relationship_label", own),

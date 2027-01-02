@@ -89,7 +89,6 @@ CHECKED_FOR_THE_USER = {
     f"{_TOOLS}/core_tools/notes.py::get_notes_for_document_corpus": ["Document by id"],
     f"{_TOOLS}/core_tools/notes.py::update_document_note": ["Note by id"],
     f"{_TOOLS}/core_tools/notes.py::search_document_notes": ["Document by id"],
-    f"{_TOOLS}/moderation_tools.py::_to_moderate": ["model by id"],
     f"{_TOOLS}/moderation_tools.py::add_thread_message": ["AgentConfiguration by id"],
     # Checked by the lines that follow, or locked after the check.
     f"{_TOOLS}/core_tools/caml_article.py::_apply_caml_article_edit": ["Corpus by id"],

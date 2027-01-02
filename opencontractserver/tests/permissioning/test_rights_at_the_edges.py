@@ -507,8 +507,7 @@ class AgentDocumentTests(RunCase):
             "user_id": self.reader.pk,
         }
         with patch(
-            "opencontractserver.llms.tools.core_tools.extracts_and_analyzers"
-            ".process_analyzer",
+            "opencontractserver.tasks.corpus_tasks.process_analyzer",
             return_value=Analysis(pk=1),
         ) as run:
             start_analysis(**options)

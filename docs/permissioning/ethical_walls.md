@@ -117,6 +117,10 @@ document that is linked to it. The same goes for anyone whom a screen keeps from
 document. A citation belongs to the text that cites, so it keeps nothing. Deletions that
 the system makes by itself and those in the Django admin are not checked.
 
+An annotation goes with the one above it, and a row with the label that it carries. So a
+hold or a screen around a single annotation also keeps whoever it stops from deleting those
+above it, and a label that one of these carries (`labels.py::label_reaches_beyond`).
+
 People cannot trash, move or rename a document that they are walled off from. Emptying the
 corpus, or deleting a folder with its contents, still trashes it with the rest. It can
 be restored.
@@ -244,8 +248,8 @@ With enforcement **off**: none.
 
 With enforcement **on**:
 
-- One short query finds out which permissions the walls take from this person
-  (`shared/services/authorization/ethical_walls.py::_taken_away`). An HTTP request asks
+- One short query finds out which walls stand in the way of this person, and what they take
+  (`shared/services/authorization/ethical_walls.py::_walls_in_the_way`). An HTTP request asks
   once and remembers the answer, and so does an MCP call. Sockets and Celery tasks ask
   once for every list and every check, so a new wall takes effect while they run.
 - **People no wall concerns** pay nothing else: their queries are the ones of an
@@ -253,30 +257,33 @@ With enforcement **on**:
   wall concerns everybody who is *not* listed, so the first one brings the cost
   below to nearly everyone. A wall limited to some permissions (a legal hold)
   leaves reading as it was.
-- **People a wall concerns** pay for one lookup of what is behind their walls, for each
-  model that a rule asks about. A request does that once and puts the IDs into its
-  queries (`ethical_walls.py::_closed`). Above `MAX_WALLED_IDS` rows
+- **People a wall concerns** pay for one or two short lookups of what is behind their walls,
+  for each model that a rule asks about. What is behind a wall around a corpus is found by
+  the IDs of the corpuses, and so on (`ethical_walls.py::_rows_behind`). A request does that
+  once and puts the IDs into its queries. Rows that are added in the meantime count from the
+  next request on. Above `MAX_WALLED_IDS` rows
   (`constants/permissioning.py`) the walls stay in the query as `NOT IN` subqueries, one
   for each place where corpus or document access is decided. So do those of queries that
   are built inside an event loop, as agent tools do, and there for everyone.
 - A single-object check costs them one more indexed query for each permission it needs,
   on the row and on the parents its rule looks at (an annotation's document and
-  corpus). A request remembers most of these answers.
+  corpus). A request remembers most of these answers, and after a list it knows them.
 
 Measured on 216,000 synthetic annotations in 7,200 documents, 4 cores, PostgreSQL 16 with
 the shared settings of this repository, for someone outside a restricted wall. The times
 include building the query, which is most of a page. Measure your own install during the
 rollout.
 
-| Restricted wall around | Rows behind it | Count of all visible annotations | First page of 20 |
-| --- | --- | --- | --- |
-| nothing | 0 | 0.12 s | 0.03 s |
-| 4 corpuses | 120 documents | 0.21 s (0.30 s with subqueries) | 0.11 s (0.20 s) |
-| 30 corpuses | 900 documents | 0.22 s (0.29 s) | 0.20 s (0.26 s) |
-| 10 corpuses | 6,000 documents | 0.30 s, as a subquery | 0.20 s, as a subquery |
-| each of 6,000 documents | 6,000 documents | 0.44 s, as a subquery | 0.27 s, as a subquery |
+| Restricted wall around | Rows behind it | Putting the query together | Count of all visible annotations | First page of 20 |
+| --- | --- | --- | --- | --- |
+| 4 corpuses | 120 documents | 0.03 s | 0.11 s | 0.04 s |
+| 30 corpuses | 900 documents | 0.04 s | 0.13 s | 0.06 s |
+| 200 corpuses | 6,000 documents | 0.04 s | 0.13 s, as a subquery | 0.06 s, as a subquery |
+| each of 6,000 documents | 6,000 documents | 0.04 s | 0.16 s, as a subquery | 0.06 s, as a subquery |
 
 Lists of more than 1,000 IDs were no faster than the subquery, hence the limit.
+[The script](../test_scripts/ethical_wall_query_cost.md) fills a database and measures how
+long putting the query together takes, for 4 corpuses.
 
 ## Audit trail
 

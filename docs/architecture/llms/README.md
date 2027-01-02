@@ -734,15 +734,16 @@ and slot into the standard registry alongside notes, summaries, and annotations.
 - All six tools require corpus context (`requires_corpus=True`); they are
   filtered out for standalone documents.
 - `start_extract` and `start_analysis` are gated by the standard approval
-  flow (`requires_approval=True`) and require WRITE permission on the
-  corpus (`requires_write_permission=True`). See
+  flow (`requires_approval=True`) and take what the mutations take: UPDATE on
+  the corpus, or for `start_analysis` a superuser who can read it. They go through
+  `ExtractService` and `AnalysisLifecycleService`. See
   [unattended runs](#unattended-runs) for agent-based `CorpusAction`s.
 - Document scope follows the agent context:
     - **Corpus agent**: omitting `document_ids` runs on the full corpus.
     - **Document agent**: omitting `document_ids` runs on the current
       document only. Any `document_ids` the LLM passes are intersected
       with `corpus.get_documents()` so the agent cannot reach documents
-      outside its scope.
+      outside its scope, and a document that is named takes READ of its own.
 - Both run tools dispatch the same Celery pipeline as their GraphQL
   counterparts (`StartExtract`, `StartDocumentAnalysisMutation`) — same
   `Extract` / `Analysis` records, same permissions, same
@@ -1676,7 +1677,7 @@ Even if a tool somehow makes it to execution, the `PydanticAIToolWrapper` (line 
 1. **`_check_user_permissions(ctx)`**: Validates current READ on the bound document/corpus and, for tools marked `requires_write_permission`, the same right to write as in layer 2. Approval preserves this context and reruns the checks. This is intentionally **not cached** — each tool call triggers fresh DB queries to detect mid-session permission revocations.
 2. **`_validate_resource_id_params(ctx, **kwargs)`** (line ~132): Ensures `document_id`/`corpus_id` arguments match the agent's context, preventing prompt-injection attacks that attempt cross-resource access.
 
-Selected resource arguments also pass `_check_target_permissions` using the same actor. This covers positional, default, and forwarded keyword arguments. Content writers require the selected target's existing CRUD permission; thread reads and posting require model READ. Summaries, file management and the five moderation actions follow the rules of their services. `ask_document` retains its existing corpus/group selection; `get_document_references` and `find_documents_citing` retain their service-owned READ checks and structured denial results. Malformed arguments return normal tool errors; permission and approval exceptions still propagate.
+Selected resource arguments also pass `_check_target_permissions` using the same actor. This covers positional, default, and forwarded keyword arguments. Content writers require the selected target's existing CRUD permission; thread reads and posting require model READ. Summaries, file management, runs, posting in a thread and the five moderation actions follow the rules of their services (`constants/tools.py::CORPUS_ENTRY_RIGHTS`, `THREAD_TOOLS`). `ask_document` retains its existing corpus/group selection; `get_document_references` and `find_documents_citing` retain their service-owned READ checks and structured denial results. Malformed arguments return normal tool errors; permission and approval exceptions still propagate.
 
 **Purpose**: Final safety check that catches any bypass attempts or edge cases, ensuring operations never execute without proper permissions.
 

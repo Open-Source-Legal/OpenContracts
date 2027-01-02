@@ -561,7 +561,8 @@ DECIDED_ELSEWHERE: dict[str, str] = {
     "annotations.authoritypackartifact": _PACKS,
     "annotations.authorityrelationship": (
         "enrichment/services/governance_graph_service.py: shown between documents that "
-        "the user can read."
+        "the user can read. Whoever imports an authority adds some, and authority "
+        "administrators change and delete them (enrichment/authorities.py)."
     ),
     "corpuses.corpusengagementmetrics": "Shown with the corpus, as one of its fields.",
     "corpuses.temporaryfilehandle": "A file on its way to one task.",

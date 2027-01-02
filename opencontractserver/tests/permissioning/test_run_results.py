@@ -191,13 +191,13 @@ class StartAnalysisTests(RunCase):
             )
 
         started = Analysis(pk=1, status=JobStatus.QUEUED.value)
-        for name, start in {
-            "opencontractserver.tasks.corpus_tasks": service,
-            "opencontractserver.llms.tools.core_tools.extracts_and_analyzers": tool,
-        }.items():
+        for start in (service, tool):
             with (
                 self.subTest(surface=start.__name__),
-                patch(f"{name}.process_analyzer", return_value=started) as run,
+                patch(
+                    "opencontractserver.tasks.corpus_tasks.process_analyzer",
+                    return_value=started,
+                ) as run,
             ):
                 if start is tool:
                     with self.assertRaisesMessage(ValueError, LLM_TIER_DENIED):

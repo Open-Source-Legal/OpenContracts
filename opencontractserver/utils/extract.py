@@ -11,6 +11,7 @@ need to remember the grant — the framework guarantees it.
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from django.db import transaction
 from django.utils import timezone
@@ -26,12 +27,13 @@ logger = logging.getLogger(__name__)
 def create_and_setup_extract(
     user_id: int | str,
     *,
-    corpus: Corpus,
+    corpus: Corpus | None,
     fieldset: Fieldset,
     name: str | None = None,
     document_ids: list[int] | None = None,
     corpus_action: CorpusAction | None = None,
     mark_started: bool = False,
+    **fields: Any,
 ) -> Extract:
     """Create an Extract, grant the creator CRUD, optionally link docs.
 
@@ -46,7 +48,8 @@ def create_and_setup_extract(
     Args:
         user_id: PK of the user that owns the run. Becomes ``creator``
             and receives object-permission CRUD.
-        corpus: Corpus the extract is scoped to.
+        corpus: Corpus the extract is scoped to, or ``None`` for documents that are
+            filed nowhere.
         fieldset: Fieldset whose columns drive extraction.
         name: Optional display name. Defaults to ``"Extract {fieldset}
             on {corpus}"``.
@@ -63,12 +66,14 @@ def create_and_setup_extract(
             Celery pipeline (``run_extract``) sets ``started`` itself,
             so agent / GraphQL paths that dispatch via the pipeline
             should leave this False.
+        fields: What else the extract starts with, such as the one it goes on from.
 
     Returns:
         The persisted ``Extract`` instance.
     """
 
-    extract_name = name or (f"Extract {fieldset.name} on {corpus.title or 'corpus'}")
+    place = (corpus and corpus.title) or "corpus"
+    extract_name = name or f"Extract {fieldset.name} on {place}"
 
     with transaction.atomic():
         extract = Extract.objects.create(
@@ -77,6 +82,7 @@ def create_and_setup_extract(
             fieldset=fieldset,
             creator_id=user_id,
             corpus_action=corpus_action,
+            **fields,
         )
         if mark_started:
             extract.started = timezone.now()

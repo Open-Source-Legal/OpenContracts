@@ -1,0 +1,8 @@
+- **Starting an extract takes UPDATE on its corpus, on every way.** A run writes results into the corpus, like an analyzer. `createExtract`, `createExtractIteration`, `startExtract`, `startExtractForDoc`, the agent tool `start_extract` and the queued run itself share one rule (`opencontractserver/extracts/services/extract_service.py::ExtractService.corpus_to_run_in`, `startable`). Nothing changes for an extract without a corpus.
+  - **If readers of a corpus make extracts in it**, give them UPDATE there, or let them run the extract on copies in a corpus of their own. They keep the extracts they have.
+- **An agent starts runs, moderates and posts by the same methods as the app**, with the same rights and locks.
+  - `start_analysis` goes through `AnalysisLifecycleService.start_document_analysis`. So an agent of a superuser can run an analyzer on a corpus that they can read, unless a legal hold stops it. A document that the agent names takes READ of its own. Without one it runs on the whole corpus, as before.
+  - `start_extract` goes through `ExtractService.create`.
+  - The tools that lock and pin a thread go through `ConversationService.moderate`, and `delete_message` through `ConversationService.delete`. Two agents that lock a thread at the same time leave one record. An agent can delete a message for its author. It always leaves a `ModerationAction` with its reason.
+  - `add_thread_message` goes through `ConversationService.post_message`. It waits for somebody who is locking the thread. What an agent posts still calls no other agent.
+  - For these tools an agent takes UPDATE on the corpus to start a run, and for a thread what the thread takes (`opencontractserver/constants/tools.py::CORPUS_ENTRY_RIGHTS`, `THREAD_TOOLS`).

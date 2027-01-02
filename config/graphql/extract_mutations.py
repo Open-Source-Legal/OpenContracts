@@ -28,13 +28,11 @@ carry the ported business logic. See config/graphql_new/manifest.json.
 from __future__ import annotations
 
 import logging
-import uuid
 from typing import Annotated
 
 import strawberry
 from django.conf import settings
 from django.db import transaction
-from django.utils import timezone
 
 from config.graphql._util import strip_unset
 from config.graphql.core.auth import require_authenticated
@@ -46,7 +44,6 @@ from config.graphql.core.scalars import GenericScalar
 from config.graphql.ratelimits import RateLimited
 from config.telemetry import record_event
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.extracts.services import ExtractService
@@ -58,7 +55,6 @@ from opencontractserver.shared.services.authorization.sources import (
     extract_details,
 )
 from opencontractserver.shared.services.base import BaseService
-from opencontractserver.tasks.extract_orchestrator_tasks import run_extract
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.celery_tasks import get_extract_task_by_name
 from opencontractserver.utils.ids import from_global_id
@@ -119,6 +115,8 @@ def _clone_fieldset_for_iteration(
 
     ``column_overrides`` maps source-column global ids to a dict of fields
     to override on the cloned column (e.g. updated query/instructions/output_type).
+
+    The copy is the user's own, so it leaves out what a wall keeps them from reading.
     """
     new_fieldset = Fieldset.objects.create(
         name=f"{source_fieldset.name} (iteration)",
@@ -139,7 +137,8 @@ def _clone_fieldset_for_iteration(
                 # with un-overridden clones rather than 500.
                 continue
 
-    for column in source_fieldset.columns.all():
+    shown = BaseService.filter_visible(Column, user)
+    for column in shown.filter(fieldset=source_fieldset).order_by("pk"):
         overrides = overrides_by_pk.get(column.pk, {})
         clone = Column.objects.create(
             fieldset=new_fieldset,
@@ -821,7 +820,7 @@ def _mutate_CreateExtract(
     corpus = None
     if corpus_id is not None:
         corpus_pk = from_global_id(corpus_id)[1]
-        corpus = BaseService.get_or_none(Corpus, corpus_pk, info.context.user)
+        corpus = ExtractService.corpus_to_run_in(info.context.user, corpus_pk)
         if corpus is None:
             return payload_cls(
                 ok=False,
@@ -830,14 +829,11 @@ def _mutate_CreateExtract(
             )
 
     if fieldset_id is not None:
-        fieldset = BaseService.get_or_none(
-            Fieldset, from_global_id(fieldset_id)[1], info.context.user
+        fieldset = ExtractService.schema_for(
+            info.context.user, from_global_id(fieldset_id)[1], corpus
         )
-        if fieldset is None or (fieldset.corpus_id and fieldset.corpus != corpus):
-            went_without(info.context.user, Fieldset, [from_global_id(fieldset_id)[1]])
-            return payload_cls(
-                ok=False, msg="Fieldset not found or access denied.", obj=None
-            )
+        if fieldset is None:
+            return payload_cls(ok=False, msg=ExtractService.SCHEMA_REFUSED, obj=None)
     else:
         if fieldset_name is None:
             fieldset_name = f"{name} Fieldset"
@@ -858,31 +854,8 @@ def _mutate_CreateExtract(
             is_new=True,
         )
 
-    extract = Extract(
-        corpus=corpus,
-        name=name,
-        fieldset=fieldset,
-        creator=info.context.user,
-    )
-    extract.save()
-
-    if corpus is not None:
-        # MIN(document, corpus), not corpus-as-gate: extraction returns and
-        # persists document text, and the cell worker refuses documents the
-        # creator cannot read, so adding them would only produce failed cells.
-        extract.documents.add(
-            *CorpusDocumentService.get_corpus_documents_visible_to_user(
-                user=info.context.user, corpus=corpus
-            )
-        )
-    else:
-        logger.info("Corpus IS still None... no docs to add.")
-
-    set_permissions_for_obj_to_user(
-        info.context.user,
-        extract,
-        [PermissionTypes.CRUD],
-        is_new=True,
+    extract = ExtractService.create(
+        info.context.user, name=name, corpus=corpus, fieldset=fieldset
     )
 
     return payload_cls(ok=True, msg="SUCCESS!", obj=extract)
@@ -957,6 +930,9 @@ def _mutate_CreateExtractIteration(
     source = BaseService.find(sources, source_pk, user)
     if source and not BaseService.is_readable(Fieldset, source.fieldset_id, user):
         source = None
+    if source and source.corpus_id:
+        if ExtractService.corpus_to_run_in(user, source.corpus_id) is None:
+            source = None
     if source is None:
         went_without(user, Extract, [source_pk])
         return payload_cls(ok=False, message=source_not_found_msg)
@@ -988,36 +964,16 @@ def _mutate_CreateExtractIteration(
         else dict(source.model_config or {})
     )
 
-    with transaction.atomic():
-        new_extract = Extract.objects.create(
-            corpus=source.corpus,
-            name=name,
-            fieldset=new_fieldset,
-            creator=user,
-            parent_extract=source,
-            model_config=effective_model_config,
-        )
-        iteration_documents = [d.pk for d in _resolve_iteration_documents(source, axis)]
-        new_extract.documents.set(
-            ExtractService.filter_documents_in_scope(
-                user,
-                source.corpus,
-                Document.objects.filter(pk__in=iteration_documents),
-            )
-        )
-        set_permissions_for_obj_to_user(
-            user,
-            new_extract,
-            [PermissionTypes.CRUD],
-            is_new=True,
-        )
-
-    if auto_start:
-        new_extract.started = timezone.now()
-        new_extract.save(update_fields=["started"])
-        transaction.on_commit(
-            lambda: run_extract.s(new_extract.id, user.id).apply_async()
-        )
+    new_extract = ExtractService.create(
+        user,
+        name=name,
+        corpus=source.corpus,
+        fieldset=new_fieldset,
+        document_ids=[d.pk for d in _resolve_iteration_documents(source, axis)],
+        start=bool(auto_start),
+        parent_extract=source,
+        model_config=effective_model_config,
+    )
 
     record_event(
         "extract_iteration_created",
@@ -1093,16 +1049,11 @@ def _mutate_StartExtract(payload_cls, root, info, extract_id):
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateFieldset.
     require_authenticated(info)
 
-    # Start celery task to process extract
-    pk = from_global_id(extract_id)[1]
-    extract = ExtractService.startable(info.context.user, pk)
+    extract = ExtractService.start(info.context.user, from_global_id(extract_id)[1])
     if extract is None:
         return payload_cls(
             ok=False, message="Extract not found or access denied.", obj=None
         )
-    extract.started = timezone.now()
-    extract.save(update_fields=["started", "modified"])
-    transaction.on_commit(lambda: run_extract.s(pk, info.context.user.id).apply_async())
 
     record_event(
         "extract_started",
@@ -1552,48 +1503,14 @@ def _mutate_StartDocumentExtract(
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateFieldset.
     require_authenticated(info)
 
-    doc_pk = from_global_id(document_id)[1]
-    fieldset_pk = from_global_id(fieldset_id)[1]
-
-    # Verify visibility for both document and fieldset via service layer.
-    document = BaseService.get_or_none(
-        Document, doc_pk, info.context.user, wanted_for=PermissionTypes.CREATE
+    extract, _error = ExtractService.start_for_document(
+        info.context.user,
+        from_global_id(document_id)[1],
+        from_global_id(fieldset_id)[1],
+        from_global_id(corpus_id)[1] if corpus_id else None,
     )
-    fieldset = BaseService.get_or_none(Fieldset, fieldset_pk, info.context.user)
-    if document is None or fieldset is None:
+    if extract is None:  # The same answer, whichever of them it was.
         return payload_cls(ok=False, message="Resource not found", obj=None)
-
-    corpus = None
-    if corpus_id:
-        corpus_pk = from_global_id(corpus_id)[1]
-        corpus = BaseService.get_or_none(Corpus, corpus_pk, info.context.user)
-        if corpus is None:
-            return payload_cls(ok=False, message="Resource not found", obj=None)
-        # Same response as a missing corpus: never reveal which side failed.
-        if not ExtractService.filter_documents_in_scope(
-            info.context.user,
-            corpus,
-            Document.objects.filter(pk=document.pk),
-        ).exists():
-            return payload_cls(ok=False, message="Resource not found", obj=None)
-
-    if fieldset.corpus_id and fieldset.corpus != corpus:
-        return payload_cls(ok=False, message="Resource not found", obj=None)
-    extract = Extract.objects.create(
-        name=f"Extract {uuid.uuid4()} for {document.title}",
-        fieldset=fieldset,
-        creator=info.context.user,
-        corpus=corpus,
-    )
-    extract.documents.add(document)
-    extract.save()
-
-    # Start celery task to process extract
-    extract.started = timezone.now()
-    extract.save()
-    transaction.on_commit(
-        lambda: run_extract.s(extract.id, info.context.user.id).apply_async()
-    )
 
     return payload_cls(ok=True, message="STARTED!", obj=extract)
 

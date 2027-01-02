@@ -1,6 +1,6 @@
 """Find writes that leave out a question about access.
 
-Three things are easy to leave out, because the code works without them:
+Some things are easy to leave out, because the code works without them:
 
 - ``update_waivers``: a call that puts a new version in the place of a document whoever
   that belongs to.
@@ -8,9 +8,12 @@ Three things are easy to leave out, because the code works without them:
   ``access_events.py`` also leaves an entry in the audit trail.
 - ``cells_of_any_kind``: a query for ``Datacell`` that does not say whether it is about the
   cells of an extract or about metadata, which has none.
+- ``deletes``: code that deletes rows, and with them others that the database takes along.
+- ``copies``: code that makes a row out of another one, for whoever gets the new one.
 
 ``opencontractserver/tests/architecture/test_access_writes.py`` lists the ones that are
-meant, and why. Pure Python, no Django imports.
+meant, and why, and ``test_rows_that_go_along.py`` next to it those of the last two. Pure
+Python, no Django imports.
 """
 
 from __future__ import annotations
@@ -180,3 +183,104 @@ def cells_of_any_kind(source: str) -> Found:
             name.partition("__")[0] in {"extract", "extract_id"} for name in names
         ):
             yield node.lineno, function, start
+
+
+# What asks about the rows that a delete takes along (``authorization/deletion.py``).
+_ASKS_ABOUT_THE_REST: frozenset[str] = frozenset(
+    {"require_deletable", "require_all_deletable"}
+)
+# What leaves out the rows that the reader of a copy may not see.
+_ASKS_WHO_READS: frozenset[str] = frozenset(
+    {"filter_visible", "filter_visible_qs", "fence", "unwalled"}
+)
+# This many fields taken from one row make a new row a copy of it.
+_ALIKE = 3
+
+
+def _calls_in(functions: dict[ast.AST, ast.AST], node: ast.AST) -> set[str]:
+    """What the function around ``node`` calls."""
+    around = functions.get(node)
+    calls = ast.walk(around) if around is not None else ()
+    return {_called(call) or "" for call in calls if isinstance(call, ast.Call)}
+
+
+def deletes(source: str) -> Found:
+    """Yield ``(lineno, function, "delete")`` for each ``delete()`` in a function that does
+    not ask about what goes along.
+
+    It counts for the function that the question is there. Whether it is about the same
+    rows is for a reader.
+    """
+    tree = ast.parse(source)
+    functions = _functions(tree)
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in {"delete", "adelete"}
+            and not (node.args or node.keywords)
+            and not _ASKS_ABOUT_THE_REST & _calls_in(functions, node)
+        ):
+            yield node.lineno, getattr(functions.get(node), "name", "the module"), (
+                "delete"
+            )
+
+
+def _makes(call: ast.Call, models: frozenset[str]) -> bool:
+    """``Model(…)``, or ``Model.objects.create(…)`` and the like."""
+    name = _called(call) or ""
+    return name in models or (
+        name.removeprefix("a") in _WRITES - {"update"}
+        and isinstance(call.func, ast.Attribute)
+    )
+
+
+def _taken_from(call: ast.Call) -> dict[str, set[str]]:
+    """The fields that are given to ``call`` under the name they have on a row, by the
+    variable that holds the row: ``{"column": {"name", "query"}}``."""
+    taken: dict[str, set[str]] = {}
+    for field, value in _named_values(call):
+        for inner in ast.walk(value):
+            if (
+                isinstance(inner, ast.Attribute)
+                and inner.attr == field
+                and isinstance(inner.value, ast.Name)
+                and inner.value.id not in {"self", "cls"}
+            ):
+                taken.setdefault(inner.value.id, set()).add(field)
+    return taken
+
+
+def copies(source: str, models: frozenset[str]) -> Found:
+    """Yield ``(lineno, function, variable)`` where a row is made out of another one, in a
+    function that does not ask who may read that one. ``models`` are the names of them all.
+
+    Found are rows that take ``_ALIKE`` fields from one variable, and ``row.pk = None``,
+    which saves a row once more. A copy that goes through a file or a dictionary is not,
+    such as an export.
+    """
+    tree = ast.parse(source)
+    functions = _functions(tree)
+    for node in ast.walk(tree):
+        names: list[str] = []
+        if isinstance(node, ast.Call) and _makes(node, models):
+            taken = _taken_from(node)
+            names = [name for name, fields in taken.items() if len(fields) >= _ALIKE]
+        elif isinstance(node, ast.Assign) and _is_none(node.value):
+            names = [
+                target.value.id
+                for target in node.targets
+                if isinstance(target, ast.Attribute)
+                and target.attr in {"pk", "id"}
+                and isinstance(target.value, ast.Name)
+            ]
+        else:
+            continue
+        if names and not _ASKS_WHO_READS & _calls_in(functions, node):
+            function = getattr(functions.get(node), "name", "the module")
+            for name in names:
+                yield node.lineno, function, name
+
+
+def _is_none(value: ast.expr) -> bool:
+    return isinstance(value, ast.Constant) and value.value is None
