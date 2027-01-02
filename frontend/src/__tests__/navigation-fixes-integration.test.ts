@@ -61,7 +61,7 @@ describe("Navigation System Integration Tests", () => {
 
     it("should build correct document URLs with corpus context", () => {
       const url = getDocumentUrl(documentWithSlugs, corpusWithSlugs);
-      expect(url).toBe("/d/john/my-corpus/my-document");
+      expect(url).toBe("/d/john/my-corpus/my-document?by=john");
     });
 
     it("should return safe fallback when document slugs missing", () => {
@@ -137,7 +137,7 @@ describe("Navigation System Integration Tests", () => {
       );
 
       expect(mockNavigate).toHaveBeenCalledWith(
-        "/d/john/my-corpus/my-document"
+        "/d/john/my-corpus/my-document?by=john"
       );
     });
   });

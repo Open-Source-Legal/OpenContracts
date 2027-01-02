@@ -439,6 +439,49 @@ class OGDocumentInCorpusMetadataTestCase(TestCase):
         self.assertIsNone(result.get("errors"))
         self.assertIsNone(result["data"]["ogDocumentInCorpusMetadata"])
 
+    def test_the_preview_is_of_the_document_whose_creator_the_link_names(self):
+        """Two people added documents to the corpus, and both got the same slug."""
+        writer = User.objects.create_user(username="og-writer", slug="og-writer")
+        other, _, _ = self.public_corpus.add_document(
+            document=Document.objects.create(title="Other Doc", creator=writer),
+            user=writer,
+        )
+        Document.objects.filter(pk=other.pk).update(slug=self.public_doc.slug)
+        cases = (
+            ("og-writer", "Other Doc"),
+            (self.user.slug, "Public Doc in Corpus"),
+            (None, "Public Doc in Corpus"),
+            ("nobody", None),
+        )
+        for creator_slug, title in cases:
+            self.assert_preview(creator_slug, title)
+        # A link that opens a private document has no preview, not that of another.
+        Document.objects.filter(pk=self.public_doc.pk).update(is_public=False)
+        self.assert_preview(None, None)
+        self.assert_preview("og-writer", "Other Doc")
+
+    def assert_preview(self, creator_slug, title):
+        with self.subTest(creator_slug=creator_slug):
+            result = self.client.execute(
+                """
+                query ($user: String!, $corpus: String!, $slug: String!, $by: String) {
+                    ogDocumentInCorpusMetadata(
+                        userSlug: $user, corpusSlug: $corpus, documentSlug: $slug
+                        documentCreatorSlug: $by
+                    ) { title }
+                }
+                """,
+                variables={
+                    "user": self.user.slug,
+                    "corpus": self.public_corpus.slug,
+                    "slug": self.public_doc.slug,
+                    "by": creator_slug,
+                },
+            )
+            self.assertIsNone(result.get("errors"))
+            preview = result["data"]["ogDocumentInCorpusMetadata"]
+            self.assertEqual(preview and preview["title"], title)
+
 
 class OGThreadMetadataTestCase(TestCase):
     """Tests for ogThreadMetadata GraphQL query."""

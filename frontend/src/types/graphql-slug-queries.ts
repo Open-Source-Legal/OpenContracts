@@ -33,17 +33,6 @@ export interface DocumentBySlugsVariables {
   documentSlug: string;
 }
 
-// Document in corpus by slugs
-export interface DocumentInCorpusBySlugQuery {
-  documentInCorpusBySlugs: Pick<DocumentType, "id" | "slug" | "title"> | null;
-}
-
-export interface DocumentInCorpusBySlugsVariables {
-  userSlug: string;
-  corpusSlug: string;
-  documentSlug: string;
-}
-
 // Full resolution queries
 export interface ResolveCorpusFullQuery {
   corpusBySlugs: {
@@ -122,4 +111,6 @@ export interface ResolveDocumentInCorpusFullVariables {
   corpusSlug: string;
   documentSlug: string;
   versionNumber?: number | null;
+  /** Creator of the document, if the URL names them. */
+  documentCreatorSlug?: string;
 }

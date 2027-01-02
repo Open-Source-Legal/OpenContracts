@@ -14,24 +14,39 @@ Part of Issue #623 - @ Mentions Feature (Extended)
 import logging
 import re
 from typing import Any, NamedTuple, Optional
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import urlparse
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
 
+from opencontractserver.constants.links import (
+    DOCUMENT_CREATOR_PARAM,
+    DOCUMENT_VERSION_PARAM,
+)
 from opencontractserver.shared.services.base import BaseService
+from opencontractserver.utils.frontend_paths import query_values
 
 logger = logging.getLogger(__name__)
 
 User = get_user_model()
 
 
+# ``?v=`` as the web app reads it: the number that it starts with, if that is not zero.
+# No document has a version with more digits than these.
+VERSION_PATTERN = re.compile(r"\s*\+?0*([1-9][0-9]{0,8})")
+
+
 class DocumentAddress(NamedTuple):
-    """The slugs in a document's URL. The owner is that of the corpus, if there is one."""
+    """What a document's URL names. The owner is that of the corpus, if there is one.
+
+    The fields are arguments of ``DocumentAddressService.resolve``.
+    """
 
     owner_slug: str
     document_slug: str
     corpus_slug: Optional[str] = None
+    creator_slug: Optional[str] = None  # Of the document, if the link names them.
+    version_number: Optional[int] = None
 
 
 def parse_mentions_from_content(markdown_content: str) -> dict[str, Any]:
@@ -42,7 +57,8 @@ def parse_mentions_from_content(markdown_content: str) -> dict[str, Any]:
     - /users/{userSlug} → user
     - /c/{userIdent}/{corpusIdent} → corpus
     - /d/{userIdent}/{docIdent} → document (standalone)
-    - /d/{userIdent}/{corpusIdent}/{docIdent} → document (in corpus)
+    - /d/{userIdent}/{corpusIdent}/{docIdent} → document (in corpus), which
+      ?by={userSlug} can name the creator of, and ?v={number} a version
     - /d/...?ann={annotationId} → annotation
     - /agents/{agentSlug} → agent (global)
     - /c/{userIdent}/{corpusIdent}/agents/{agentSlug} → agent (corpus-scoped)
@@ -84,7 +100,7 @@ def parse_mentions_from_content(markdown_content: str) -> dict[str, Any]:
         # Parse URL to extract slugs/IDs
         parsed = urlparse(url)
         path = parsed.path
-        query_params = parse_qs(parsed.query)
+        query_params = query_values(parsed.query)
 
         # User: /users/{userSlug}
         if path.startswith("/users/"):
@@ -105,8 +121,7 @@ def parse_mentions_from_content(markdown_content: str) -> dict[str, Any]:
         # Document or Annotation: /d/{userIdent}/...
         elif path.startswith("/d/"):
             # Check for annotation query param
-            if "ann" in query_params:
-                ann_id = query_params["ann"][0]
+            if ann_id := query_params.get("ann"):
                 mentioned["annotations"].add(ann_id)
                 logger.debug(f"Found annotation mention: {ann_id}")
             else:
@@ -114,8 +129,17 @@ def parse_mentions_from_content(markdown_content: str) -> dict[str, Any]:
                 parts = path.split("/")
                 if len(parts) < 4:
                     continue
+                version = VERSION_PATTERN.match(
+                    query_params.get(DOCUMENT_VERSION_PARAM, "")
+                )
                 address = (
-                    DocumentAddress(parts[2], parts[4], corpus_slug=parts[3])
+                    DocumentAddress(
+                        parts[2],
+                        parts[4],
+                        corpus_slug=parts[3],
+                        creator_slug=query_params.get(DOCUMENT_CREATOR_PARAM) or None,
+                        version_number=int(version[1]) if version else None,
+                    )
                     if len(parts) >= 5
                     else DocumentAddress(parts[2], parts[3])
                 )
@@ -211,7 +235,7 @@ def link_message_to_resources(
         address = mentioned_ids["documents"][0]
 
         try:
-            document = DocumentAddressService.resolve(author, *address)
+            document = DocumentAddressService.resolve(author, **address._asdict())
             if document is None:
                 logger.warning(f"Document {address} not found or not accessible")
             else:

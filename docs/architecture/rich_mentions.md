@@ -22,7 +22,7 @@ The URL grammar is the contract:
 |---|---|
 | User | `/users/{slug}` |
 | Corpus | `/c/{creator-slug}/{corpus-slug}` |
-| Document (in corpus) | `/d/{creator-slug}/{corpus-slug}/{doc-slug}` |
+| Document (in corpus) | `/d/{creator-slug}/{corpus-slug}/{doc-slug}?by={doc-creator-slug}` ([`?by=`](../frontend/routing_system.md#query-parameters-all-routes) is optional) |
 | Document (standalone) | `/d/{creator-slug}/{doc-slug}` |
 | Annotation | `/d/.../{doc-slug}?ann={id}&structural=true` |
 | Source (text-block deep link) | `/d/.../{doc-slug}?tb={...}` |

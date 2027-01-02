@@ -1151,7 +1151,9 @@ class EnrichmentService:
                 | Q(source_annotation__link_url__isnull=False)
             )
             .select_related(
-                "source_annotation", "target_document", "target_corpus__creator"
+                "source_annotation",
+                "target_document__creator",
+                "target_corpus__creator",
             )
         )
         # Include historical paths: the link opens the version actually cited.
@@ -1180,6 +1182,7 @@ class EnrichmentService:
                     corpus_creator_slug=target_corpus.creator.slug,
                     corpus_slug=target_corpus.slug,
                     document_slug=target_document.slug,
+                    document_creator_slug=target_document.creator.slug,
                     version_number=versions.get((target_document.pk, target_corpus.pk)),
                 )
             else:

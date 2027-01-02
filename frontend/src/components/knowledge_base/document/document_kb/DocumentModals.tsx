@@ -186,7 +186,9 @@ export const DocumentModals: React.FC<DocumentModalsProps> = ({
           if (combinedDocumentData && newCorpus) {
             const url = getDocumentUrl(
               combinedDocumentData as Parameters<typeof getDocumentUrl>[0],
-              newCorpus
+              newCorpus,
+              // The corpus has a copy, which belongs to whoever added it.
+              { documentCreator: null }
             );
             if (url !== "#") {
               navigate(url);

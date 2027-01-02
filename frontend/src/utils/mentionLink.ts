@@ -1,6 +1,10 @@
-import { MENTION_PREVIEW_LENGTH } from "../assets/configurations/constants";
+import {
+  DOCUMENT_CREATOR_PARAM,
+  MENTION_PREVIEW_LENGTH,
+} from "../assets/configurations/constants";
 import type { UnifiedMentionResource } from "../components/threads/hooks/useUnifiedMentionSearch";
 import type { MentionedResourceType } from "../types/graphql-api";
+import { buildQueryParams, parseRoute } from "./navigationUtils";
 import { sanitizeForMention } from "./textSanitization";
 
 export interface MentionLink {
@@ -59,7 +63,7 @@ export function buildMentionLink(
       const labelText = label?.text ?? "Annotation";
       return {
         label: `${annotationPreview(rawText, labelText)} (${labelText})`,
-        href: `${address}?ann=${resource.id}&structural=true`,
+        href: withQuery(address, `ann=${resource.id}&structural=true`),
       };
     }
 
@@ -85,7 +89,13 @@ export function findMentionedResource(
   return resources.find((resource) => resource.link === href);
 }
 
-/** Where a mention leads this reader: through the corpus, if they may read it. */
+/**
+ * Where a mention leads this reader: through the corpus, if they may read it.
+ *
+ * A link into a corpus is followed as it is written, like anywhere else, because it
+ * can also name the creator and a version. Only an annotation tells more about its
+ * document than a link that names no creator.
+ */
 export function mentionDestination(
   href: string,
   resource?: MentionedResourceType
@@ -93,13 +103,25 @@ export function mentionDestination(
   const document =
     resource?.type === "annotation" ? resource.document : resource;
   if (!document?.url || !href.startsWith("/d/")) return href;
+  const [, path = "", search = "", hash = ""] =
+    href.match(/^([^?#]*)\??([^#]*)(#.*)?$/) ?? [];
+  const namesCreator = new URLSearchParams(search).has(DOCUMENT_CREATOR_PARAM);
+  const isInCorpus = parseRoute(path).corpusIdent !== undefined;
+  if (isInCorpus && (namesCreator || resource?.type !== "annotation"))
+    return href;
   // The query names a version, an annotation or a thread.
-  return document.url + href.slice(href.split(/[?#]/)[0].length);
+  return withQuery(document.url, search) + hash;
+}
+
+function withQuery(address: string, query: string): string {
+  if (!query) return address;
+  return `${address}${address.includes("?") ? "&" : "?"}${query}`;
 }
 
 function documentAddress(document: AddressPart, corpus?: AddressPart): string {
   return corpus
-    ? `/d/${corpus.creator.slug}/${corpus.slug}/${document.slug}`
+    ? `/d/${corpus.creator.slug}/${corpus.slug}/${document.slug}` +
+        buildQueryParams({ documentCreator: document.creator.slug })
     : `/d/${document.creator.slug}/${document.slug}`;
 }
 

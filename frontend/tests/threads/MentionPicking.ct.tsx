@@ -44,10 +44,10 @@ test.describe("Mentioning a document in a reply", () => {
       corpus: createMockThread().chatWithCorpus as CorpusType,
       picked: lease,
       entry: 'in "Acme v. Beta" by @associate',
-      href: "/d/partner/acme-v-beta/lease",
+      href: "/d/partner/acme-v-beta/lease?by=associate",
     },
     {
-      where: "unless the address would open another document there",
+      where: "unless the server names no corpus for the link",
       corpus: createMockThread().chatWithCorpus as CorpusType,
       picked: { ...lease, linkCorpus: null },
       entry: "by @associate",

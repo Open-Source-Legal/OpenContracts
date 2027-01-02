@@ -141,6 +141,7 @@ test.describe("DocumentReferencesPanel", () => {
           id: "current-law",
           title: "DGCL § 145",
           slug: "dgcl-145-3",
+          creator: { id: "editor", slug: "editor" },
         },
         targetCorpus: { slug: "dgcl", creator: { slug: "owner" } },
       },
@@ -158,7 +159,7 @@ test.describe("DocumentReferencesPanel", () => {
     );
     await expect(
       page.getByRole("link", { name: "current v3" })
-    ).toHaveAttribute("href", "/d/owner/dgcl/dgcl-145-3");
+    ).toHaveAttribute("href", "/d/owner/dgcl/dgcl-145-3?by=editor");
   });
 
   test("routes an external cited version through the app's URL safety gate", async ({

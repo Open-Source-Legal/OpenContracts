@@ -8,6 +8,12 @@
 import type { EntityType, ParsedRoute } from "./types";
 
 /**
+ * Names the creator of a document in a corpus: /d/{user}/{corpus}/{document}?by={creator}
+ * Same as DOCUMENT_CREATOR_PARAM in the frontend's constants.ts
+ */
+const DOCUMENT_CREATOR_PARAM = "by";
+
+/**
  * Route pattern definitions
  * Order matters - more specific patterns should be checked first
  */
@@ -73,6 +79,7 @@ const ROUTE_PATTERNS: Array<{
  * Parse a URL pathname to extract deep-link route information
  *
  * @param pathname - The URL pathname (e.g., "/c/john/legal-contracts")
+ * @param searchParams - The URL query, which can name the creator of a document
  * @returns Parsed route information or null if not a recognized deep-link
  *
  * @example
@@ -83,7 +90,10 @@ const ROUTE_PATTERNS: Array<{
  * parseRoute('/d/john/legal-contracts/my-document')
  * // { type: 'document_in_corpus', userSlug: 'john', corpusSlug: 'legal-contracts', documentSlug: 'my-document' }
  */
-export function parseRoute(pathname: string): ParsedRoute | null {
+export function parseRoute(
+  pathname: string,
+  searchParams?: URLSearchParams
+): ParsedRoute | null {
   // Normalize pathname: remove trailing slash, handle encoded characters
   let normalizedPath: string;
   try {
@@ -97,11 +107,16 @@ export function parseRoute(pathname: string): ParsedRoute | null {
   for (const { pattern, type, extract } of ROUTE_PATTERNS) {
     const match = normalizedPath.match(pattern);
     if (match) {
-      return {
+      const route = {
         type,
         userSlug: "", // Will be overwritten by extract
         ...extract(match),
       } as ParsedRoute;
+      const creator = searchParams?.get(DOCUMENT_CREATOR_PARAM);
+      if (type === "document_in_corpus" && creator) {
+        route.documentCreatorSlug = creator;
+      }
+      return route;
     }
   }
 
@@ -138,8 +153,14 @@ export function buildCanonicalUrl(route: ParsedRoute, baseUrl: string): string {
     case "document":
       return `${base}/d/${route.userSlug}/${route.documentSlug}`;
 
-    case "document_in_corpus":
-      return `${base}/d/${route.userSlug}/${route.corpusSlug}/${route.documentSlug}`;
+    case "document_in_corpus": {
+      const url = `${base}/d/${route.userSlug}/${route.corpusSlug}/${route.documentSlug}`;
+      return route.documentCreatorSlug
+        ? `${url}?${new URLSearchParams({
+            [DOCUMENT_CREATOR_PARAM]: route.documentCreatorSlug,
+          })}`
+        : url;
+    }
 
     case "extract":
       return `${base}/e/${route.userSlug}/${route.extractId}`;

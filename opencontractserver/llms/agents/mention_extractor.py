@@ -14,8 +14,10 @@ import re
 import sys
 from dataclasses import dataclass
 from typing import Literal
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import urlparse
 
+from opencontractserver.constants.links import DOCUMENT_CREATOR_PARAM
+from opencontractserver.utils.frontend_paths import query_values
 from opencontractserver.utils.ids import primary_key
 
 # Runtime guard: ``_LEGACY_CORPUS_RE`` below uses a possessive quantifier
@@ -64,6 +66,8 @@ class ExtractedMention:
     # The creator in the URL of a corpus or document: of the corpus, if the URL
     # names one. A slug is unique per creator only. Text patterns leave it out.
     owner_slug: str | None = None
+    # The creator of a document in a corpus, if the URL names them (``?by=``).
+    creator_slug: str | None = None
     url: str = ""
     label: str = ""
 
@@ -72,6 +76,7 @@ def _classify_url(url: str, label: str) -> ExtractedMention | None:
     """Map a path URL to an ExtractedMention. Returns None if not a known shape."""
     parsed = urlparse(url)
     path = parsed.path
+    query = query_values(parsed.query)
     parts = [p for p in path.strip("/").split("/") if p]
 
     # /users/{slug}
@@ -107,16 +112,10 @@ def _classify_url(url: str, label: str) -> ExtractedMention | None:
         )
 
     # /d/.../doc?ann=... (annotation)
-    if parts and parts[0] == "d" and parsed.query:
-        query = parse_qs(parsed.query)
-        ann_values = query.get("ann") or []
-        ann_raw = ann_values[0] if ann_values else ""
-        if ann_raw:
-            ann_id = primary_key(ann_raw)
-            if ann_id is not None:
-                return ExtractedMention(
-                    type="annotation", id=ann_id, url=url, label=label
-                )
+    if parts and parts[0] == "d" and query.get("ann"):
+        ann_id = primary_key(query["ann"])
+        if ann_id is not None:
+            return ExtractedMention(type="annotation", id=ann_id, url=url, label=label)
 
     # /d/{creator-slug}/{doc-slug}  (standalone doc)
     if len(parts) == 3 and parts[0] == "d":
@@ -124,13 +123,14 @@ def _classify_url(url: str, label: str) -> ExtractedMention | None:
             type="document", slug=parts[2], owner_slug=parts[1], url=url, label=label
         )
 
-    # /d/{creator-slug}/{corpus-slug}/{doc-slug}  (doc-in-corpus)
+    # /d/{creator-slug}/{corpus-slug}/{doc-slug}[?by={doc-creator}]  (doc-in-corpus)
     if len(parts) == 4 and parts[0] == "d":
         return ExtractedMention(
             type="document",
             slug=parts[3],
             corpus_slug=parts[2],
             owner_slug=parts[1],
+            creator_slug=query.get(DOCUMENT_CREATOR_PARAM) or None,
             url=url,
             label=label,
         )

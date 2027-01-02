@@ -28,6 +28,8 @@ import re
 from typing import TYPE_CHECKING
 
 from opencontractserver.annotations.models import Annotation
+from opencontractserver.constants.links import DOCUMENT_CREATOR_PARAM
+from opencontractserver.utils.frontend_paths import with_query
 
 if TYPE_CHECKING:
     from opencontractserver.corpuses.models import Corpus
@@ -44,8 +46,13 @@ _ANNOTATION_PREFIX = f"{OC_IMPORT_SCHEME}://annotation/"
 _LINK_PATTERN = re.compile(r"(\[[^\]]+\])\(([^)]+)\)")
 
 
-def _doc_url(user_slug: str, corpus_slug: str, doc_slug: str) -> str:
-    return f"/d/{user_slug}/{corpus_slug}/{doc_slug}"
+def _doc_url(
+    user_slug: str, corpus_slug: str, doc: Document | None, ann: int | None = None
+) -> str:
+    """Not ``document_in_corpus_path``: a link that lacks a slug is written anyway."""
+    path = f"/d/{user_slug}/{corpus_slug}/{(doc and doc.slug) or ''}"
+    creator_slug = doc.creator.slug if doc else None
+    return with_query(path, **{DOCUMENT_CREATOR_PARAM: creator_slug, "ann": ann})
 
 
 def rewrite_oc_import_links(
@@ -108,14 +115,13 @@ def rewrite_oc_import_links(
     }
 
     # Pre-fetch every annotation that any reference might resolve to so we
-    # don't issue one query per regex match inside ``_replace``.  Only
-    # ``document.slug`` is read off the joined row, so a single ``document``
-    # join is sufficient.
+    # don't issue one query per regex match inside ``_replace``.  Only the slugs
+    # of the document and its creator are read off the joined row.
     referenced_pks = set(annot_str_map.values())
     annot_pk_to_obj: dict[int, Annotation] = (
         {
             a.pk: a
-            for a in Annotation.objects.select_related("document").filter(
+            for a in Annotation.objects.select_related("document__creator").filter(
                 pk__in=referenced_pks
             )
         }
@@ -167,7 +173,7 @@ def rewrite_oc_import_links(
                 )
                 return match.group(0)
             stats["documents_resolved"] += 1
-            return f"{label}({_doc_url(user_slug, corpus_slug, doc.slug or '')})"
+            return f"{label}({_doc_url(user_slug, corpus_slug, doc)})"
 
         if url.startswith(_ANNOTATION_PREFIX):
             old_id = url[len(_ANNOTATION_PREFIX) :].strip()
@@ -199,10 +205,7 @@ def rewrite_oc_import_links(
                     getattr(doc, "pk", None),
                 )
             stats["annotations_resolved"] += 1
-            return (
-                f"{label}({_doc_url(user_slug, corpus_slug, doc_slug)}"
-                f"?ann={new_pk})"
-            )
+            return f"{label}({_doc_url(user_slug, corpus_slug, doc, ann=new_pk)})"
 
         return match.group(0)
 

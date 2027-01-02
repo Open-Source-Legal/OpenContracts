@@ -2,7 +2,10 @@
 
 from opencontractserver.constants.truncation import MAX_LINK_TITLE_LENGTH
 from opencontractserver.shared.services.base import BaseService
-from opencontractserver.utils.frontend_paths import document_in_corpus_path
+from opencontractserver.utils.frontend_paths import (
+    document_in_corpus_path,
+    with_query,
+)
 from opencontractserver.utils.text import truncate
 
 from ._helpers import _db_sync_to_async, get_user_or_none
@@ -40,12 +43,17 @@ def _corpus_url(corpus) -> str:
 
 
 def _document_url(document, corpus) -> str:
-    """The address in the selected readable corpus, or the standalone address."""
+    """The address in the selected readable corpus, or the standalone address.
+
+    It names the creator of the document also in a corpus. The link can end up in a
+    note or a message, where it has to open the same document for everyone.
+    """
     slug = _require_slug(document, "Document")
     in_corpus = corpus and document_in_corpus_path(
         corpus_creator_slug=corpus.creator.slug,
         corpus_slug=corpus.slug,
         document_slug=slug,
+        document_creator_slug=document.creator.slug,
     )
     return in_corpus or f"/d/{_require_creator_slug(document, 'Document')}/{slug}"
 
@@ -72,9 +80,9 @@ def create_markdown_link(
         A markdown-formatted link string: [Entity Title](URL)
 
         Examples:
-            - Annotation: [Annotation 123](/d/john/my-corpus/my-doc?ann=123)
+            - Annotation: [Annotation 123](/d/john/my-corpus/my-doc?by=jane&ann=123)
             - Corpus: [Legal Contracts](/c/john-doe/legal-contracts)
-            - Document: [Contract.pdf](/d/john-doe/my-corpus/contract-pdf)
+            - Document: [Contract.pdf](/d/john-doe/my-corpus/contract-pdf?by=jane)
             - Conversation: [Discussion about X](/c/john/corpus/discussions/thread-123)
 
     Raises:
@@ -118,13 +126,17 @@ def create_markdown_link(
         # Annotation READ includes its own corpus. A different filing of the
         # document (or any filing for a standalone annotation) loses that scope.
         if entity.corpus_id is not None:
-            address = (entity.corpus_id, str(entity.document.slug))
+            address = (
+                entity.corpus_id,
+                str(entity.document.slug),
+                entity.document.creator.slug,
+            )
             opened = DocumentAddressService.opened_by(user, [address])
             if opened.get(address) != entity.document:
                 raise ValueError(
                     f"Annotation {entity_id} cannot be linked in its corpus."
                 )
-        url = f"{_document_url(entity.document, entity.corpus)}?ann={entity_id}"
+        url = with_query(_document_url(entity.document, entity.corpus), ann=entity_id)
     elif entity_type == "corpus":
         title = entity.title or f"Corpus {entity_id}"
         url = _corpus_url(entity)

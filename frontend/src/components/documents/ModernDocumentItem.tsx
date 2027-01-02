@@ -326,7 +326,7 @@ export const ModernDocumentItem: React.FC<ModernDocumentItemProps> = ({
       item as any,
       currentCorpus as any,
       navigate,
-      window.location.pathname
+      window.location.pathname + window.location.search
     );
     onClick?.(item);
   };

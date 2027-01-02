@@ -14,6 +14,7 @@ interface CorpusVersion {
   versionNumber: number;
   documentId: string;
   documentSlug: string | null;
+  documentCreatorSlug?: string | null;
   created: string;
   /** Whether this is the latest (most recent) version in the corpus. */
   isCurrent: boolean;

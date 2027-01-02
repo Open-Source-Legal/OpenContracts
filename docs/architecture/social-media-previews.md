@@ -92,7 +92,7 @@ Deploy a Cloudflare Worker at the edge that:
 | `/c/{userSlug}/{corpusSlug}` | Corpus | `/c/john/legal-contracts` |
 | `/c/{userSlug}/{corpusSlug}/discussions/{threadId}` | Thread | `/c/john/legal-contracts/discussions/Q29udmVyc2F0aW9uVHlwZToxMjM=` |
 | `/d/{userSlug}/{documentSlug}` | Document (standalone) | `/d/jane/my-document` |
-| `/d/{userSlug}/{corpusSlug}/{documentSlug}` | Document (in corpus) | `/d/john/legal-contracts/2024-deal` |
+| `/d/{userSlug}/{corpusSlug}/{documentSlug}` | Document (in corpus) | `/d/john/legal-contracts/2024-deal`, `/d/john/legal-contracts/2024-deal?by=jane` |
 | `/e/{userSlug}/{extractId}` | Extract | `/e/john/RXh0cmFjdFR5cGU6MTIz` |
 
 ### Social Media Crawlers Detected

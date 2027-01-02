@@ -76,7 +76,9 @@ class ReferenceVersioningTests(TestCase):
         ref = CorpusReference.objects.get(corpus=self.corpus, canonical_key="dgcl:145")
         original_url = ref.source_annotation.link_url
         assert original_url is not None
-        self.assertTrue(original_url.endswith("?v=1"), original_url)
+        self.assertTrue(
+            original_url.endswith(f"?by={self.user.slug}&v=1"), original_url
+        )
 
         law_v2 = self.import_text(
             self.authorities,
@@ -213,10 +215,11 @@ class ReferenceVersioningTests(TestCase):
         )
         EnrichmentService().apply(corpus_id=self.corpus.pk, creator_id=self.user.pk)
         ref = CorpusReference.objects.get(corpus=self.corpus)
-        original_url = ref.source_annotation.link_url
-        assert original_url is not None
+        link_url = ref.source_annotation.link_url
+        assert link_url is not None
+        unversioned = link_url.split("?")[0]
         Annotation.objects.filter(pk=ref.source_annotation_id).update(
-            link_url=original_url.split("?")[0]
+            link_url=unversioned
         )
         self.import_text(
             self.authorities,
@@ -231,7 +234,8 @@ class ReferenceVersioningTests(TestCase):
             apps, SimpleNamespace(connection=connection)
         )
         ref.source_annotation.refresh_from_db()
-        self.assertEqual(ref.source_annotation.link_url, original_url)
+        # The next enrichment adds the creator of the document.
+        self.assertEqual(ref.source_annotation.link_url, f"{unversioned}?v=1")
 
     def test_current_target_does_not_leak_a_private_new_version(self):
         for corpus in (self.corpus, self.authorities):

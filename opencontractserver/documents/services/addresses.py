@@ -1,6 +1,7 @@
 """Documents by the slugs in their URL."""
 
-from collections.abc import Iterable
+from collections import defaultdict
+from collections.abc import Iterable, Sequence
 from typing import Any, Optional
 
 from django.db.models import Exists, OuterRef, Q, QuerySet
@@ -12,6 +13,11 @@ from opencontractserver.shared.services.authorization.corpuses import (
     covered_paths,
     readable_paths,
 )
+from opencontractserver.utils.frontend_paths import document_in_corpus_path
+
+# The ID of a corpus, the slug of a document in it, and the slug of the creator of
+# the document, where the link names them.
+AddressInCorpus = tuple[int, str, Optional[str]]
 
 
 class DocumentAddressService(BaseService):
@@ -25,16 +31,20 @@ class DocumentAddressService(BaseService):
         document_slug: str,
         corpus_slug: Optional[str] = None,
         version_number: Optional[int] = None,
+        creator_slug: Optional[str] = None,
     ) -> Optional[Document]:
         """The document at this address, if ``user`` may read it there.
 
         A slug is unique per creator only, so a document is never looked up by its
         slug alone. ``owner_slug`` names the creator of the document, or of the
         corpus if there is one: anyone who may write to a corpus can add documents
-        to it. If two of them share a slug there, the older one is meant.
+        to it. ``creator_slug`` names the creator of the document there. Without it,
+        a slug that several documents share means the oldest of them.
 
         ``version_number`` can name an earlier version, which takes READ on that
-        version itself. The slug may belong to any version of the document.
+        version itself. The slug may belong to any version of the document, and
+        ``creator_slug`` then names the creator of the same version. Both together are
+        unique, so they never mean another document.
         For versioned links an independently readable tree takes priority over
         one opened only by corpus membership.
         """
@@ -51,11 +61,16 @@ class DocumentAddressService(BaseService):
         if corpus is None:
             cls.not_found(user, Corpus.objects.filter(meant))
             return None
-        document = cls._opened_in(user, corpus, document_slug, version_number)
+        creator_slug = creator_slug or None
+        document = cls._opened_in(
+            user, corpus, document_slug, version_number, creator_slug
+        )
         if document is None:
             filed = DocumentPath.objects.filter(
                 corpus=corpus, is_deleted=False, document__slug=document_slug
             )
+            if creator_slug:
+                filed = filed.filter(document__creator__slug=creator_slug)
             if version_number is not None:
                 trees = filed.values("document__version_tree_id")
                 filed = DocumentPath.objects.filter(
@@ -78,56 +93,102 @@ class DocumentAddressService(BaseService):
         corpus: Corpus,
         document_slug: str,
         version_number: Optional[int],
+        creator_slug: Optional[str],
     ) -> Optional[Document]:
         if version_number is None:
-            address = (corpus.pk, document_slug)
+            address = (corpus.pk, document_slug, creator_slug)
             return cls.opened_by(user, [address]).get(address)
 
-        paths = readable_paths(user, corpus.pk, own=True)
-        paths = paths.filter(is_deleted=False).select_related("document")
+        paths = cls._versions_in(user, corpus.pk)
         independent = cls.filter_visible(Document, user).filter(
             pk=OuterRef("document_id")
         )
-        named = (
-            paths.filter(document__slug=document_slug)
+        named = paths.filter(document__slug=document_slug)
+        if creator_slug:
+            named = named.filter(document__creator__slug=creator_slug)
+        row = (
+            named.select_related("document")
             .order_by(Exists(independent).desc(), "document_id")
             .first()
         )
         version = (
-            named
+            row
             and paths.filter(
-                document__version_tree_id=named.document.version_tree_id,
+                document__version_tree_id=row.document.version_tree_id,
                 version_number=version_number,
-            ).first()
+            )
+            .select_related("document")
+            .first()
         )
         return version.document if version else None
 
+    @staticmethod
+    def _versions_in(user: Any, corpus_ids: Any) -> QuerySet[DocumentPath]:
+        """Where documents are and were, as far as ``user`` can read those versions."""
+        return readable_paths(user, corpus_ids, own=True).filter(is_deleted=False)
+
     @classmethod
     def opened_by(
-        cls, user: Any, addresses: Iterable[tuple[int, str]]
-    ) -> dict[tuple[int, str], Document]:
-        """What each ``(corpus ID, slug)`` opens. ``user`` must have READ on the corpus."""
-        corpus_ids, slugs = map(set, zip(*addresses, strict=True))
-        rows = covered_paths(user, corpus_ids).filter(document__slug__in=slugs)
+        cls, user: Any, addresses: Iterable[AddressInCorpus]
+    ) -> dict[AddressInCorpus, Document]:
+        """What each address opens. ``user`` must have READ on the corpus."""
+        addresses = set(addresses)
+        if not addresses:
+            return {}
+        corpus_ids, slugs, _ = map(set, zip(*addresses, strict=True))
+        rows = (
+            covered_paths(user, corpus_ids)
+            .filter(document__slug__in=slugs)
+            .select_related("document__creator")
+            .order_by("-document_id")
+        )
+        # The oldest comes last, and stays.
+        opened: dict[AddressInCorpus, Document] = {}
+        for row in rows:
+            slug = str(row.document.slug)
+            opened[row.corpus_id, slug, None] = row.document
+            opened[row.corpus_id, slug, row.document.creator.slug] = row.document
+        return {address: opened[address] for address in addresses if address in opened}
+
+    @classmethod
+    def paths_in(
+        cls, user: Any, filed: Sequence[tuple[Corpus, Document]]
+    ) -> dict[tuple[int, int], Optional[str]]:
+        """By corpus and document ID, the link that opens the document there.
+
+        It names the creator of the document only where ``user`` can read another one
+        with the slug, now or in an earlier version: a link can ask for a version too,
+        and then the oldest document is not the one that the slug alone means. For a
+        link that others follow too, always name the creator, because they can read
+        other documents. Corpuses and documents come with their creators.
+        """
+        trees = defaultdict(set)
+        for corpus_id, slug, tree in (
+            cls._versions_in(user, {corpus.pk for corpus, _ in filed})
+            .filter(document__slug__in={document.slug for _, document in filed})
+            .values_list("corpus_id", "document__slug", "document__version_tree_id")
+            if filed
+            else ()
+        ):
+            trees[corpus_id, slug].add(tree)
         return {
-            (row.corpus_id, str(row.document.slug)): row.document
-            for row in rows.select_related("document").order_by("-document_id")
+            (corpus.pk, document.pk): document_in_corpus_path(
+                corpus_creator_slug=corpus.creator.slug,
+                corpus_slug=corpus.slug,
+                document_slug=document.slug,
+                document_creator_slug=(
+                    document.creator.slug
+                    if len(trees[corpus.pk, document.slug]) > 1
+                    else None
+                ),
+            )
+            for corpus, document in filed
         }
 
     @classmethod
     def openable_in(cls, user: Any, corpus_id: int) -> QuerySet[DocumentPath]:
-        """Live paths of a corpus to the documents that some address opens.
-
-        Where the slug of a document means an older one, it takes READ on itself.
-        """
-        paths = readable_paths(user, corpus_id)
-        older = paths.filter(
-            document__slug=OuterRef("document__slug"),
-            document_id__lt=OuterRef("document_id"),
-        )
-        return paths.filter(
-            ~Exists(older) | Q(document__in=cls.filter_visible(Document, user))
-        )
+        """Live paths of a corpus to the documents that ``user`` can open there."""
+        return readable_paths(user, corpus_id)
 
     @classmethod
     def corpuses_leading_to(
@@ -138,23 +199,16 @@ class DocumentAddressService(BaseService):
     ) -> dict[int, Corpus]:
         """By document ID, a corpus that ``user`` may read and that leads to it.
 
-        ``corpus_id`` asks about that corpus only. Left out are documents whose slug
-        means another document in the corpus.
+        ``corpus_id`` asks about that corpus only. A link there has to name the creator
+        of the document, because others in the corpus can share its slug.
         """
-        slugs = {document.pk: str(document.slug) for document in documents}
-        rows = DocumentPath.objects.live(
-            document_id__in=slugs, corpus__in=cls.filter_visible(Corpus, user)
+        rows = (
+            readable_paths(user)
+            if corpus_id is None
+            else readable_paths(user, corpus_id)
         )
-        if corpus_id is not None:
-            rows = rows.filter(corpus_id=corpus_id)
+        rows = rows.filter(document_id__in={document.pk for document in documents})
         found: dict[int, Corpus] = {}
         for row in rows.select_related("corpus__creator").order_by("pk"):
             found.setdefault(row.document_id, row.corpus)
-        if not found:
-            return {}
-        there = cls.opened_by(user, [(c.pk, slugs[pk]) for pk, c in found.items()])
-        return {
-            pk: corpus
-            for pk, corpus in found.items()
-            if (document := there.get((corpus.pk, slugs[pk]))) and document.pk == pk
-        }
+        return found

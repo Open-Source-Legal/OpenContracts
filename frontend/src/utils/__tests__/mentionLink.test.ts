@@ -72,11 +72,11 @@ describe("buildMentionLink", () => {
   );
 
   it.each([
-    ["document", "Lease", "/d/partner/acme-v-beta/lease"],
+    ["document", "Lease", "/d/partner/acme-v-beta/lease?by=associate"],
     [
       "annotation",
       '"Rent is due" (Clause)',
-      "/d/partner/acme-v-beta/lease?ann=ann-1&structural=true",
+      "/d/partner/acme-v-beta/lease?by=associate&ann=ann-1&structural=true",
     ],
     ["agent", "@agent:helper", "/c/corpus-acme/acme-v-beta/agents/helper"],
   ] as const)(
@@ -192,6 +192,48 @@ describe("the way a mention leads", () => {
     for (const rest of ["?v=2", "?thread=5&message=9", "?ann=1,2", "#page-3"]) {
       const href = `/d/associate/lease${rest}`;
       expect(follow(href, [{ ...document, link: href }])).toBe(inCorpus + rest);
+    }
+  });
+
+  const named = `${inCorpus}?by=associate`;
+
+  it("names the creator of the document where the server does", () => {
+    for (const [rest, leadsTo] of [
+      ["", named],
+      ["?v=2#page-3", `${named}&v=2#page-3`],
+    ]) {
+      const href = `/d/associate/lease${rest}`;
+      expect(follow(href, [{ ...document, url: named, link: href }])).toBe(
+        leadsTo
+      );
+    }
+  });
+
+  it("follows a link into a corpus as it is written", () => {
+    // The server tells about the current version. For an earlier one, the slug and
+    // the creator can name another document.
+    for (const href of [
+      inCorpus,
+      `${inCorpus}?v=1`,
+      `${inCorpus}?by=client`,
+      `${inCorpus}?by=client&v=1#page-3`,
+    ]) {
+      expect(follow(href, [{ ...document, url: named, link: href }])).toBe(
+        href
+      );
+    }
+  });
+
+  it("leads to the document of an annotation", () => {
+    const told: MentionedResourceType = {
+      ...annotation,
+      document: { id: "1", slug: "lease", title: "Lease", url: named },
+    };
+    for (const [href, leadsTo] of [
+      [`${inCorpus}?ann=7`, `${named}&ann=7`],
+      [`${inCorpus}?by=client&v=1&ann=7`, `${inCorpus}?by=client&v=1&ann=7`],
+    ]) {
+      expect(follow(href, [{ ...told, link: href }])).toBe(leadsTo);
     }
   });
 

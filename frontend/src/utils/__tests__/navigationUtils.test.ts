@@ -213,8 +213,28 @@ describe("getDocumentUrl()", () => {
   describe("with corpus context", () => {
     it("should generate document in corpus URL", () => {
       expect(getDocumentUrl(mockDocument, mockCorpus)).toBe(
-        "/d/john/my-corpus/my-document"
+        "/d/john/my-corpus/my-document?by=john"
       );
+    });
+
+    it("names whose document it is, because others can have the same slug", () => {
+      const janes = {
+        ...mockDocument,
+        id: "doc-2",
+        creator: { id: "user-2", slug: "jane" },
+      } as DocumentType;
+      expect(getDocumentUrl(janes, mockCorpus)).toBe(
+        "/d/john/my-corpus/my-document?by=jane"
+      );
+      expect(getDocumentUrl(janes, mockCorpus, { version: 2 })).toBe(
+        "/d/john/my-corpus/my-document?by=jane&v=2"
+      );
+    });
+
+    it("leaves the creator out on request", () => {
+      expect(
+        getDocumentUrl(mockDocument, mockCorpus, { documentCreator: null })
+      ).toBe("/d/john/my-corpus/my-document");
     });
 
     it("should fallback to standalone when corpus slug missing", () => {
@@ -354,7 +374,25 @@ describe("navigateToDocument()", () => {
   it("should navigate to document in corpus", () => {
     const mockNavigate = vi.fn();
     navigateToDocument(mockDocument, mockCorpus, mockNavigate);
-    expect(mockNavigate).toHaveBeenCalledWith("/d/john/my-corpus/my-document");
+    expect(mockNavigate).toHaveBeenCalledWith(
+      "/d/john/my-corpus/my-document?by=john"
+    );
+  });
+
+  it("leaves a document for another one at the same path", () => {
+    const janes = {
+      ...mockDocument,
+      id: "doc-2",
+      creator: { id: "user-2", slug: "jane" },
+    } as DocumentType;
+    const mockNavigate = vi.fn();
+    const here = "/d/john/my-corpus/my-document?by=john&ann=1";
+    navigateToDocument(mockDocument, mockCorpus, mockNavigate, here);
+    expect(mockNavigate).not.toHaveBeenCalled();
+    navigateToDocument(janes, mockCorpus, mockNavigate, here);
+    expect(mockNavigate).toHaveBeenCalledWith(
+      "/d/john/my-corpus/my-document?by=jane"
+    );
   });
 
   it("should append query params", () => {
@@ -1128,6 +1166,29 @@ describe("getDocumentVersionUrl()", () => {
         { documentSlug: "contract-v3", versionNumber: 3, isCurrent: true }
       )
     ).toBe("/d/alice/filings/contract-v3?tab=notes");
+  });
+
+  it("names the creator of the version, who can be another one", () => {
+    const here = {
+      pathname: "/d/alice/filings/contract-v2",
+      search: "?by=alice&tab=notes",
+    };
+    const version = {
+      documentSlug: "contract-v1",
+      documentCreatorSlug: "bob",
+      versionNumber: 1,
+      isCurrent: false,
+    };
+    expect(getDocumentVersionUrl(here, version)).toBe(
+      "/d/alice/filings/contract-v1?by=bob&tab=notes&v=1"
+    );
+    // Without a corpus, the path names them already.
+    expect(
+      getDocumentVersionUrl(
+        { pathname: "/d/alice/contract-v2", search: "" },
+        version
+      )
+    ).toBe("/d/alice/contract-v1?v=1");
   });
 
   it("leaves a non-document pathname alone — the viewer is an overlay", () => {
