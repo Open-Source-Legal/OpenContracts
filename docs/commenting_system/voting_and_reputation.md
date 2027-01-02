@@ -27,87 +27,24 @@ The voting and reputation system enables community-driven content curation by al
 
 **Purpose**: Tracks individual votes on messages.
 
-**Location**: `opencontractserver/conversations/models.py:634-685`
-
-**Schema**:
-
-```python
-class MessageVote(BaseOCModel):
-    message = models.ForeignKey(
-        ChatMessage,
-        related_name="votes",
-        on_delete=models.CASCADE
-    )
-    vote_type = models.CharField(
-        max_length=10,
-        choices=VoteType.choices  # "upvote" or "downvote"
-    )
-    creator = models.ForeignKey(
-        User,
-        related_name="message_votes",
-        on_delete=models.CASCADE
-    )
-
-    class Meta:
-        unique_together = [("message", "creator")]
-        indexes = [
-            models.Index(fields=["message", "vote_type"]),
-            models.Index(fields=["creator"]),
-        ]
-```
+**Location**: `opencontractserver/conversations/models.py::MessageVote`
 
 **Key Features**:
 
 1. **Unique Constraint**: `(message, creator)` ensures one vote per user per message
-2. **Indexed for Performance**: Fast lookups for vote counts and user vote history
-3. **Cascade Delete**: Votes deleted when message or user is deleted
+2. **Cascade Delete**: Votes deleted when message or user is deleted
 
 ### UserReputation
 
 **Purpose**: Caches reputation scores for fast access.
 
-**Location**: `opencontractserver/conversations/models.py:703-777`
-
-**Schema**:
-
-```python
-class UserReputation(BaseOCModel):
-    user = models.ForeignKey(
-        User,
-        related_name="reputation_scores",
-        on_delete=models.CASCADE
-    )
-    corpus = models.ForeignKey(
-        Corpus,
-        null=True,
-        blank=True,
-        related_name="user_reputations",
-        on_delete=models.CASCADE
-    )
-
-    # Computed scores
-    reputation_score = models.IntegerField(default=0)
-    total_upvotes_received = models.IntegerField(default=0)
-    total_downvotes_received = models.IntegerField(default=0)
-
-    # Calculation tracking
-    last_calculated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        unique_together = [("user", "corpus")]
-        indexes = [
-            models.Index(fields=["user"]),
-            models.Index(fields=["corpus"]),
-            models.Index(fields=["reputation_score"]),
-        ]
-```
+**Location**: `opencontractserver/conversations/models.py::UserReputation`
 
 **Key Features**:
 
 1. **Global vs Corpus**: `corpus=NULL` for global reputation
-2. **Denormalized**: Stores computed values for performance
+2. **Denormalized**: Stores the score and the totals of upvotes and downvotes for performance
 3. **Unique Constraint**: One reputation record per user per corpus
-4. **Indexed**: Fast sorting and filtering by reputation score
 
 ## Voting Workflow
 
@@ -132,72 +69,13 @@ mutation {
 }
 ```
 
-**Implementation** (`config/graphql/voting_mutations.py:27-122`):
-
-```python
-@staticmethod
-@graphql_ratelimit(rate=RateLimits.VOTE)
-def mutate(root, info, message_id, vote_type):
-    user = info.context.user
-    message = ChatMessage.objects.get(id=message_id)
-
-    # Prevent self-voting
-    if message.creator == user:
-        return VoteMessageMutation(
-            ok=False,
-            message="Cannot vote on your own message"
-        )
-
-    # Create or update vote
-    vote, created = MessageVote.objects.update_or_create(
-        message=message,
-        creator=user,
-        defaults={"vote_type": vote_type}
-    )
-
-    # Vote counts updated automatically via signals
-    # Reputation updated automatically via signals
-
-    return VoteMessageMutation(
-        ok=True,
-        message="Vote recorded",
-        obj=message
-    )
-```
+**Implementation**: `opencontractserver/conversations/services/votes.py::DiscussionVoteService.vote_on_message`
 
 ### 2. Vote Count Update (Automatic)
 
 **Triggered by**: Django signal on MessageVote save/delete
 
-**Signal Handler** (`opencontractserver/conversations/signals.py:18-24`):
-
-```python
-@receiver(post_save, sender=MessageVote)
-def update_vote_counts_on_save(sender, instance, created, **kwargs):
-    """Recalculate message vote counts when vote is created/updated"""
-    recalculate_message_vote_counts(instance.message)
-
-@receiver(post_delete, sender=MessageVote)
-def update_vote_counts_on_delete(sender, instance, **kwargs):
-    """Recalculate message vote counts when vote is deleted"""
-    recalculate_message_vote_counts(instance.message)
-```
-
-**Recalculation Logic** (`signals.py:27-50`):
-
-```python
-def recalculate_message_vote_counts(message):
-    """Recalculate vote counts from scratch to avoid drift"""
-
-    vote_counts = message.votes.aggregate(
-        upvotes=Count("id", filter=Q(vote_type=VoteType.UPVOTE)),
-        downvotes=Count("id", filter=Q(vote_type=VoteType.DOWNVOTE)),
-    )
-
-    message.upvote_count = vote_counts["upvotes"] or 0
-    message.downvote_count = vote_counts["downvotes"] or 0
-    message.save(update_fields=["upvote_count", "downvote_count"])
-```
+**Signal Handlers**: `opencontractserver/conversations/signals.py::update_vote_counts_on_save` and `opencontractserver/conversations/signals.py::update_vote_counts_on_delete`. Both call `opencontractserver/conversations/signals.py::recalculate_message_vote_counts`, which counts the votes again and saves `upvote_count` and `downvote_count`.
 
 **Why Recalculate from Scratch?**
 
@@ -210,69 +88,7 @@ def recalculate_message_vote_counts(message):
 
 **Triggered by**: Django signal on MessageVote save/delete
 
-**Signal Handler** (`signals.py:53-67`):
-
-```python
-@receiver(post_save, sender=MessageVote)
-@receiver(post_delete, sender=MessageVote)
-def update_reputation_on_vote_change(sender, instance, **kwargs):
-    """Update reputation when votes change"""
-    message_author = instance.message.creator
-
-    # Update global reputation
-    update_user_reputation(message_author, corpus=None)
-
-    # Update corpus-specific reputation if applicable
-    conversation = instance.message.conversation
-    if conversation.chat_with_corpus:
-        update_user_reputation(
-            message_author,
-            corpus=conversation.chat_with_corpus
-        )
-```
-
-**Reputation Calculation** (`signals.py:86-132`):
-
-```python
-def update_user_reputation(user, corpus=None):
-    """Calculate and update user reputation"""
-
-    # Get all messages by user in scope
-    messages_query = ChatMessage.objects.filter(creator=user)
-
-    if corpus:
-        # Corpus-specific: only messages in this corpus
-        messages_query = messages_query.filter(
-            conversation__chat_with_corpus=corpus
-        )
-
-    # Aggregate vote counts across all user's messages
-    vote_stats = messages_query.aggregate(
-        total_upvotes=Count(
-            "votes",
-            filter=Q(votes__vote_type=VoteType.UPVOTE)
-        ),
-        total_downvotes=Count(
-            "votes",
-            filter=Q(votes__vote_type=VoteType.DOWNVOTE)
-        ),
-    )
-
-    total_upvotes = vote_stats["total_upvotes"] or 0
-    total_downvotes = vote_stats["total_downvotes"] or 0
-    reputation_score = total_upvotes - total_downvotes
-
-    # Create or update reputation record
-    UserReputation.objects.update_or_create(
-        user=user,
-        corpus=corpus,
-        defaults={
-            "reputation_score": reputation_score,
-            "total_upvotes_received": total_upvotes,
-            "total_downvotes_received": total_downvotes,
-        },
-    )
-```
+**Signal Handlers**: `opencontractserver/conversations/signals.py::update_reputation_on_vote_change` and `opencontractserver/conversations/signals.py::update_reputation_on_vote_delete`. Both call `opencontractserver/conversations/signals.py::update_user_reputation`, which adds up the votes on all messages of the author and saves the `UserReputation`.
 
 **Dual Reputation Tracking**:
 
@@ -295,15 +111,7 @@ Example:
 
 **Rule**: Users cannot vote on their own messages.
 
-**Implementation** (`voting_mutations.py:72-76`):
-
-```python
-if message.creator == user:
-    return VoteMessageMutation(
-        ok=False,
-        message="Cannot vote on your own message"
-    )
-```
+**Implementation**: `DiscussionVoteService.vote_on_message` answers "You cannot vote on your own messages".
 
 **Rationale**: Prevents reputation manipulation.
 
@@ -311,15 +119,7 @@ if message.creator == user:
 
 **Rule**: Users can change their vote from upvote to downvote (or vice versa).
 
-**Implementation**:
-
-```python
-vote, created = MessageVote.objects.update_or_create(
-    message=message,
-    creator=user,
-    defaults={"vote_type": vote_type}
-)
-```
+**Implementation**: `opencontractserver/conversations/services/votes.py::DiscussionVoteService._cast`
 
 **Behavior**:
 - First vote on message X: Creates new MessageVote
@@ -357,30 +157,7 @@ mutation {
 }
 ```
 
-**Implementation** (`voting_mutations.py:125-187`):
-
-```python
-@staticmethod
-@graphql_ratelimit(rate=RateLimits.VOTE)
-def mutate(root, info, message_id):
-    user = info.context.user
-    message = ChatMessage.objects.get(id=message_id)
-
-    try:
-        vote = MessageVote.objects.get(message=message, creator=user)
-        vote.delete()  # Triggers signal to update counts
-
-        return RemoveVoteMutation(
-            ok=True,
-            message="Vote removed",
-            obj=message
-        )
-    except MessageVote.DoesNotExist:
-        return RemoveVoteMutation(
-            ok=False,
-            message="No vote to remove"
-        )
-```
+**Implementation**: `opencontractserver/conversations/services/votes.py::DiscussionVoteService.take_back_from_message`. Without a vote to remove it is a no-op, but returns success.
 
 ### 4. Rate Limiting
 
@@ -388,72 +165,21 @@ def mutate(root, info, message_id):
 
 **Rationale**: Prevents vote brigading and manipulation.
 
-**Implementation**: Applied via `@graphql_ratelimit(rate=RateLimits.VOTE)` decorator.
+**Implementation**: `config/ratelimit/decorators.py::graphql_ratelimit`, on each mutation in `config/graphql/voting_mutations.py`.
 
 ## Reputation Display
 
 ### Query User Reputation
 
-**GraphQL Query**:
-
-```graphql
-query GetUserReputation($userId: ID!, $corpusId: ID) {
-  userReputation(userId: $userId, corpusId: $corpusId) {
-    reputationScore
-    totalUpvotesReceived
-    totalDownvotesReceived
-    lastCalculatedAt
-  }
-}
-```
-
-**Global Reputation** (across all corpuses):
-
-```graphql
-query {
-  userReputation(userId: "VXNlclR5cGU6NQ==") {
-    reputationScore
-  }
-}
-```
-
-**Corpus-Specific Reputation**:
-
-```graphql
-query {
-  userReputation(
-    userId: "VXNlclR5cGU6NQ=="
-    corpusId: "Q29ycHVzVHlwZTox"
-  ) {
-    reputationScore
-  }
-}
-```
+`UserType` has `reputationGlobal` and `reputationForCorpus(corpusId:)`, see the [example](./graphql_api.md#user-reputation). The API gives the score, but not the totals of upvotes and downvotes.
 
 ### Leaderboards
 
-**Query Top Contributors** (planned, not yet implemented):
+`corpusLeaderboard(corpusId:, limit:)` and `globalLeaderboard(limit:)` return the users with the highest scores, 10 without a `limit`. See the [examples](./graphql_api.md#leaderboard-queries). [`leaderboard`](./LEADERBOARD_IMPLEMENTATION.md) ranks by other metrics too, and by period.
 
-```graphql
-query {
-  topContributors(corpusId: "Q29ycHVzVHlwZTox", limit: 10) {
-    user {
-      id
-      username
-    }
-    reputationScore
-    totalUpvotesReceived
-  }
-}
-```
+**Implementation**: `config/graphql/social_queries.py::q_corpus_leaderboard` and `config/graphql/social_queries.py::q_global_leaderboard`
 
-**Implementation** (would query UserReputation):
-
-```python
-def resolve_top_contributors(self, info, corpus_id=None, limit=10):
-    query = UserReputation.objects.filter(corpus_id=corpus_id)
-    return query.order_by("-reputation_score")[:limit]
-```
+Scores are shown with the profile of the user, and those for a corpus to whoever can read the corpus (`opencontractserver/shared/services/authorization/discovery.py::reputations`).
 
 ## Performance Optimizations
 
@@ -512,24 +238,7 @@ UserReputation.objects.get(user=user, corpus=None).reputation_score
 
 ### 3. Strategic Indexing
 
-**MessageVote Indexes**:
-
-```python
-indexes = [
-    models.Index(fields=["message", "vote_type"]),  # Count votes by type
-    models.Index(fields=["creator"]),               # User vote history
-]
-```
-
-**UserReputation Indexes**:
-
-```python
-indexes = [
-    models.Index(fields=["user"]),              # User lookup
-    models.Index(fields=["corpus"]),            # Corpus leaderboard
-    models.Index(fields=["reputation_score"]),  # Sorting by score
-]
-```
+`MessageVote` has an index on `(message, vote_type)` to count votes by type, and `UserReputation` one on `reputation_score` to sort by it. Foreign keys and unique constraints have theirs from Django.
 
 ### 4. Signal-Based Updates
 

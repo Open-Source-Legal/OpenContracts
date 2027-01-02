@@ -1,0 +1,4 @@
+- **The GraphQL examples in `docs/commenting_system/` are valid.** Many declared `ID!` variables where the API takes `String!`, selected fields that are gone, or used queries and mutations that were never built (`userReputation`, `topContributors`, `bulkDeleteMessages`, `flagMessage`). They are corrected, or replaced by a pointer where they only repeated `config/graphql/schema.graphql`.
+  - `opencontractserver/tests/architecture/test_doc_graphql_examples.py` validates every example against the schema, so the next invalid one fails.
+  - `moderation.md`, `voting_and_reputation.md`, `graphql_api.md` and `backend_architecture.md` name classes and functions instead of line numbers. Copies of old models and mutations are gone.
+  - Corrected too: rate limits and their errors, the atoms for threads, and that Django Walls stores object permissions.

@@ -38,171 +38,27 @@ Moderators can be granted specific permissions:
 
 **Purpose**: Designates users as moderators with specific permissions.
 
-**Location**: `opencontractserver/conversations/models.py:794-854`
+**Location**: `opencontractserver/conversations/models.py::CorpusModerator`
 
-**Schema**:
-
-```python
-class CorpusModerator(BaseOCModel):
-    corpus = models.ForeignKey(
-        Corpus,
-        related_name="moderators",
-        on_delete=models.CASCADE
-    )
-    user = models.ForeignKey(
-        User,
-        related_name="moderated_corpuses",
-        on_delete=models.CASCADE
-    )
-    permissions = models.JSONField(default=list)
-    assigned_by = models.ForeignKey(
-        User,
-        related_name="assigned_moderators",
-        on_delete=models.CASCADE
-    )
-
-    class Meta:
-        unique_together = [("corpus", "user")]
-        indexes = [
-            models.Index(fields=["corpus"]),
-            models.Index(fields=["user"]),
-        ]
-```
-
-**Valid Permissions**:
-
-```python
-MODERATOR_PERMISSIONS = [
-    "lock_threads",      # Can lock/unlock threads
-    "pin_threads",       # Can pin/unpin threads
-    "delete_messages",   # Can delete individual messages
-    "delete_threads",    # Can delete entire threads
-]
-```
-
-**Permission Examples**:
-
-```python
-# Full moderator (all permissions)
-moderator.permissions = [
-    "lock_threads",
-    "pin_threads",
-    "delete_messages",
-    "delete_threads"
-]
-
-# Limited moderator (only thread management)
-moderator.permissions = ["lock_threads", "pin_threads"]
-
-# Content moderator (only delete permissions)
-moderator.permissions = ["delete_messages", "delete_threads"]
-
-# Minimal moderator (only lock)
-moderator.permissions = ["lock_threads"]
-```
-
-**Key Methods**:
-
-```python
-def has_permission(self, permission: str) -> bool:
-    """Check if moderator has specific permission"""
-    return permission in self.permissions
-```
+There is one row for each user and corpus. `permissions` is a list of values of `opencontractserver/conversations/models.py::ModeratorPermissionChoices`, the [granular permissions](#granular-permissions) above, and `assigned_by` is who appointed them last.
 
 ### ModerationAction
 
 **Purpose**: Immutable audit log of all moderation actions.
 
-**Location**: `opencontractserver/conversations/models.py:885-951`
+**Location**: `opencontractserver/conversations/models.py::ModerationAction`, with the actions in `opencontractserver/conversations/models.py::ModerationActionType`
 
-**Schema**:
-
-```python
-class ModerationAction(BaseOCModel):
-    conversation = models.ForeignKey(
-        Conversation,
-        null=True,
-        blank=True,
-        related_name="moderation_actions",
-        on_delete=models.CASCADE
-    )
-    message = models.ForeignKey(
-        ChatMessage,
-        null=True,
-        blank=True,
-        related_name="moderation_actions",
-        on_delete=models.CASCADE
-    )
-    action_type = models.CharField(
-        max_length=50,
-        choices=ModerationActionType.choices
-    )
-    moderator = models.ForeignKey(
-        User,
-        related_name="moderation_actions",
-        on_delete=models.CASCADE
-    )
-    reason = models.TextField(null=True, blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        permissions = [("view_moderation_action", "Can view moderation actions")]
-        indexes = [
-            models.Index(fields=["conversation"]),
-            models.Index(fields=["message"]),
-            models.Index(fields=["moderator"]),
-            models.Index(fields=["action_type"]),
-            models.Index(fields=["created_at"]),
-        ]
-```
-
-**Action Types**:
-
-```python
-class ModerationActionType(models.TextChoices):
-    LOCK_THREAD = "lock_thread", "Lock Thread"
-    UNLOCK_THREAD = "unlock_thread", "Unlock Thread"
-    PIN_THREAD = "pin_thread", "Pin Thread"
-    UNPIN_THREAD = "unpin_thread", "Unpin Thread"
-    DELETE_MESSAGE = "delete_message", "Delete Message"
-    DELETE_THREAD = "delete_thread", "Delete Thread"
-    RESTORE_MESSAGE = "restore_message", "Restore Message"
-    RESTORE_THREAD = "restore_thread", "Restore Thread"
-```
-
-**Key Features**:
-
-1. **Immutable**: No update or delete allowed (audit trail integrity)
-2. **Complete Context**: Records who, what, when, and why
-3. **Indexed**: Fast queries for reporting and analysis
-4. **Nullable FK**: Can track action on deleted conversations/messages
+- `conversation` is the thread. `message` is only set for an action on a message
+- `moderator`, `reason` and `created_at` say who did it, why and when
+- `opencontractserver/conversations/models.py::record_moderation` changes the row and writes the entry in one transaction. Nothing edits an entry after that
 
 ### Conversation Moderation Fields
 
-**Location**: `opencontractserver/conversations/models.py:141-432`
+**Location**: `opencontractserver/conversations/models.py::Conversation`
 
-**Locking**:
-
-```python
-is_locked = models.BooleanField(default=False)
-locked_by = models.ForeignKey(User, null=True, blank=True)
-locked_at = models.DateTimeField(null=True, blank=True)
-```
-
-**Pinning**:
-
-```python
-is_pinned = models.BooleanField(default=False)
-pinned_by = models.ForeignKey(User, null=True, blank=True)
-pinned_at = models.DateTimeField(null=True, blank=True)
-```
-
-**Soft Deletion**:
-
-```python
-deleted_at = models.DateTimeField(null=True, blank=True)
-deleted_by = models.ForeignKey(User, null=True, blank=True)
-```
+- Locking: `is_locked`, `locked_by`, `locked_at`
+- Pinning: `is_pinned`, `pinned_by`, `pinned_at`
+- Soft deletion: `deleted_at`, on messages too. Who deleted it is in the `ModerationAction`, unless authors deleted their own
 
 ## Moderation Workflows
 
@@ -219,66 +75,15 @@ mutation {
   ) {
     ok
     message
-    obj {
-      id
-      user {
-        username
-      }
-      permissions
-    }
   }
 }
 ```
 
-**Implementation** (`config/graphql/moderation_mutations.py:272-357`):
+**Implementation**: `opencontractserver/conversations/services/moderators.py::ModeratorService.appoint`
 
-```python
-@staticmethod
-@graphql_ratelimit(rate=RateLimits.MODERATE_ACTION)
-def mutate(root, info, corpus_id, user_id, permissions):
-    current_user = info.context.user
-    corpus = Corpus.objects.get(id=corpus_id)
-
-    # Only corpus owners can add moderators
-    if corpus.creator != current_user:
-        return AddModeratorMutation(
-            ok=False,
-            message="Only corpus owners can add moderators"
-        )
-
-    # Validate permissions
-    valid_perms = [
-        "lock_threads",
-        "pin_threads",
-        "delete_messages",
-        "delete_threads"
-    ]
-    for perm in permissions:
-        if perm not in valid_perms:
-            return AddModeratorMutation(
-                ok=False,
-                message=f"Invalid permission: {perm}"
-            )
-
-    # Create moderator
-    moderator = CorpusModerator.objects.create(
-        corpus=corpus,
-        user=User.objects.get(id=user_id),
-        permissions=permissions,
-        assigned_by=current_user
-    )
-
-    return AddModeratorMutation(
-        ok=True,
-        message="Moderator added",
-        obj=moderator
-    )
-```
-
-**Permissions**:
-- Only corpus owners can add moderators
-- Cannot add yourself as moderator (already owner)
-- Permissions must be from valid list
+- Only the creator of the corpus appoints moderators. Everybody else gets "Corpus not found"
+- The new moderator has to be someone whose profile the creator can see
+- Someone who moderates the corpus already gets these permissions in place of the old ones
 
 ### 2. Updating Moderator Permissions
 
@@ -289,51 +94,15 @@ mutation {
   updateModeratorPermissions(
     corpusId: "Q29ycHVzVHlwZTox"
     userId: "VXNlclR5cGU6NQ=="
-    permissions: ["lock_threads", "delete_threads"]  # Changed
+    permissions: ["lock_threads", "delete_threads"]  # Replaces the old list
   ) {
     ok
     message
-    obj {
-      permissions
-    }
   }
 }
 ```
 
-**Implementation** (`moderation_mutations.py:425-511`):
-
-```python
-@staticmethod
-@graphql_ratelimit(rate=RateLimits.MODERATE_ACTION)
-def mutate(root, info, corpus_id, user_id, permissions):
-    current_user = info.context.user
-    corpus = Corpus.objects.get(id=corpus_id)
-
-    # Only corpus owners can update permissions
-    if corpus.creator != current_user:
-        return UpdateModeratorPermissionsMutation(
-            ok=False,
-            message="Only corpus owners can update permissions"
-        )
-
-    # Get existing moderator
-    moderator = CorpusModerator.objects.get(
-        corpus=corpus,
-        user_id=user_id
-    )
-
-    # Validate and update permissions
-    # ... validation code ...
-
-    moderator.permissions = permissions
-    moderator.save()
-
-    return UpdateModeratorPermissionsMutation(
-        ok=True,
-        message="Permissions updated",
-        obj=moderator
-    )
-```
+**Implementation**: `opencontractserver/conversations/services/moderators.py::ModeratorService.change_permissions`. Unlike `addModerator`, it fails for someone who is no moderator yet.
 
 ### 3. Removing Moderators
 
@@ -351,33 +120,7 @@ mutation {
 }
 ```
 
-**Implementation** (`moderation_mutations.py:360-422`):
-
-```python
-@staticmethod
-@graphql_ratelimit(rate=RateLimits.MODERATE_ACTION)
-def mutate(root, info, corpus_id, user_id):
-    current_user = info.context.user
-    corpus = Corpus.objects.get(id=corpus_id)
-
-    # Only corpus owners can remove moderators
-    if corpus.creator != current_user:
-        return RemoveModeratorMutation(
-            ok=False,
-            message="Only corpus owners can remove moderators"
-        )
-
-    # Delete moderator record
-    CorpusModerator.objects.filter(
-        corpus=corpus,
-        user_id=user_id
-    ).delete()
-
-    return RemoveModeratorMutation(
-        ok=True,
-        message="Moderator removed"
-    )
-```
+**Implementation**: `opencontractserver/conversations/services/moderators.py::ModeratorService.dismiss`. It is no error if they were no moderator.
 
 The thread and message actions below are methods on `Conversation` and
 `ChatMessage` in `opencontractserver/conversations/models.py`. Each one checks
@@ -564,19 +307,7 @@ them, but the mutation then returns no thread.
 
 ## Audit Trail
 
-### ModerationAction Records
-
-Every moderation action creates an immutable audit record:
-
-```python
-ModerationAction.objects.create(
-    conversation=conversation,  # or None if message-level
-    message=message,            # or None if thread-level
-    action_type=ModerationActionType.LOCK_THREAD,
-    moderator=user,
-    reason=reason               # Optional explanation
-)
-```
+Every moderation action writes a [ModerationAction](#moderationaction).
 
 ### Querying Audit Log
 
@@ -609,22 +340,7 @@ deletions = ModerationAction.objects.filter(
 )
 ```
 
-**GraphQL Query** (example, not yet implemented):
-
-```graphql
-query {
-  moderationActions(
-    conversationId: "Q29udmVyc2F0aW9uVHlwZTo1MA=="
-  ) {
-    actionType
-    moderator {
-      username
-    }
-    reason
-    createdAt
-  }
-}
-```
+**GraphQL**: `moderationActions` filters by thread, corpus, moderator and action type, see the [example](./graphql_api.md#moderationactions). Owners and moderators of a corpus get the actions on its threads, and superusers get all. `frontend/src/components/moderation/ModerationDashboard.tsx` shows them.
 
 ### Use Cases for Audit Trail
 
@@ -636,22 +352,7 @@ query {
 
 ## Rate Limiting
 
-All moderation mutations use the same rate limit:
-
-**Rate**: 20 actions per minute
-
-**Rationale**: Prevents moderation abuse while allowing legitimate batch actions.
-
-**Applied To**:
-- lockThread
-- unlockThread
-- pinThread
-- unpinThread
-- deleteConversation
-- deleteMessage
-- addModerator
-- removeModerator
-- updateModeratorPermissions
+Each mutation has its own limit, see [Applied Rate Limits](./graphql_api.md#applied-rate-limits). They prevent abuse, and leave room for legitimate batches of actions.
 
 ## Frontend Integration (Planned)
 
@@ -739,16 +440,7 @@ function ModeratorManagement({ corpus }) {
 
 ### 1. Provide Reasons
 
-Always include a reason when moderating:
-
-```graphql
-mutation {
-  deleteMessage(
-    messageId: "..."
-    reason: "Spam/commercial content violates community guidelines"
-  )
-}
-```
+Always include a `reason` when moderating. The mutations on threads and `rollbackModerationAction` take one. `deleteMessage` and `deleteConversation` don't.
 
 **Benefits**:
 - Transparency for users
@@ -877,16 +569,7 @@ class ModerationQueue(BaseOCModel):
 
 ### 4. Bulk Actions
 
-Moderate multiple items at once:
-
-```graphql
-mutation {
-  bulkDeleteMessages(
-    messageIds: ["...", "...", "..."]
-    reason: "Spam wave"
-  )
-}
-```
+Moderate multiple items at once, such as all messages of a spam wave with one reason. A mutation takes one message or thread now.
 
 ### 5. Moderation Statistics
 
@@ -913,15 +596,4 @@ MODERATOR_ROLES = {
 
 ### 7. Community Flagging
 
-Allow users to report content:
-
-```graphql
-mutation {
-  flagMessage(
-    messageId: "..."
-    reason: "Spam"
-  )
-}
-```
-
-Moderators review flagged content in queue.
+Allow users to report a message with a reason. Moderators would review it in the [queue](#3-moderation-queue).

@@ -154,11 +154,11 @@ The discussion system uses Jotai atoms defined in `frontend/src/atoms/threadAtom
 
 - `threadSortAtom` - Current sort order (newest, active, upvoted, pinned)
 - `threadFiltersAtom` - Filter options (showLocked, showDeleted)
-- `currentThreadIdAtom` - Currently selected thread
 - `selectedMessageIdAtom` - Message for deep linking
-- `expandedMessageIdsAtom` - Collapsible thread state
-- `showCreateThreadModalAtom` - Thread creation modal visibility
 - `replyingToMessageIdAtom` - Reply form target
+- `threadContextSidebarExpandedAtom` - Whether the corpus sidebar next to a thread is open (kept in localStorage)
+
+The open thread is not an atom. It comes from the URL: `openedThread` in `frontend/src/graphql/cache.ts` for the full page, and `selectedThreadId` for `?thread=`.
 
 ### Apollo Cache Configuration
 
