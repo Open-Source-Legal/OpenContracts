@@ -14,10 +14,17 @@ from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from walls import barriers
 
-from opencontractserver.annotations.models import Annotation, Note
+from opencontractserver.analyzer.models import Analysis, Analyzer
+from opencontractserver.annotations.models import (
+    Annotation,
+    Note,
+    StructuralAnnotationSet,
+)
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
+from opencontractserver.extracts.models import Extract, Fieldset
 from opencontractserver.shared.request_memo import answering
+from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization import annotation_rights, notes
 from opencontractserver.shared.services.authorization.actions import INHERITED
 from opencontractserver.shared.services.authorization.parents import BY_ID, ON_ROW
@@ -200,6 +207,90 @@ class RuleTests(TestCase):
                     rights(list(rows), editor)
                 costs.append(len(queries))
             self.assertLessEqual(costs[1], costs[0] + 1, model)
+
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_a_page_of_parser_output_costs_the_same_for_more_rows(self):
+        owner, _, admin, _ = self.people
+        rows = []
+        for number in range(8):
+            structure = StructuralAnnotationSet.objects.create(
+                content_hash=f"set-{number}"
+            )
+            Document.objects.create(
+                title="Lease",
+                creator=owner,
+                is_public=True,
+                structural_annotation_set=structure,
+            )
+            rows.append(
+                Annotation.objects.create(
+                    raw_text="Rent",
+                    structural=True,
+                    structural_set=structure,
+                    creator=owner,
+                )
+            )
+        held = Document.objects.get(structural_annotation_set=rows[0].structural_set)
+        barriers.hold("Hold", objects=[held], permissions=["documents.update_document"])
+
+        def asked(page):
+            with CaptureQueriesContext(connection) as queries:
+                with answering(SimpleNamespace()):
+                    answers = rights(page, admin)
+            return len(queries), {pk: P.UPDATE in may for pk, may in answers.items()}
+
+        asked(rows)  # Fills the caches of content types and permissions.
+        few, _ = asked(rows[:2])
+        many, answers = asked(rows)
+        self.assertEqual(many, few)
+        self.assertEqual(answers, {row.pk: row != rows[0] for row in rows})
+
+    def test_the_author_of_what_an_extract_made_has_no_say_by_that(self):
+        """Whoever set the run off is its author, and may only read the extract."""
+        owner, editor = self.people[:2]
+        corpus, document = self.corpuses[0], self.documents[0]
+        grant(editor, corpus, [P.CRUD])
+        made = {
+            name: source
+            for name, source in (
+                (
+                    "created_by_extract",
+                    Extract.objects.create(
+                        name="E",
+                        corpus=corpus,
+                        creator=owner,
+                        fieldset=Fieldset.objects.create(name="F", creator=owner),
+                    ),
+                ),
+                (
+                    "created_by_analysis",
+                    Analysis.objects.create(
+                        analyzer=Analyzer.objects.create(
+                            id="rules", task_name="rules.task", creator=owner
+                        ),
+                        analyzed_corpus=corpus,
+                        creator=owner,
+                    ),
+                ),
+            )
+        }
+        for field, source in made.items():
+            grant(editor, source, [P.READ])
+            row = Annotation.objects.create(
+                raw_text="Rent",
+                document=document,
+                corpus=corpus,
+                creator=editor,
+                **{field: source},
+            )
+            may = field == "created_by_analysis"
+            with self.subTest(field):
+                self.assertTrue(row.user_can(editor, P.READ))
+                self.assertIs(row.user_can(editor, P.UPDATE), may)
+                listed = BaseService.allowed(
+                    Annotation.objects.filter(pk=row.pk), editor, P.UPDATE
+                )
+                self.assertIs(listed.exists(), may)
 
     def test_a_parent_of_the_row_or_of_the_request(self):
         """A page of annotations has few parents. Each is looked up once."""

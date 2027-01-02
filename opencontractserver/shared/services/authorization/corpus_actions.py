@@ -58,8 +58,8 @@ def setups_shown(rows, user):
 
 # Deleting an action takes UPDATE on the corpus, whoever set it up. One that runs on all
 # corpuses is for site administrators.
-_DELETED = Via("corpus", P.UPDATE) & (
-    Where("run_on_all_corpuses", False) | ADMINISTRATOR
+_DELETED = (Where("run_on_all_corpuses", False) | ADMINISTRATOR) & Via(
+    "corpus", P.UPDATE
 )
 
 CHANGES = EachOf(For([P.DELETE], _DELETED, OWN_RIGHTS))
