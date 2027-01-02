@@ -32,15 +32,16 @@ def document_in_corpus_path(
 ) -> str | None:
     """``/d/{corpus_creator_slug}/{corpus_slug}/{document_slug}?creator={...}``.
 
-    Returns ``None`` when any slug in the path is missing — callers should skip the
-    link rather than write a path that 404s.
+    Returns ``None`` when any slug is missing — callers should skip the link rather
+    than write a path that 404s, or one that can open the document of somebody else.
     """
-    if not (corpus_creator_slug and corpus_slug and document_slug):
+    slugs = (corpus_creator_slug, corpus_slug, document_slug, document_creator_slug)
+    if not all(slugs):
         return None
     return _with_query(
         f"/d/{corpus_creator_slug}/{corpus_slug}/{document_slug}",
         {
-            DOCUMENT_CREATOR_PARAM: document_creator_slug or None,
+            DOCUMENT_CREATOR_PARAM: document_creator_slug,
             "v": version_number,
             "ann": annotation_id,
         },
@@ -56,7 +57,7 @@ def document_url(
 ) -> str | None:
     """Where ``document`` opens: in ``corpus``, or on its own without one.
 
-    ``None`` if a slug is missing that the path needs.
+    ``None`` if a slug is missing that the address needs.
     """
     creator_slug = document.creator.slug
     if corpus is not None:

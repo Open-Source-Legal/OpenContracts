@@ -45,7 +45,7 @@ def parse_mentions_from_content(markdown_content: str) -> dict[str, Any]:
     - /users/{userSlug} → user
     - /c/{userIdent}/{corpusIdent} → corpus
     - /d/{userIdent}/{docIdent} → document (standalone)
-    - /d/{userIdent}/{corpusIdent}/{docIdent}?creator={userIdent} → document (in corpus)
+    - /d/{userIdent}/{corpusIdent}/{docIdent}?creator={docCreatorIdent} → document (in corpus)
     - /d/...?ann={annotationId} → annotation
     - /agents/{agentSlug} → agent (global)
     - /c/{userIdent}/{corpusIdent}/agents/{agentSlug} → agent (corpus-scoped)

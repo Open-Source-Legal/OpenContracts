@@ -87,5 +87,6 @@ describe("useSummaryVersions", () => {
       currentVersion: null,
       currentContent: "",
     });
+    expect(result.current.error).toBeUndefined();
   });
 });

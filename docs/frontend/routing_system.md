@@ -263,7 +263,8 @@ corpus can add documents to it, so two documents there can share a slug.
   the reader sees two documents would either give away a document that is hidden from
   them, or lead a colleague who sees both to the wrong one.
 - **Links without it keep working.** They open the oldest document with that slug that
-  the reader can read in the corpus, and the address stays as it is.
+  the reader can read in the corpus, and the address stays as it is. With `?v=`,
+  documents that the reader can also read outside the corpus come before the others.
 - **A named document that is gone or hidden gives the 404 page**, not another document
   with the same slug.
 - **Phase 1** passes it as `documentCreatorSlug` to `documentInCorpusBySlugs`. It is part

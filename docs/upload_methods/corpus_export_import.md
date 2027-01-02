@@ -166,8 +166,8 @@ After import, that same content reads:
 ```markdown
 # Onboarding
 
-Start with [the master lease](/d/jane/my-corpus/lease).
-The renewal mechanic lives in [section 4(b)](/d/jane/my-corpus/lease?ann=587).
+Start with [the master lease](/d/jane/my-corpus/lease?creator=jane).
+The renewal mechanic lives in [section 4(b)](/d/jane/my-corpus/lease?creator=jane&ann=587).
 ```
 
 Unresolved references (filename not present in the zip, annotation id absent

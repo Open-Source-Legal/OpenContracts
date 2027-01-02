@@ -120,7 +120,8 @@ In the web app's links the query names the creator of the document:
 `/d/{creator}/{corpus}/{document}?creator={document_creator}`. They always do, also where
 the slug is not shared, because a link is passed on to people who may see other documents
 than the one who made it. A link without it does not fail as it does here. It opens the
-oldest document with that slug that the reader can read there
+oldest document with that slug that the reader can read there. With `?v=`, documents
+that they can also read outside the corpus come first
 (`opencontractserver/documents/services/addresses.py::DocumentAddressService.resolve`).
 
 ---

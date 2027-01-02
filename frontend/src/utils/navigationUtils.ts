@@ -525,7 +525,8 @@ export function isCanonicalPath(
   const normalize = (path: string) => {
     const [pathname, query] = path.split("?");
     const creator = new URLSearchParams(query).get(DOCUMENT_CREATOR_PARAM);
-    return `${pathname.replace(/\/$/, "")}?${creator ?? ""}`.toLowerCase();
+    // The slug of a user is case-sensitive.
+    return `${pathname.replace(/\/$/, "").toLowerCase()}?${creator ?? ""}`;
   };
 
   return normalize(currentPath) === normalize(canonicalPath);

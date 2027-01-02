@@ -89,7 +89,9 @@ class FrontendPathTests(SimpleTestCase):
             ({"document_creator_slug": "ann"}, "/d/ann/Deals/NDA-2?creator=ann"),
             ({"version_number": 3}, "/d/ann/Deals/NDA-2?creator=bob&v=3"),
             ({"annotation_id": 7}, "/d/ann/Deals/NDA-2?creator=bob&ann=7"),
-            ({"document_creator_slug": None}, "/d/ann/Deals/NDA-2"),
+            # Without the creator it could open the document of somebody else.
+            ({"document_creator_slug": None}, None),
+            ({"document_creator_slug": ""}, None),
             ({"document_slug": None}, None),
             ({"corpus_slug": ""}, None),
             ({"corpus_creator_slug": None}, None),
@@ -363,6 +365,28 @@ class OneSlugTwoDocumentsTests(TestCase):
                     self.assertEqual(
                         self.follow(reader, mention["url"]), self.id_of(nda)
                     )
+
+    def test_a_document_that_cannot_be_named_is_not_mistaken_for_the_other(self):
+        """Its creator has no slug, as in accounts from before there were slugs."""
+        nda = self.ndas[self.second]
+        annotation = Annotation.objects.create(
+            document=nda, corpus=self.corpus, creator=nda.creator, raw_text="Term"
+        )
+        User.objects.filter(pk=nda.creator.pk).update(slug="")
+        thread = Conversation.objects.create(
+            title="Terms", chat_with_corpus=self.corpus, creator=self.rita
+        )
+        written = f"/d/_/NDA-2?ann={annotation.pk}"
+        message = ChatMessage.objects.create(
+            conversation=thread, creator=self.rita, content=f"See [Term]({written})"
+        )
+        (mention,) = execute_as(
+            self.rita,
+            """query ($id: ID!) { chatMessage(id: $id) {
+                mentionedResources { document { id url } } } }""",
+            id=to_global_id("MessageType", message.pk),
+        )["chatMessage"]["mentionedResources"]
+        self.assertEqual(mention["document"], {"id": str(nda.pk), "url": written})
 
     def test_a_readme_from_an_import_links_to_the_imported_document(self):
         for creator, nda in self.ndas.items():

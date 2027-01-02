@@ -319,6 +319,10 @@ describe("isCanonicalPath()", () => {
       isCanonicalPath(`${path}?creator=john`, `${path}?creator=jane`)
     ).toBe(false);
     expect(isCanonicalPath(path, `${path}?creator=jane`)).toBe(false);
+    // Slugs of users are case-sensitive, so these are two people.
+    expect(
+      isCanonicalPath(`${path}?creator=Jane`, `${path}?creator=jane`)
+    ).toBe(false);
   });
 
   it("should return false for different paths", () => {
