@@ -1,0 +1,42 @@
+name: Docs
+
+# Backend CI skips a pull request that only changes docs. The tests about docs need
+# neither Docker nor a database, so they run here within a minute.
+
+on:
+  pull_request:
+    paths:
+      - "docs/**"
+      - ".github/workflows/docs.yml"
+
+concurrency:
+  group: docs-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  docs-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      DJANGO_SETTINGS_MODULE: django.conf.global_settings
+    steps:
+      - name: Checkout Code Repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install the two packages that the tests import
+        run: |
+          grep -E '^(django|graphql-core)[=<>]' requirements/base.txt > "$RUNNER_TEMP/docs.txt"
+          pip install -r "$RUNNER_TEMP/docs.txt"
+
+      - name: Check GraphQL examples and code pointers
+        run: |
+          python -m unittest \
+            opencontractserver.tests.architecture.test_doc_graphql_examples \
+            opencontractserver.tests.architecture.test_permission_docs

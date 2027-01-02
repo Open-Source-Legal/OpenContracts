@@ -12,7 +12,7 @@ All models are defined in [`opencontractserver/conversations/models.py`](../../o
 
 #### Conversation
 
-**Source**: [`models.py:602-976`](../../opencontractserver/conversations/models.py) — Thread or agent-based chat. Links to exactly one of `chat_with_corpus` or `chat_with_document` (enforced by DB constraint). Supports moderation (lock, pin) and soft-delete via `deleted_at`.
+**Source**: `opencontractserver/conversations/models.py::Conversation` — Thread or agent-based chat. Links to a corpus (`chat_with_corpus`), a document (`chat_with_document`), or for a thread to both. A DB constraint keeps a chat from having both. Supports moderation (lock, pin) and soft-delete via `deleted_at`.
 
 **Conversation Types**: `CHAT` (agent-based), `THREAD` (discussion)
 
@@ -22,7 +22,7 @@ All models are defined in [`opencontractserver/conversations/models.py`](../../o
 
 #### ChatMessage
 
-**Source**: [`models.py:978-1170`](../../opencontractserver/conversations/models.py) — Individual message within a conversation. Supports threading via `parent_message` self-FK, agent mentions via M2M to `AgentConfiguration`, and denormalized vote counts for read performance.
+**Source**: `opencontractserver/conversations/models.py::ChatMessage` — Individual message within a conversation. Supports threading via `parent_message` self-FK, agent mentions via M2M to `AgentConfiguration`, and denormalized vote counts for read performance.
 
 **Message Types**: `SYSTEM`, `HUMAN`, `LLM`
 
@@ -36,23 +36,23 @@ All models are defined in [`opencontractserver/conversations/models.py`](../../o
 
 #### MessageVote
 
-**Source**: [`models.py:1204-1255`](../../opencontractserver/conversations/models.py) — Tracks individual votes (`UPVOTE`/`DOWNVOTE`) on messages. Unique constraint on `(message, creator)` ensures one vote per user per message.
+**Source**: `opencontractserver/conversations/models.py::MessageVote` — Tracks individual votes (`UPVOTE`/`DOWNVOTE`) on messages. Unique constraint on `(message, creator)` ensures one vote per user per message.
 
 #### UserReputation
 
-**Source**: [`models.py:1344-1403`](../../opencontractserver/conversations/models.py) — Cached reputation scores per user, globally (`corpus=NULL`) and per-corpus. Denormalized for read performance; updated automatically via signals. Formula: `reputation_score = total_upvotes_received - total_downvotes_received`.
+**Source**: `opencontractserver/conversations/models.py::UserReputation` — Cached reputation scores per user, globally (`corpus=NULL`) and per-corpus. Denormalized for read performance; updated automatically via signals. Formula: `reputation_score = total_upvotes_received - total_downvotes_received`.
 
 ### Moderation Models
 
 #### CorpusModerator
 
-**Source**: [`models.py:1435-1496`](../../opencontractserver/conversations/models.py) — Designates users as moderators with granular permissions stored in a JSON array. Unique constraint on `(corpus, user)`.
+**Source**: `opencontractserver/conversations/models.py::CorpusModerator` — Designates users as moderators with granular permissions stored in a JSON array. Unique constraint on `(corpus, user)`.
 
 **Valid Permissions**: `lock_threads`, `pin_threads`, `delete_messages`, `delete_threads`
 
 #### ModerationAction
 
-**Source**: [`models.py:1526-1592`](../../opencontractserver/conversations/models.py) — Immutable audit log of all moderation actions. Records who did what, when, and why. Indexed for fast reporting.
+**Source**: `opencontractserver/conversations/models.py::ModerationAction` — Immutable audit log of all moderation actions. Records who did what, when, and why. Indexed for fast reporting.
 
 **Action Types**: `LOCK_THREAD`, `UNLOCK_THREAD`, `PIN_THREAD`, `UNPIN_THREAD`, `DELETE_MESSAGE`, `DELETE_THREAD`, `RESTORE_MESSAGE`, `RESTORE_THREAD`
 
@@ -91,13 +91,13 @@ Signals provide automatic updates when data changes, ensuring consistency withou
 
 **Triggers**: `post_save` and `post_delete` on `MessageVote`
 
-Recalculates `upvote_count` and `downvote_count` on the parent `ChatMessage` from scratch using aggregation. See [`signals.py:27-50`](../../opencontractserver/conversations/signals.py) for `recalculate_message_vote_counts()`.
+Recalculates `upvote_count` and `downvote_count` on the parent `ChatMessage` from scratch using aggregation. See `opencontractserver/conversations/signals.py::recalculate_message_vote_counts`.
 
 ### Reputation Calculation
 
 **Triggers**: `post_save` and `post_delete` on `MessageVote`
 
-Updates both global (`corpus=None`) and corpus-specific reputation for the message author. Aggregates all votes on the user's messages and stores in `UserReputation` via `update_or_create`. See [`signals.py:86-132`](../../opencontractserver/conversations/signals.py) for `update_user_reputation()`.
+Updates both global (`corpus=None`) and corpus-specific reputation for the message author. Aggregates all votes on the user's messages and stores in `UserReputation` via `update_or_create`. See `opencontractserver/conversations/signals.py::update_user_reputation`.
 
 ## Permission System
 
@@ -112,9 +112,9 @@ Updates both global (`corpus=None`) and corpus-specific reputation for the messa
 
 `opencontractserver/shared/services/authorization/discussions.py::can_moderate(conversation, user, action)` holds the rule. Owners of a thread's corpus or document moderate it, designated moderators need the power for that `action`, and chats have no moderators besides their creator and superusers. Both can also moderate threads. The thread mutations in `config/graphql/moderation_mutations.py` call `ConversationService.moderate`, which runs the check and the action.
 
-### Integration with Django Guardian
+### Integration with Django Walls
 
-OpenContracts uses Django Guardian for object-level permissions. When threads are created, `view_conversation`, `change_conversation`, and `delete_conversation` permissions are assigned to the creator.
+[Django Walls](../permissioning/django_walls.md) stores object-level permissions. Whoever starts a thread gets CRUD on it (`opencontractserver/conversations/services/conversation_service.py::ConversationService.start_thread`). `opencontractserver/shared/services/authorization/discussions.py::conversations` decides who can read it: whoever can read the corpus and the document that it is about, whoever it was shared with, and everybody if it is public. An ethical wall overrides all of that.
 
 ## Performance Optimizations
 

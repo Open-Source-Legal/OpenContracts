@@ -121,6 +121,8 @@ query GetModerationActions(
 
 ## Mutations
 
+[`config/graphql/schema.graphql`](../../config/graphql/schema.graphql) lists the arguments and payloads of every mutation. Look up how it takes an ID before you declare a variable: most of these take `String!`, but `deleteMessage`, `deleteThread`, `restoreThread` and `rollbackModerationAction` take `ID!`.
+
 ### Thread Management Mutations
 
 **Location**: `config/graphql/conversation_mutations.py`
@@ -133,13 +135,15 @@ query GetModerationActions(
 
 ```graphql
 mutation CreateThread(
-  $corpusId: ID!
+  $corpusId: String
+  $documentId: String
   $title: String!
   $description: String
   $initialMessage: String!
 ) {
   createThread(
     corpusId: $corpusId
+    documentId: $documentId
     title: $title
     description: $description
     initialMessage: $initialMessage
@@ -158,6 +162,9 @@ mutation CreateThread(
   }
 }
 ```
+
+With `documentId` the thread is about a document, and with both it is about a document in a
+corpus. One of them is required.
 
 Creates the thread and its first message together, or neither. The first message goes
 through `ConversationService.post_message` like every other one.
@@ -182,7 +189,7 @@ through `ConversationService.post_message` like every other one.
 
 ```graphql
 mutation CreateThreadMessage(
-  $conversationId: ID!
+  $conversationId: String!
   $content: String!
 ) {
   createThreadMessage(
@@ -221,7 +228,7 @@ in and can read the conversation may post, unless it is locked
 
 ```graphql
 mutation ReplyToMessage(
-  $parentMessageId: ID!
+  $parentMessageId: String!
   $content: String!
 ) {
   replyToMessage(
@@ -249,16 +256,7 @@ errors are those of `createThreadMessage`.
 
 **Soft delete a conversation**
 
-**Rate Limit**: 20 per minute (via moderation rate limit)
-
-```graphql
-mutation DeleteConversation($conversationId: ID!) {
-  deleteConversation(conversationId: $conversationId) {
-    ok
-    message
-  }
-}
-```
+**Rate Limit**: 30 per minute
 
 **Implementation** (`ConversationService.delete`):
 1. Looks the conversation up. It takes READ
@@ -276,23 +274,14 @@ mutation DeleteConversation($conversationId: ID!) {
 
 **Soft delete a message**
 
-**Rate Limit**: 20 per minute (via moderation rate limit)
-
-```graphql
-mutation DeleteMessage($messageId: ID!) {
-  deleteMessage(messageId: $messageId) {
-    ok
-    message
-  }
-}
-```
+**Rate Limit**: 30 per minute
 
 **Implementation** (`ConversationService.delete`): as for `deleteConversation`.
 A moderator who deletes someone else's message leaves a ModerationAction.
 
 ### Voting Mutations
 
-**Location**: `config/graphql/voting_mutations.py`
+**Location**: `config/graphql/voting_mutations.py`. Examples: [Voting Workflow](./voting_and_reputation.md#voting-workflow).
 
 #### voteMessage
 
@@ -300,54 +289,12 @@ A moderator who deletes someone else's message leaves a ModerationAction.
 
 **Rate Limit**: 60 per minute
 
-```graphql
-mutation VoteMessage(
-  $messageId: ID!
-  $voteType: String!  # "upvote" or "downvote"
-) {
-  voteMessage(
-    messageId: $messageId
-    voteType: $voteType
-  ) {
-    ok
-    message
-    obj {
-      id
-      upvoteCount
-      downvoteCount
-    }
-  }
-}
-```
+**Implementation**: `opencontractserver/conversations/services/votes.py::DiscussionVoteService.vote_on_message`
 
-**Implementation** (`voting_mutations.py:27-122`):
-1. Validates message exists
-2. Prevents self-voting
-3. Creates or updates MessageVote
-4. Signal automatically updates vote counts
-5. Signal automatically updates reputation
-6. Returns updated message
-
-**Business Logic**:
-- User can change their vote (upvote → downvote or vice versa)
-- Voting on same type is idempotent (no error)
-- Cannot vote on own messages
-
-**Example**:
-
-```python
-# Upvote a message
-{
-  "messageId": "Q2hhdE1lc3NhZ2VUeXBlOjEwMA==",
-  "voteType": "upvote"
-}
-
-# Change to downvote
-{
-  "messageId": "Q2hhdE1lc3NhZ2VUeXBlOjEwMA==",
-  "voteType": "downvote"
-}
-```
+- `voteType` is `"upvote"` or `"downvote"`
+- Whoever can read a message can vote on it, except for its author
+- Voting again with the other type changes the vote. With the same type it changes nothing. Neither is an error
+- Signals update the vote counts of the message and the reputation of its author
 
 #### removeVote
 
@@ -355,301 +302,42 @@ mutation VoteMessage(
 
 **Rate Limit**: 60 per minute
 
-```graphql
-mutation RemoveVote($messageId: ID!) {
-  removeVote(messageId: $messageId) {
-    ok
-    message
-    obj {
-      id
-      upvoteCount
-      downvoteCount
-    }
-  }
-}
-```
-
-**Implementation** (`voting_mutations.py:125-187`):
-1. Validates message exists
-2. Finds user's vote
-3. Deletes MessageVote
-4. Signal automatically updates vote counts
-5. Signal automatically updates reputation
-6. Returns updated message
+**Implementation**: `opencontractserver/conversations/services/votes.py::DiscussionVoteService.take_back_from_message`. It is no error if there was no vote.
 
 ### Moderation Mutations
 
-**Location**: `config/graphql/moderation_mutations.py`
+**Location**: `config/graphql/moderation_mutations.py`. Examples: [Moderation Workflows](./moderation.md#moderation-workflows).
 
-All moderation mutations check permissions and create ModerationAction audit records.
+#### Threads
 
-#### lockThread
+| Mutation | Power that a moderator needs |
+|----------|------------------------------|
+| `lockThread`, `unlockThread` | `lock_threads` |
+| `pinThread`, `unpinThread` | `pin_threads` |
+| `deleteThread`, `restoreThread` | `delete_threads` |
 
-**Lock a thread to prevent new messages**
+- **Implementation**: `ConversationService.moderate`. It checks the [permission](./moderation.md#permission-checking), runs the action and writes the `ModerationAction`, with the optional `reason`
+- The payload has the thread in `obj`, or in `conversation` for `deleteThread` and `restoreThread`. It is null for a moderator who cannot read the thread
 
-**Rate Limit**: 20 per minute
+#### rollbackModerationAction
 
-```graphql
-mutation LockThread(
-  $conversationId: ID!
-  $reason: String
-) {
-  lockThread(
-    conversationId: $conversationId
-    reason: $reason
-  ) {
-    ok
-    message
-    obj {
-      id
-      isLocked
-      lockedBy {
-        username
-      }
-      lockedAt
-    }
-  }
-}
-```
+**Undo a logged action by running its inverse**
 
-**Implementation** (`moderation_mutations.py:28-86`):
-1. Validates conversation exists
-2. Checks user can moderate, including the "lock_threads" power of a moderator
-3. Calls `conversation.lock(user, reason)`
-4. Creates ModerationAction record
-5. Returns the updated conversation if the moderator can read it
+**Implementation**: `ConversationService.roll_back`. See [Restoring Deleted Content](./moderation.md#10-restoring-deleted-content).
 
-**Permissions**:
-- Corpus owners can always lock
-- Moderators must have "lock_threads" permission
+#### addModerator, updateModeratorPermissions, removeModerator
 
-#### unlockThread
+**Appoint a moderator, change their powers, or dismiss them**
 
-**Unlock a locked thread**
+**Implementation**: `opencontractserver/conversations/services/moderators.py::ModeratorService`
 
-**Rate Limit**: 20 per minute
-
-```graphql
-mutation UnlockThread(
-  $conversationId: ID!
-  $reason: String
-) {
-  unlockThread(
-    conversationId: $conversationId
-    reason: $reason
-  ) {
-    ok
-    message
-    obj {
-      id
-      isLocked
-    }
-  }
-}
-```
-
-**Implementation**: Similar to lockThread, calls `conversation.unlock(user, reason)`
-
-#### pinThread
-
-**Pin a thread to top of list**
-
-**Rate Limit**: 20 per minute
-
-```graphql
-mutation PinThread(
-  $conversationId: ID!
-  $reason: String
-) {
-  pinThread(
-    conversationId: $conversationId
-    reason: $reason
-  ) {
-    ok
-    message
-    obj {
-      id
-      isPinned
-      pinnedBy {
-        username
-      }
-      pinnedAt
-    }
-  }
-}
-```
-
-**Implementation** (`moderation_mutations.py:150-208`):
-1. Validates conversation exists
-2. Checks user can moderate, including the "pin_threads" power of a moderator
-3. Calls `conversation.pin(user, reason)`
-4. Creates ModerationAction record
-5. Returns the updated conversation if the moderator can read it
-
-**Permissions**:
-- Corpus owners can always pin
-- Moderators must have "pin_threads" permission
-
-#### unpinThread
-
-**Unpin a thread**
-
-**Rate Limit**: 20 per minute
-
-```graphql
-mutation UnpinThread(
-  $conversationId: ID!
-  $reason: String
-) {
-  unpinThread(
-    conversationId: $conversationId
-    reason: $reason
-  ) {
-    ok
-    message
-    obj {
-      id
-      isPinned
-    }
-  }
-}
-```
-
-**Implementation**: Similar to pinThread, calls `conversation.unpin(user, reason)`
-
-#### addModerator
-
-**Designate a user as a moderator with specific permissions**
-
-**Rate Limit**: 20 per minute
-
-```graphql
-mutation AddModerator(
-  $corpusId: ID!
-  $userId: ID!
-  $permissions: [String!]!
-) {
-  addModerator(
-    corpusId: $corpusId
-    userId: $userId
-    permissions: $permissions
-  ) {
-    ok
-    message
-    obj {
-      id
-      user {
-        username
-      }
-      permissions
-    }
-  }
-}
-```
-
-**Implementation** (`moderation_mutations.py:272-357`):
-1. Validates corpus exists
-2. Checks user is corpus owner (only owners can add moderators)
-3. Validates permissions against allowed list
-4. Creates CorpusModerator record
-5. Returns created moderator
-
-**Valid Permissions**:
-- `lock_threads`
-- `pin_threads`
-- `delete_messages`
-- `delete_threads`
-
-**Example**:
-
-```python
-{
-  "corpusId": "Q29ycHVzVHlwZTox",
-  "userId": "VXNlclR5cGU6NQ==",
-  "permissions": ["lock_threads", "pin_threads"]
-}
-```
-
-**Permissions**:
-- Only corpus owners can add moderators
-
-#### removeModerator
-
-**Remove moderator designation**
-
-**Rate Limit**: 20 per minute
-
-```graphql
-mutation RemoveModerator(
-  $corpusId: ID!
-  $userId: ID!
-) {
-  removeModerator(
-    corpusId: $corpusId
-    userId: $userId
-  ) {
-    ok
-    message
-  }
-}
-```
-
-**Implementation** (`moderation_mutations.py:360-422`):
-1. Validates corpus exists
-2. Checks user is corpus owner
-3. Deletes CorpusModerator record
-4. Returns success
-
-**Permissions**:
-- Only corpus owners can remove moderators
-
-#### updateModeratorPermissions
-
-**Update an existing moderator's permissions**
-
-**Rate Limit**: 20 per minute
-
-```graphql
-mutation UpdateModeratorPermissions(
-  $corpusId: ID!
-  $userId: ID!
-  $permissions: [String!]!
-) {
-  updateModeratorPermissions(
-    corpusId: $corpusId
-    userId: $userId
-    permissions: $permissions
-  ) {
-    ok
-    message
-    obj {
-      id
-      user {
-        username
-      }
-      permissions
-    }
-  }
-}
-```
-
-**Implementation** (`moderation_mutations.py:425-511`):
-1. Validates corpus exists
-2. Checks user is corpus owner
-3. Validates new permissions
-4. Updates CorpusModerator.permissions
-5. Returns updated moderator
-
-**Permissions**:
-- Only corpus owners can update moderator permissions
+- Only for the creator of the corpus
+- `permissions` takes the values of `opencontractserver/conversations/models.py::ModeratorPermissionChoices`
+- The payloads only have `ok` and `message`
 
 ## Rate Limiting
 
-**Location**: `config/graphql/ratelimits.py`
-
-### Rate Limit Configuration
-
-See [`config/graphql/ratelimits.py`](../../config/graphql/ratelimits.py) for the `RateLimits` class and `@graphql_ratelimit` decorator. Key limits: `THREAD_CREATE` (10/h), `MESSAGE_CREATE` (30/m), `VOTE` (60/m), `MODERATE_ACTION` (20/m).
+`config/ratelimit/decorators.py::graphql_ratelimit` applies the limits. `config/ratelimit/rates.py::RateLimits` has the categories that other operations share. Most mutations here set a rate of their own.
 
 ### Applied Rate Limits
 
@@ -664,15 +352,20 @@ See [`config/graphql/ratelimits.py`](../../config/graphql/ratelimits.py) for the
 | unlockThread | 20/minute | Prevent moderation abuse |
 | pinThread | 20/minute | Prevent moderation abuse |
 | unpinThread | 20/minute | Prevent moderation abuse |
-| deleteConversation | 20/minute | Prevent moderation abuse |
-| deleteMessage | 20/minute | Prevent moderation abuse |
+| deleteThread | 10/minute | Prevent moderation abuse |
+| restoreThread | 10/minute | Prevent moderation abuse |
+| rollbackModerationAction | 10/minute | Prevent moderation abuse |
+| deleteConversation | 30/minute | Prevent moderation abuse |
+| deleteMessage | 30/minute | Prevent moderation abuse |
 | addModerator | 20/minute | Prevent permission abuse |
 | removeModerator | 20/minute | Prevent permission abuse |
 | updateModeratorPermissions | 20/minute | Prevent permission abuse |
 
+All mutations of a user count together, these and others: there is one counter per minute, and one per hour for limits such as that of `createThread`. After ten votes in a minute, for example, `deleteThread` is refused, because its limit is 10. `deleteConversation` and `deleteMessage` use the category `WRITE_LIGHT`, which a deployment can change (`config/settings/ratelimit.py`).
+
 ### Rate Limit Errors
 
-When rate limit is exceeded, the mutation returns an error with code `RATE_LIMIT_EXCEEDED`.
+The mutation is null, and `errors` has a message such as "Limit exceeded: Max 60 requests per minute. Please try again later."
 
 ## Error Handling
 
@@ -689,30 +382,14 @@ When rate limit is exceeded, the mutation returns an error with code `RATE_LIMIT
 # Error response
 {
   "ok": false,
-  "message": "You don't have permission to moderate this thread",
+  "message": "Conversation not found",
   "obj": null
 }
 ```
 
 ### Error Types
 
-1. **Permission Errors**:
-   - "You don't have permission to moderate this thread"
-   - "You don't have lock permission"
-   - "Only corpus owners can add moderators"
-
-2. **Validation Errors**:
-   - "Thread is locked"
-   - "Cannot vote on your own message"
-   - "Invalid permissions specified"
-
-3. **Not Found Errors**:
-   - "Conversation not found"
-   - "Message not found"
-   - "User not found"
-
-4. **Rate Limit Errors**:
-   - "Rate limit exceeded. Please try again later."
+The services word the errors: `ConversationService`, `DiscussionVoteService` and `ModeratorService` in `opencontractserver/conversations/services/`. An object that the caller may not see or change gives the same answer as a missing one, such as "Conversation not found" or "Corpus not found".
 
 ## Schema Integration
 
@@ -817,44 +494,9 @@ query {
 }
 ```
 
-## Frontend Integration (Planned)
+## Frontend Integration
 
-The frontend would typically use Apollo Client or similar:
-
-```typescript
-// Example React component (not yet implemented)
-import { gql, useMutation } from '@apollo/client';
-
-const CREATE_THREAD = gql`
-  mutation CreateThread($corpusId: ID!, $title: String!, $initialMessage: String!) {
-    createThread(corpusId: $corpusId, title: $title, initialMessage: $initialMessage) {
-      ok
-      message
-      obj {
-        id
-        title
-      }
-    }
-  }
-`;
-
-function CreateThreadForm({ corpusId }) {
-  const [createThread, { loading, error }] = useMutation(CREATE_THREAD);
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    await createThread({
-      variables: {
-        corpusId,
-        title: e.target.title.value,
-        initialMessage: e.target.message.value,
-      },
-    });
-  };
-
-  return <form onSubmit={handleSubmit}>...</form>;
-}
-```
+The documents that the frontend sends are in `frontend/src/graphql/mutations.ts` and `frontend/src/graphql/queries.ts`. For a component that uses one, see `frontend/src/components/threads/CreateThreadForm.tsx` with `frontend/src/graphql/mutations.ts::CREATE_THREAD`.
 
 ## Agent Mentions
 
@@ -1015,18 +657,9 @@ result = link_message_to_resources(chat_message, mentioned_ids)
 
 **Security**: `link_message_to_resources()` looks everything up as the author of the message, and links only what they may read ([rules](../permissioning/mention_permissioning_spec.md#what-posting-a-message-does)).
 
-### MessageType Updates
+### Mentioned Agents of a Message
 
-The `MessageType` now includes:
-
-```graphql
-type MessageType {
-  # ... existing fields ...
-
-  # Mentioned agents linked to this message
-  mentionedAgents: [AgentConfigurationType!]!
-}
-```
+`MessageType.mentionedAgents` is a connection, so the agents are in `edges { node { ... } }`.
 
 ### AgentConfigurationType
 
@@ -1050,28 +683,7 @@ The system creates default global agents during migration:
 
 ### Frontend Integration
 
-The frontend uses a TipTap editor extension for agent mentions:
-
-```typescript
-// Example: MentionAgentExtension configuration
-const MentionAgent = Mention.extend({
-  name: 'mentionAgent',
-}).configure({
-  suggestion: {
-    char: '@',
-    items: async ({ query }) => {
-      const { data } = await client.query({
-        query: SEARCH_AGENTS_FOR_MENTION,
-        variables: { searchText: query, corpusId, limit: 10 }
-      });
-      return data.searchAgentsForMention.edges.map(e => e.node);
-    },
-    render: () => {
-      // Returns popup component for autocomplete
-    }
-  }
-});
-```
+`frontend/src/components/threads/MessageComposer.tsx` sets up the TipTap `Mention` extension. Its suggestions come from `frontend/src/components/threads/hooks/useUnifiedMentionSearch.ts`, which sends `frontend/src/graphql/queries.ts::SEARCH_AGENTS_FOR_MENTION`, and `frontend/src/components/threads/UnifiedMentionPicker.tsx` shows them.
 
 The extension renders mentions as Markdown links:
 - Input: User types `@doc` and selects "Document Assistant"
