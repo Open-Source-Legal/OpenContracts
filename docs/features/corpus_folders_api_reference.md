@@ -8,66 +8,22 @@ The corpus folders API provides hierarchical organization for documents within c
 
 ## GraphQL Types
 
-### CorpusFolderType
+`config/graphql/schema.graphql` has the types. Folders appear in three places:
 
-```graphql
-type CorpusFolderType {
-  # Standard fields from AnnotatePermissionsForReadMixin
-  id: ID!
-  myPermissions: [String!]!       # ["create_corpusfolder", "read_corpusfolder", etc.]
-  isPublished: Boolean!
-  objectSharedWith: [UserType!]!
-
-  # Folder-specific fields
-  name: String!                    # Folder name (not full path)
-  description: String!             # Optional description
-  color: String!                   # Hex color code (default: "#05313d")
-  icon: String!                    # Icon identifier (default: "folder")
-  tags: GenericScalar!             # JSON array of tag strings
-  isPublic: Boolean!
-  created: DateTime!
-  modified: DateTime!
-
-  # Relationships
-  corpus: CorpusType!
-  parent: CorpusFolderType         # null if root-level folder
-  creator: UserType!
-
-  # Computed fields
-  path: String!                    # From the topmost readable folder (e.g., "Legal/Contracts/2024")
-  documentCount: Int!              # Documents directly in this folder
-  descendantDocumentCount: Int!   # Documents in this folder + all subfolders
-  children: [CorpusFolderType!]!  # Immediate child folders
-}
-```
+- `CorpusFolderType` is a folder.
+- `CorpusType.folders` has all folders of a corpus.
+- `DocumentType.folderInCorpus(corpusId:)` is the folder of a document in one corpus. It is null
+  for a document in the root.
 
 **Important Notes:**
-- `tags` returns a JSON string like `"[\"tag1\", \"tag2\"]"` - parse with `JSON.parse()` if needed
-- `myPermissions` inherits from parent corpus (folders don't have separate permissions)
+- `tags` is a JSON string like `"[\"tag1\", \"tag2\"]"`. Parse it with `JSON.parse()`, or with
+  `frontend/src/graphql/queries/folders.ts::parseCorpusFolderTags`
+- `myPermissions` has what the viewer may do in the corpus. Folders don't have permissions of
+  their own, so it lists create, read, update and remove at most, as in `update_corpusfolder`
 - `path` is a computed field showing the folder path with "/" separators. It starts below
   the nearest folder further up that the viewer cannot read, and `parent` is null there
-
-### DocumentType (New Field)
-
-```graphql
-type DocumentType {
-  # ... existing fields ...
-
-  # NEW: Get folder assignment for this document in a specific corpus
-  folderInCorpus(corpusId: ID!): CorpusFolderType  # null = document is in root
-}
-```
-
-### CorpusType (New Field)
-
-```graphql
-type CorpusType {
-  # ... existing fields ...
-
-  # NEW: All folders in this corpus
-  folders: [CorpusFolderType!]!
-}
-```
+- `documentCount` counts the documents directly in the folder, and `descendantDocumentCount`
+  those in its subfolders as well
 
 ---
 
@@ -115,6 +71,8 @@ query GetCorpusFolders($corpusId: ID!) {
         "path": "Legal",
         "documentCount": 5,
         "descendantDocumentCount": 23,
+        "created": "2026-01-05T09:30:00+00:00",
+        "modified": "2026-01-05T09:30:00+00:00",
         "parent": null,
         "myPermissions": ["read_corpusfolder", "update_corpusfolder"],
         "isPublished": false
@@ -122,12 +80,21 @@ query GetCorpusFolders($corpusId: ID!) {
       {
         "id": "Q29ycHVzRm9sZGVyVHlwZToy",
         "name": "Contracts",
+        "description": "",
+        "color": "#05313d",
+        "icon": "folder",
+        "tags": "[]",
         "path": "Legal/Contracts",
+        "documentCount": 18,
+        "descendantDocumentCount": 18,
+        "created": "2026-01-05T09:31:00+00:00",
+        "modified": "2026-01-05T09:31:00+00:00",
         "parent": {
           "id": "Q29ycHVzRm9sZGVyVHlwZTox",
           "name": "Legal"
         },
-        // ... other fields
+        "myPermissions": ["read_corpusfolder", "update_corpusfolder"],
+        "isPublished": false
       }
     ]
   }
@@ -140,15 +107,9 @@ query GetCorpusFolders($corpusId: ID!) {
 - Use this query to populate the folder tree sidebar
 - Returns only folders user has permission to view
 
-**TypeScript Example:**
-```typescript
-const { data, loading } = useQuery(GET_CORPUS_FOLDERS, {
-  variables: { corpusId: selectedCorpusId }
-});
-
-// Build tree from flat list
-const folderTree = buildTreeFromFlatList(data?.corpusFolders || []);
-```
+`frontend/src/graphql/queries/folders.ts` has this query (`GET_CORPUS_FOLDERS`), the mutations
+below, and `buildFolderTree`, which makes the tree. `folderTreeAtom` in
+`frontend/src/atoms/folderAtoms.ts` keeps it.
 
 ### 2. Get Single Folder
 
@@ -168,7 +129,6 @@ query GetCorpusFolder($id: ID!) {
       name
       documentCount
     }
-    # ... other fields
   }
 }
 ```
@@ -183,57 +143,44 @@ query GetCorpusFolder($id: ID!) {
 **Query:**
 ```graphql
 query GetDocumentsInFolder(
-  $corpusId: ID!
-  $folderId: String  # Use "__root__" for root documents, or folder global ID
+  $corpusId: String
+  $folderId: String
   $limit: Int
-  $offset: Int
+  $cursor: String
 ) {
   documents(
-    corpusId: $corpusId
+    inCorpusWithId: $corpusId
     inFolderId: $folderId
-    limit: $limit
-    offset: $offset
+    first: $limit
+    after: $cursor
   ) {
     edges {
       node {
         id
         title
         description
-        # ... other document fields
       }
     }
     pageInfo {
       hasNextPage
-      hasPreviousPage
+      endCursor
     }
     totalCount
   }
 }
 ```
 
-**Special Values for `inFolderId`:**
-- `null` or omitted: All documents in corpus (no filtering)
-- `"__root__"`: Documents not assigned to any folder (in corpus root)
-- Folder global ID: Documents in that specific folder
+**Values for `inFolderId`:**
+- `null`, omitted, or `"__root__"`: every document of the corpus, whatever folder it is in.
+  `"__root__"` without `inCorpusWithId` finds nothing
+- Folder global ID: the documents in that folder **and all of its subfolders**. A folder of
+  another corpus than `inCorpusWithId` finds nothing
 
-**Usage:**
-```typescript
-// Get root documents
-const { data } = useQuery(GET_DOCUMENTS, {
-  variables: {
-    corpusId: selectedCorpusId,
-    inFolderId: "__root__"
-  }
-});
+Markdown and CAML documents are left out of a corpus unless `includeCaml` is true.
 
-// Get documents in specific folder
-const { data } = useQuery(GET_DOCUMENTS, {
-  variables: {
-    corpusId: selectedCorpusId,
-    inFolderId: selectedFolderId
-  }
-});
-```
+To show only what is directly in the root or a folder, compare `folderInCorpus(corpusId:)` of each
+document. `config/graphql/filters.py::DocumentFilter.in_folder` has the rule, and
+`GET_DOCUMENTS` in `frontend/src/graphql/queries.ts` is the query that the app sends.
 
 ---
 
@@ -246,7 +193,7 @@ const { data } = useQuery(GET_DOCUMENTS, {
 mutation CreateCorpusFolder(
   $corpusId: ID!
   $name: String!
-  $parentId: ID           # Omit for root-level folder
+  $parentId: ID
   $description: String
   $color: String
   $icon: String
@@ -274,6 +221,8 @@ mutation CreateCorpusFolder(
   }
 }
 ```
+
+Leave out `parentId` for a folder at the root.
 
 **Example Variables:**
 ```json
@@ -321,7 +270,7 @@ mutation CreateCorpusFolder(
 }
 ```
 
-**Permission Required:** User must be corpus creator, corpus is public, or user has UPDATE permission on corpus
+**Permission Required:** UPDATE on corpus
 
 ### 2. Update Folder
 
@@ -370,7 +319,7 @@ mutation UpdateCorpusFolder(
 ```graphql
 mutation MoveCorpusFolder(
   $folderId: ID!
-  $newParentId: ID  # null to move to root
+  $newParentId: ID
 ) {
   moveCorpusFolder(
     folderId: $folderId
@@ -391,24 +340,7 @@ mutation MoveCorpusFolder(
 }
 ```
 
-**Usage:**
-```typescript
-// Move folder to root
-await moveFolder({
-  variables: {
-    folderId: draggedFolderId,
-    newParentId: null
-  }
-});
-
-// Move folder under another folder
-await moveFolder({
-  variables: {
-    folderId: draggedFolderId,
-    newParentId: targetFolderId
-  }
-});
-```
+`newParentId: null` moves the folder to the root.
 
 **Validation:**
 - Cannot move folder into itself
@@ -424,7 +356,7 @@ await moveFolder({
 ```graphql
 mutation DeleteCorpusFolder(
   $folderId: ID!
-  $deleteContents: Boolean  # Default: false
+  $deleteContents: Boolean
 ) {
   deleteCorpusFolder(
     folderId: $folderId
@@ -439,11 +371,12 @@ mutation DeleteCorpusFolder(
 **Behavior:**
 - `deleteContents: false` (default):
   - Moves child folders to this folder's parent
-  - Moves documents to corpus root (deletes CorpusDocumentFolder records)
+  - Moves the documents directly in this folder to the corpus root. Those in child folders stay
+    where they are
 
 - `deleteContents: true`:
-  - Deletes folder and all subfolders (CASCADE)
-  - Documents remain in corpus but move to root
+  - Deletes folder and all subfolders
+  - Moves every document in them to the trash, from where it can be restored
 
 **Permission Required:** DELETE on corpus
 
@@ -454,7 +387,7 @@ mutation DeleteCorpusFolder(
 mutation MoveDocumentToFolder(
   $documentId: ID!
   $corpusId: ID!
-  $folderId: ID  # null to move to root
+  $folderId: ID
 ) {
   moveDocumentToFolder(
     documentId: $documentId
@@ -471,26 +404,7 @@ mutation MoveDocumentToFolder(
 }
 ```
 
-**Usage:**
-```typescript
-// Move document to folder
-await moveDocument({
-  variables: {
-    documentId: doc.id,
-    corpusId: currentCorpusId,
-    folderId: targetFolderId
-  }
-});
-
-// Move document to corpus root
-await moveDocument({
-  variables: {
-    documentId: doc.id,
-    corpusId: currentCorpusId,
-    folderId: null
-  }
-});
-```
+`folderId: null` moves the document to the corpus root.
 
 **Notes:**
 - Replaces any existing folder assignment for this document in this corpus
@@ -506,7 +420,7 @@ await moveDocument({
 mutation MoveDocumentsToFolder(
   $documentIds: [ID]!
   $corpusId: ID!
-  $folderId: ID  # null to move to root
+  $folderId: ID
 ) {
   moveDocumentsToFolder(
     documentIds: $documentIds
@@ -520,17 +434,8 @@ mutation MoveDocumentsToFolder(
 }
 ```
 
-**Usage:**
-```typescript
-// Bulk move selected documents
-await bulkMoveDocuments({
-  variables: {
-    documentIds: selectedDocumentIds,
-    corpusId: currentCorpusId,
-    folderId: targetFolderId
-  }
-});
-```
+`movedCount` leaves out documents that were in that folder already. If one of the documents is not
+in the corpus, none is moved.
 
 **Response:**
 ```json
@@ -551,292 +456,42 @@ await bulkMoveDocuments({
 
 ## Integration Patterns
 
-### 1. Building Folder Tree from Flat List
+The app already has these, so use them instead of writing your own:
 
-```typescript
-interface CorpusFolder {
-  id: string;
-  name: string;
-  parent: { id: string } | null;
-  children?: CorpusFolder[];
-}
-
-function buildFolderTree(folders: CorpusFolder[]): CorpusFolder[] {
-  const folderMap = new Map<string, CorpusFolder>();
-  const rootFolders: CorpusFolder[] = [];
-
-  // First pass: create map and initialize children arrays
-  folders.forEach(folder => {
-    folderMap.set(folder.id, { ...folder, children: [] });
-  });
-
-  // Second pass: build tree structure
-  folders.forEach(folder => {
-    const node = folderMap.get(folder.id)!;
-
-    if (folder.parent) {
-      const parentNode = folderMap.get(folder.parent.id);
-      if (parentNode) {
-        parentNode.children!.push(node);
-      }
-    } else {
-      rootFolders.push(node);
-    }
-  });
-
-  return rootFolders;
-}
-```
-
-### 2. Building Breadcrumb Path
-
-```typescript
-function buildBreadcrumbPath(
-  folderId: string | null,
-  folders: CorpusFolder[]
-): CorpusFolder[] {
-  if (!folderId) return [];
-
-  const folderMap = new Map(folders.map(f => [f.id, f]));
-  const path: CorpusFolder[] = [];
-
-  let current = folderMap.get(folderId);
-  while (current) {
-    path.unshift(current);
-    current = current.parent ? folderMap.get(current.parent.id) : null;
-  }
-
-  return path;
-}
-```
-
-### 3. Optimistic UI Updates
-
-```typescript
-// When creating a folder
-const [createFolder] = useMutation(CREATE_CORPUS_FOLDER, {
-  update(cache, { data: { createCorpusFolder } }) {
-    if (createCorpusFolder.ok) {
-      // Add to cache
-      cache.modify({
-        fields: {
-          corpusFolders(existingFolders = []) {
-            const newFolderRef = cache.writeFragment({
-              data: createCorpusFolder.folder,
-              fragment: gql`
-                fragment NewFolder on CorpusFolderType {
-                  id
-                  name
-                  parent { id }
-                }
-              `
-            });
-            return [...existingFolders, newFolderRef];
-          }
-        }
-      });
-    }
-  },
-  optimisticResponse: {
-    createCorpusFolder: {
-      __typename: 'CreateCorpusFolderMutation',
-      ok: true,
-      message: 'Creating...',
-      folder: {
-        __typename: 'CorpusFolderType',
-        id: `temp-${Date.now()}`,
-        name: variables.name,
-        path: `.../${variables.name}`,
-        parent: variables.parentId ? { id: variables.parentId } : null,
-        // ... other fields with sensible defaults
-      }
-    }
-  }
-});
-```
-
-### 4. Permission Checking
-
-```typescript
-function canUserManageFolders(folder: CorpusFolder): boolean {
-  const permissions = folder.myPermissions;
-  return permissions.includes('update_corpusfolder');
-}
-
-function canUserDeleteFolder(folder: CorpusFolder): boolean {
-  return folder.myPermissions.includes('remove_corpusfolder');
-}
-
-// In component
-{canUserManageFolders(folder) && (
-  <button onClick={() => openEditModal(folder)}>
-    Edit Folder
-  </button>
-)}
-```
-
-### 5. Drag and Drop Document Assignment
-
-```typescript
-const [moveDocument] = useMutation(MOVE_DOCUMENT_TO_FOLDER);
-
-const handleDocumentDrop = async (
-  documentId: string,
-  targetFolderId: string | null
-) => {
-  try {
-    const result = await moveDocument({
-      variables: {
-        documentId,
-        corpusId: currentCorpusId,
-        folderId: targetFolderId
-      },
-      // Refetch documents in both source and target folders
-      refetchQueries: ['GetDocumentsInFolder']
-    });
-
-    if (result.data.moveDocumentToFolder.ok) {
-      toast.success('Document moved successfully');
-    }
-  } catch (error) {
-    toast.error('Failed to move document');
-  }
-};
-```
+| To do this | Use |
+|------------|-----|
+| Build the tree, or the path to a folder | `buildFolderTree`, `buildFolderBreadcrumb` and `getAllDescendantFolderIds` in `frontend/src/graphql/queries/folders.ts` |
+| Read the tree, the path or one folder | `folderTreeAtom`, `folderBreadcrumbAtom` and `folderMapAtom` in `frontend/src/atoms/folderAtoms.ts` |
+| Decide whether to offer changes | `canCreateFoldersAtom` in the same file. It looks for `update_corpus` in `myPermissions` of the corpus |
+| Create, edit, move or delete a folder | The modals in `frontend/src/components/corpuses/folders/`. After a mutation they fetch `GET_CORPUS_FOLDERS` again instead of changing the Apollo cache |
+| Drag documents and folders | `frontend/src/components/corpuses/folders/FolderDocumentBrowser.tsx` |
 
 ---
 
 ## Error Handling
 
-All mutations return a consistent structure:
+All mutations return `ok` and `message`, and what they changed. A refusal has `ok: false` and no
+GraphQL error. Common messages:
 
-```typescript
-interface MutationResponse {
-  ok: boolean;
-  message: string;
-  // ... other fields
-}
-```
+| Message | Meaning |
+|---------|---------|
+| "Permission denied: You do not have write access to this corpus" | No UPDATE on the corpus |
+| "Permission denied: You do not have delete access to this corpus" | No DELETE on the corpus |
+| "A folder named 'X' already exists in this location" | Duplicate name under the same parent |
+| "Folder not found" | No such folder in a corpus that the user can read |
+| "Resource not found" | The same for the corpus or parent of a new folder |
+| "Corpus not found", "Document not found" | The same when a document is moved |
+| "Cannot move a folder into itself", "Cannot move a folder into one of its descendants" | Circular move |
+| "Document does not belong to this corpus" | The document has to be added to the corpus first |
 
-**Common Error Messages:**
-
-| Message | Meaning | Solution |
-|---------|---------|----------|
-| "You do not have permission to..." | User lacks required permission | Check corpus permissions |
-| "A folder named 'X' already exists in this location" | Duplicate name under same parent | Choose different name or parent |
-| "Folder not found" | Folder doesn't exist or user can't access | Check folder ID and permissions |
-| "Corpus not found" | Corpus doesn't exist or user can't access | Check corpus ID and permissions |
-| "Cannot move folder into itself or its descendants" | Circular reference attempt | Choose different target parent |
-| "Parent folder must be in the same corpus" | Cross-corpus move attempt | Keep folders within same corpus |
-| "Document is not in this corpus" | Document not added to corpus | Add document to corpus first |
+`opencontractserver/corpuses/services/folders.py` and `folder_documents.py` next to it word them.
 
 ---
 
 ## Rate Limiting
 
-All mutations use rate limiting:
-- CREATE, UPDATE, MOVE operations: `RateLimits.WRITE_LIGHT`
-- DELETE operations: `RateLimits.WRITE_LIGHT`
-- BULK operations: `RateLimits.WRITE_HEAVY`
-
-In production, rate limits are enforced. In tests, rate limiting is skipped for TestContext.
-
----
-
-## Apollo Cache Considerations
-
-### Automatic Cache Updates
-These happen automatically:
-- Fetching a single folder updates the cache entry
-- Fetching folder list updates all folder entries
-
-### Manual Cache Updates Needed
-Handle these in mutation `update` functions:
-- Creating a folder → add to `corpusFolders` list
-- Deleting a folder → remove from list
-- Moving a folder → update parent relationships
-- Moving documents → refetch affected folder document counts
-
-### Example Cache Update
-
-```typescript
-const [deleteFolder] = useMutation(DELETE_CORPUS_FOLDER, {
-  update(cache, { data }) {
-    if (data.deleteCorpusFolder.ok) {
-      cache.modify({
-        fields: {
-          corpusFolders(existingFolders, { readField }) {
-            return existingFolders.filter(
-              folderRef => readField('id', folderRef) !== deletedFolderId
-            );
-          }
-        }
-      });
-
-      // Also evict the folder itself
-      cache.evict({ id: cache.identify({
-        __typename: 'CorpusFolderType',
-        id: deletedFolderId
-      })});
-      cache.gc();
-    }
-  }
-});
-```
-
----
-
-## Testing Utilities
-
-### Mock Data Factory
-
-```typescript
-function createMockFolder(overrides?: Partial<CorpusFolder>): CorpusFolder {
-  return {
-    id: `mock-folder-${Math.random()}`,
-    name: 'Test Folder',
-    description: 'Test description',
-    color: '#05313d',
-    icon: 'folder',
-    tags: '[]',
-    path: 'Test Folder',
-    documentCount: 0,
-    descendantDocumentCount: 0,
-    created: new Date().toISOString(),
-    modified: new Date().toISOString(),
-    parent: null,
-    children: [],
-    myPermissions: ['read_corpus', 'update_corpus'],
-    isPublished: false,
-    ...overrides
-  };
-}
-```
-
-### Mock Apollo Provider
-
-```typescript
-const mocks = [
-  {
-    request: {
-      query: GET_CORPUS_FOLDERS,
-      variables: { corpusId: 'test-corpus-id' }
-    },
-    result: {
-      data: {
-        corpusFolders: [
-          createMockFolder({ name: 'Folder 1' }),
-          createMockFolder({ name: 'Folder 2', parent: { id: 'folder-1-id' } })
-        ]
-      }
-    }
-  }
-];
-
-<MockedProvider mocks={mocks} addTypename={false}>
-  <YourComponent />
-</MockedProvider>
-```
+`moveDocumentsToFolder` is limited as `RateLimits.WRITE_HEAVY`, and the other mutations as
+`RateLimits.WRITE_LIGHT`. See [Rate Limiting](../development/rate-limiting.md).
 
 ---
 
@@ -844,72 +499,22 @@ const mocks = [
 
 | Mutation | Permission Required |
 |----------|-------------------|
-| `createCorpusFolder` | corpus.creator OR corpus.is_public OR UPDATE permission |
-| `updateCorpusFolder` | corpus.creator OR corpus.is_public OR UPDATE permission |
-| `moveCorpusFolder` | corpus.creator OR corpus.is_public OR UPDATE permission |
-| `deleteCorpusFolder` | corpus.creator OR DELETE permission |
-| `moveDocumentToFolder` | corpus.creator OR corpus.is_public OR UPDATE permission |
-| `moveDocumentsToFolder` | corpus.creator OR corpus.is_public OR UPDATE permission |
+| `createCorpusFolder`, `updateCorpusFolder`, `moveCorpusFolder` | UPDATE on the corpus |
+| `moveDocumentToFolder`, `moveDocumentsToFolder` | UPDATE on the corpus |
+| `deleteCorpusFolder` | DELETE on the corpus |
 
 **Key Points:**
-- Folders have NO separate permissions - they inherit from corpus
-- `myPermissions` field shows effective permissions (from corpus)
-- Public corpuses allow any authenticated user to manage folders
-- DELETE permission is stricter (no is_public bypass)
+- Folders have NO separate permissions - their corpus decides
+  (`opencontractserver/shared/services/authorization/corpuses.py::can_access_folder`)
+- A public corpus lets everyone read its folders, and nobody change them who could not otherwise
 
 ---
 
 ## Common Workflows
 
-### 1. Initial Load: Populate Folder Tree
-```
-1. User selects corpus
-2. Query: corpusFolders(corpusId)
-3. Build tree from flat list
-4. Render FolderTreeSidebar
-5. Load documents for root folder
-```
-
-### 2. Navigate to Folder
-```
-1. User clicks folder in tree
-2. Update selectedFolderIdAtom
-3. Update URL: /corpus/:corpusId/folder/:folderId
-4. Query: documents(corpusId, inFolderId)
-5. Render FolderBreadcrumb + CorpusDocumentCards
-```
-
-### 3. Create Subfolder
-```
-1. User right-clicks folder → "Create Subfolder"
-2. Show CreateFolderModal with parentId pre-filled
-3. User fills form
-4. Mutation: createCorpusFolder(parentId: selectedFolderId)
-5. Update cache, refetch if needed
-6. Expand parent in tree to show new child
-```
-
-### 4. Drag Document to Folder
-```
-1. User drags document from list
-2. User drops on folder in tree
-3. Mutation: moveDocumentToFolder(documentId, folderId)
-4. Refetch document list for both folders
-5. Update folder document counts
-```
-
-### 5. Reorganize Folders
-```
-1. User drags folder in tree
-2. User drops on target parent folder
-3. Validate: not dropping into self/descendant
-4. Mutation: moveCorpusFolder(newParentId)
-5. Update tree structure
-6. Update breadcrumb if currently viewing moved folder
-```
-
----
-
-**Last Updated**: 2025-11-10
-**Backend Version**: v3.0.0.b3
-**Status**: Production Ready ✅
+- **Open a corpus**: query `corpusFolders`, build the tree, and query `documents` with
+  `inCorpusWithId`.
+- **Open a folder**: set `?folder=` in the URL, and query `documents` with `inFolderId`. See the
+  [routing system](../frontend/routing_system.md#route-patterns).
+- **Move a document or folder**: after `moveDocumentToFolder` or `moveCorpusFolder`, fetch the
+  folders again, because their document counts and paths have changed.

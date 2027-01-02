@@ -26,16 +26,9 @@ Searches for existing labels or creates new ones, automatically handling labelse
 
 #### Returns
 
-```graphql
-{
-  ok: Boolean!
-  message: String!
-  labels: [AnnotationLabelType]
-  labelset: LabelSetType
-  labelsetCreated: Boolean!
-  labelCreated: Boolean!
-}
-```
+`SmartLabelSearchOrCreateMutation` in `config/graphql/schema.graphql`. `labels` has what was
+found, or the one label that was created. `labelset` is null if the caller cannot read the
+label set itself.
 
 #### Example
 
@@ -74,15 +67,8 @@ Lists all available labels for a corpus with status information.
 
 #### Returns
 
-```graphql
-{
-  ok: Boolean!
-  message: String!
-  labels: [AnnotationLabelType]
-  hasLabelset: Boolean!
-  canCreateLabels: Boolean!
-}
-```
+`SmartLabelListMutation` in `config/graphql/schema.graphql`. `canCreateLabels` says whether
+`smartLabelSearchOrCreate` could add a label for the caller.
 
 #### Example
 
@@ -110,8 +96,8 @@ mutation {
 ### Search Logic
 - Case-insensitive partial matching
 - With `createIfNotFound`, spaces around `searchTerm` are ignored
-- Searches within existing labels in the corpus's labelset
-- Returns all matching labels
+- Searches the labels of `labelType` in the corpus's labelset that the caller may use
+- Returns all matching labels. A new label is created only if there are none
 
 ### Creation Logic
 1. **No Labelset Exists**:
@@ -122,19 +108,23 @@ mutation {
 
 2. **Labelset Exists**:
    - Creates label in existing labelset
-   - Adds appropriate permissions
+   - The default labelset of the installation is never changed. The corpus gets a copy of it
+     first, and `labelsetCreated` is true
 
 ### Permissions
-- Requires UPDATE permission on corpus
-- Automatically sets CRUD permissions for created objects
-- Respects corpus-level access controls
+- `smartLabelSearchOrCreate` takes UPDATE on the corpus, `smartLabelList` READ
+- Adding to a labelset takes UPDATE on that labelset as well
+- A new label belongs to the caller, and a new labelset to the creator of the corpus
+
+`opencontractserver/corpuses/services/labels.py::CorpusLabelService` has both operations.
 
 ## Error Handling
 
 | Error | Message | Cause |
 |-------|---------|-------|
 | Permission Denied | "You don't have permission to update this corpus" | User lacks UPDATE permission |
-| Not Found | "Corpus not found or permission denied." | Invalid corpus ID, or no access to the corpus |
+| Not Found | "Corpus not found or permission denied." ("Corpus not found" from `smartLabelList`) | Invalid corpus ID, or no access to the corpus |
+| Not Found | "Label set not found or permission denied." | No right to add to the labelset, or it has this label but not for the caller |
 | Invalid Value | "Mutation failed due to error: text: Ensure this field has no more than 128 characters." | `createIfNotFound` is true and no label can have these values |
 
 Every mutation that saves a label refuses the same values: a blank text, a text or icon

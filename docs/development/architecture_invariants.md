@@ -285,8 +285,9 @@ Each of these files in `opencontractserver/tests/architecture/` explains its rul
   at the top of the file, and each of them can be the first that is imported. No model
   imports them, so there is no cycle to hide.
 - `test_celery_task_registration.py`: every Celery task registers on a fresh worker.
-- `test_doc_graphql_examples.py`: every GraphQL example in the docs of the collaboration
-  system is valid.
+- `test_doc_graphql_examples.py`: every GraphQL example under `docs/` is valid, except in
+  plans and release notes. A document about an API that is planned or gone goes into
+  `OF_ANOTHER_TIME` there.
 - `test_first_party_pins.py`: first-party packages are pinned to one release.
 - `test_frontend_graphql_documents.py`: every GraphQL query of the frontend is valid.
 - `test_graphql_dependencies.py`: the old GraphQL libraries do not come back.

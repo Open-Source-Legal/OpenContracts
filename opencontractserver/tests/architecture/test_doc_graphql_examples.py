@@ -6,6 +6,10 @@ block of another language, is validated against the golden schema, which
 ``test_schema_parity.py`` keeps equal to the served one.
 
 A block that only declares types fails too. ``schema.graphql`` has those, so point there.
+
+``DOCS`` is every document under ``docs/``, except for the plans and release notes in
+``OF_ANOTHER_TIME``. Those describe an API that somebody had in mind, or that was there at
+a release, and are right to keep it. A new guide is covered without being listed.
 """
 
 import re
@@ -16,7 +20,18 @@ from graphql import GraphQLSchema, GraphQLSyntaxError, build_schema, parse, vali
 
 ROOT = Path(__file__).resolve().parents[3]
 SCHEMA = ROOT / "config/graphql/schema.graphql"
-DOCS = sorted((ROOT / "docs/commenting_system").glob("*.md"))
+OF_ANOTHER_TIME = (
+    "docs/architecture/FRONTEND_VERSIONING_UI_PLAN.md",
+    "docs/features/agent_mentions_implementation_plan.md",
+    "docs/plans",
+    "docs/refactor_plans",
+    "docs/releases",
+)
+DOCS = [
+    doc
+    for doc in sorted((ROOT / "docs").rglob("*.md"))
+    if not any(doc.is_relative_to(ROOT / path) for path in OF_ANOTHER_TIME)
+]
 
 EXAMPLE = re.compile(
     r"^[ \t]*```(?:graphql|gql)\b[^\n]*\n(?P<block>.*?)^[ \t]*```"
@@ -59,6 +74,10 @@ class DocGraphQLExamplesTests(SimpleTestCase):
             with self.subTest(doc=doc.relative_to(ROOT).as_posix()):
                 self.assertEqual(list(problems(self.schema, text)), [])
         self.assertGreater(checked, 0, "no examples found")
+
+    def test_what_is_left_out_exists(self):
+        gone = [path for path in OF_ANOTHER_TIME if not (ROOT / path).exists()]
+        self.assertEqual(gone, [])
 
     def test_an_invalid_example_is_found(self):
         text = """\

@@ -222,19 +222,8 @@ describe('Corpus-Optional Document Viewer', () => {
    ```
 
 3. **Update GraphQL queries**:
-   ```typescript
-   // Add document-only query variants
-   const GET_DOCUMENT_ONLY = gql`
-     query GetDocument($documentId: ID!) {
-       document(id: $documentId) {
-         id
-         title
-         content
-         // ... no corpus fields
-       }
-     }
-   `;
-   ```
+   A document without a corpus has a query of its own, `GET_DOCUMENT_ONLY` in
+   `frontend/src/graphql/queries.ts`. It asks for no fields that need a `corpusId`.
 
 ## Performance Considerations
 

@@ -45,23 +45,32 @@ UI work (#1820 / #1821).
    "
    ```
 
-3. Issue one of each geographic mutation via the GraphQL surface (use
-   the IDs printed above):
+3. Issue one of each geographic mutation via the GraphQL surface. The
+   variables `corpusId` and `documentId` are the global IDs of the rows
+   printed above, as from `to_global_id("CorpusType", <id>)` and
+   `to_global_id("DocumentType", <id>)`:
 
    ```graphql
-   mutation {
+   mutation ($corpusId: String!, $documentId: String!, $json: GenericScalar!) {
      addCountryAnnotation(
-       corpusId: "Q29ycHVzVHlwZTox"  # to_global_id('CorpusType', <id>)
-       documentId: "RG9jdW1lbnRUeXBlOjE="
+       corpusId: $corpusId
+       documentId: $documentId
        page: 0
        rawText: "France"
-       json: { "0": { bounds: {}, rawText: "France", tokensJsons: [] } }
+       json: $json
        annotationType: TOKEN_LABEL
      ) {
        ok geocoded message
        annotation { id structural data annotationLabel { text color } }
      }
    }
+   ```
+
+   `json` is a variable too, because a key like `"0"` cannot be written in
+   GraphQL itself:
+
+   ```json
+   { "0": { "bounds": {}, "rawText": "France", "tokensJsons": [] } }
    ```
 
 4. Confirm the three things that matter for the foundation:
@@ -95,13 +104,13 @@ UI work (#1820 / #1821).
 7. Force an ungeocodable annotation:
 
    ```graphql
-   mutation {
+   mutation ($corpusId: String!, $documentId: String!, $json: GenericScalar!) {
      addCityAnnotation(
-       corpusId: "..."
-       documentId: "..."
+       corpusId: $corpusId
+       documentId: $documentId
        page: 0
        rawText: "Zzzqqqxxxnnn"
-       json: { "0": { bounds: {}, rawText: "Zzzqqqxxxnnn", tokensJsons: [] } }
+       json: $json
        annotationType: TOKEN_LABEL
      ) {
        ok geocoded message annotation { data }
