@@ -61,11 +61,10 @@ def verify_worker_embeddings(payload: dict[str, Any]) -> tuple[str, int, str]:
         revision = (
             getattr(provider.settings, "embedding_model_revision", None) or revision
         )
-    if (
-        not isinstance(revision, str)
-        or not revision.strip()
-        or payload.get("model_identity") != revision
-    ):
+    if not isinstance(revision, str) or not revision.strip():
+        # Only the operator can fix this; no model_identity would match.
+        raise WorkerEmbeddingError("provider_model_revision_required")
+    if payload.get("model_identity") != revision:
         raise WorkerEmbeddingError("model_identity_mismatch")
 
     def check(vector):

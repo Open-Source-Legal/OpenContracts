@@ -35,8 +35,13 @@ from opencontractserver.annotations.models import (
     LabelSet,
     StructuralAnnotationSet,
 )
+from opencontractserver.constants.embeddings import MICROSERVICE_EMBEDDER_PATH
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.documents.models import (
+    Document,
+    DocumentPath,
+    PipelineSettings,
+)
 from opencontractserver.tests.embedding_fixtures import PATH as WORKER_EMBEDDER
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
@@ -762,6 +767,39 @@ class TestWorkerUploadSerializer(TestCase):
                     self.assertFalse(valid)
                     self.assertEqual(
                         errors["metadata"], [f"Invalid embeddings payload: {code}."]
+                    )
+
+    def test_blank_or_unpinned_revision_needs_the_operator(self):
+        """No model_identity can match, so the worker is not told to change it."""
+        pipeline = PipelineSettings.get_instance(use_cache=False)
+        # A configured built-in microservice whose model revision is unset.
+        pipeline.component_settings = {
+            **(pipeline.component_settings or {}),
+            MICROSERVICE_EMBEDDER_PATH: {
+                "embeddings_microservice_url": "http://embedder.invalid"
+            },
+        }
+        pipeline.save()
+        vector = [0.1] * 384
+        cases = {
+            "blank pinned revision": (
+                {WORKER_EMBEDDER: "  "},
+                {"embedder_path": WORKER_EMBEDDER, "model_identity": "  "},
+            ),
+            "unpinned built-in microservice": (
+                {},
+                {"embedder_path": MICROSERVICE_EMBEDDER_PATH, "model_identity": ""},
+            ),
+        }
+        for name, (revisions, embeddings) in cases.items():
+            with self.subTest(name), override_settings(
+                EMBEDDING_MODEL_REVISIONS=revisions
+            ):
+                with self.assertRaisesRegex(
+                    WorkerEmbeddingError, "^provider_model_revision_required$"
+                ):
+                    verify_worker_embeddings(
+                        {**embeddings, "document_embedding": vector}
                     )
 
     def test_invalid_sibling_rejects_entire_precomputed_payload(self):
