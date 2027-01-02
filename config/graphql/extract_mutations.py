@@ -1703,7 +1703,7 @@ def _mutate_UpdateMetadataColumn(payload_cls, root, info, column_id, **kwargs):
     try:
         user = info.context.user
         # A metadata field changes with its corpus, whoever made it
-        # (``sources.py::can_change_column``).
+        # (``sources.py::COLUMN_CHANGES``).
         column = _metadata_column(column_id, user)
         if column is None:
             return payload_cls(ok=False, message=not_found_msg)

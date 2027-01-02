@@ -16,7 +16,6 @@ from unittest.mock import patch
 
 from django.contrib.auth.models import Permission
 from django.db import IntegrityError, transaction
-from django.db.models import Q
 from django.test import override_settings
 from django.utils import timezone
 from walls import barriers
@@ -34,6 +33,7 @@ from opencontractserver.shared.services.authorization.policies import (
     takes_grants,
     visible,
 )
+from opencontractserver.shared.services.authorization.rules import AUTHOR
 from opencontractserver.tests.permissioning.test_policies import PolicyCase
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import User
@@ -234,14 +234,9 @@ class RandomWorldTests(PolicyCase):
 
     def test_a_query_that_forgets_something_is_noticed(self):
         """Here, that whoever may change the document and the corpus may change a note."""
-        rule = POLICIES["annotations.note"]
-
-        def only_mine(rows, user, action):
-            return rows.filter(Q(creator=user) if user.is_authenticated else Q(pk=None))
-
-        wrong = rule._replace(changeable=only_mine)
+        rule = POLICIES["annotations.note"].change
         with (
-            patch.dict(POLICIES, {"annotations.note": wrong}),
+            patch.object(rule, "where", AUTHOR.where),
             patch(f"{__name__}.PEOPLE_AT_ONCE", len(self.users())),
             patch.object(self, "models", ["annotations.note"]),
         ):

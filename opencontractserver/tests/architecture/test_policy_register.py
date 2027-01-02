@@ -10,9 +10,9 @@ import opencontractserver
 from opencontractserver.shared.services.authorization.policies import (
     DECIDED_ELSEWHERE,
     POLICIES,
-    Policy,
     policy_for,
 )
+from opencontractserver.shared.services.authorization.rules import Rule
 
 ROOT = Path(opencontractserver.__file__).parent
 
@@ -47,14 +47,22 @@ def test_the_places_named_in_the_register_exist():
             assert (ROOT / path.rstrip(".")).exists(), f"{label}: {path}"
 
 
-def test_who_changes_a_row_is_a_check_and_a_query():
-    """``can`` asks the first, ``allowed`` the second. They are compared for each model in
-    ``tests/permissioning/test_rights_of_lists.py``."""
-    defaults = Policy._field_defaults
+def _kinds_of_rule(kind=Rule):
+    for each in kind.__subclasses__():
+        yield each
+        yield from _kinds_of_rule(each)
+
+
+def test_who_changes_a_row_is_said_once():
+    """One ``Rule`` is both the check and the query. Every part of it has both, next to
+    each other. ``tests/permissioning/test_rights_of_lists.py`` compares them for each model.
+    """
     for label, policy in POLICIES.items():
-        has_check = policy.change is not defaults["change"]
-        has_query = policy.changeable is not defaults["changeable"]
-        assert has_check == has_query, label
+        assert isinstance(policy.change, Rule), label
+    for kind in _kinds_of_rule():
+        both = {"where", "allows"}
+        own = both & vars(kind).keys()
+        assert own in (set(), both), f"{kind.__qualname__} has only {own}"
 
 
 def test_a_model_decided_elsewhere_refuses_and_says_where():

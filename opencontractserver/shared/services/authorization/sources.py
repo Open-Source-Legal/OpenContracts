@@ -12,29 +12,25 @@ from opencontractserver.extracts.models import Column, Datacell, Extract, Fields
 from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.types.enums import PermissionTypes as P
 
-from .actions import components
 from .corpuses import active_paths, covered_paths
-from .ethical_walls import fence, walled, walled_rows
-from .roles import is_creator
-from .standard import (
-    authorized,
-    authorized_rows,
-    holds,
-    readable,
-    readable_rows,
-)
+from .ethical_walls import fence, walled_rows
+from .rules import AUTHOR, OWN_RIGHTS, EachOf, For, Rule, Unwalled, Via, Without
+from .standard import authorized_rows, readable, readable_rows
+
+# Where a metadata value belongs.
+_CORPUS_OF_CELL = "column__fieldset__corpus"
 
 
-def analyses_by_own_rights(user, action=P.READ):
+def analyses_by_own_rights(user):
     """Not asked here is their corpus, as ``analysis_details`` does."""
-    return authorized_rows(Analysis, user, action)
+    return readable_rows(Analysis, user)
 
 
-def extracts_by_own_rights(user, action=P.READ):
+def extracts_by_own_rights(user):
     """Not asked here is their corpus, as ``extract_details`` does."""
     if getattr(user, "is_anonymous", True):
         return Extract.objects.none()
-    return authorized_rows(Extract, user, action)
+    return readable_rows(Extract, user)
 
 
 def source_details(rows, user, corpus_field, corpus_id=None):
@@ -46,18 +42,15 @@ def source_details(rows, user, corpus_field, corpus_id=None):
     return rows.filter(parent | Q(**{f"{corpus_field}__isnull": True}))
 
 
-def source_visible(user, action=P.READ, *, row=""):
+def source_visible(user, *, row=""):
     """Structural rows and row authors bypass the source gate, never the enclosing scope.
 
     What an extract quotes is in the name of whoever set the run off, such as with an
     upload, and that person may not be meant to see it. So authors have no say there.
     ``row`` is for a query about something else: the lookup that leads to the row.
     """
-    analyses = analyses_by_own_rights(user, action)
-    extracts = extracts_by_own_rights(user, action)
-    if action != P.READ:  # Nobody changes what they cannot open.
-        analyses = source_details(analyses, user, "analyzed_corpus")
-        extracts = source_details(extracts, user, "corpus")
+    analyses = analyses_by_own_rights(user)
+    extracts = extracts_by_own_rights(user)
 
     def where(**lookups):
         return Q(**{f"{row}{lookup}": value for lookup, value in lookups.items()})
@@ -103,32 +96,15 @@ def columns(rows, user):
     )
 
 
-def can_change_column(user, column, action):
-    """A metadata field changes with its corpus, a column of an extract with its schema.
-
-    Deleting the latter deletes its values in every extract, so that is for the
-    author, as long as they may still change the schema.
-    """
-    fieldset = column.fieldset
-    if fieldset.corpus is not None:
-        return fieldset.corpus.user_can(user, action)
-    if action == P.DELETE:
-        return is_creator(user, column) and holds(user, fieldset, P.UPDATE)
-    if action in (P.CRUD, P.ALL) and not is_creator(user, column):
-        return False
-    return holds(user, fieldset, action)
-
-
-def changeable_columns(rows, user, action):
-    """``can_change_column`` for ``rows`` that ``user`` can read, as a query."""
-    schemas = authorized_rows(
-        Fieldset, user, P.UPDATE if action == P.DELETE else action
-    )
-    of_a_schema = Q(fieldset__corpus__isnull=True, fieldset__in=schemas)
-    if action in (P.DELETE, P.CRUD, P.ALL):
-        of_a_schema &= Q(creator_id=user.pk)
-    corpuses = authorized_rows(Corpus, user, action)
-    return rows.filter(Q(fieldset__corpus__in=corpuses) | of_a_schema)
+# A metadata field changes with its corpus, a column of an extract with its schema.
+# Deleting the latter deletes its values in every extract, so that is for the author, as
+# long as they may still change the schema.
+_OF_A_SCHEMA = For(
+    [P.DELETE],
+    AUTHOR & Via("fieldset", P.UPDATE),
+    For([P.CRUD, P.ALL], AUTHOR & Via("fieldset"), Via("fieldset")),
+)
+COLUMN_CHANGES = Via("fieldset__corpus") | (Without("fieldset__corpus") & _OF_A_SCHEMA)
 
 
 def extract_details(user, corpus_id=None):
@@ -174,7 +150,7 @@ def datacell_details(rows, user):
     A cell without an extract holds metadata. That belongs to the corpus of its schema
     and is read with it. Only one whose schema has no corpus rests on its own rights.
     """
-    corpus = "column__fieldset__corpus"
+    corpus = _CORPUS_OF_CELL
     document = Q(document__in=readable_rows(Document, user))
     filed = covered_paths(user, OuterRef(f"{corpus}_id")).filter(
         document_id=OuterRef("document_id")
@@ -210,53 +186,42 @@ def look_up_filed(cells) -> dict[tuple[Any, Any], bool]:
     return memo
 
 
-def can_change_datacell(user, cell, action):
-    """Correcting or approving a cell takes UPDATE on its extract, whoever ran that, and a
-    metadata value changes with its corpus. Anything else takes rights on the cell itself.
+class _Filed(Rule):
+    """A metadata value on a document that its corpus still has."""
 
-    ``can`` asks for READ besides, and so for the document. A metadata value is read with
-    its corpus, but changing it takes the document itself, and that the corpus has it.
-    """
-    if cell.extract is None:
-        corpus = cell.column.fieldset.corpus
-        if corpus is None:
-            return holds(user, cell, action)
-        return (
-            corpus.user_can(user, action)
-            and cell.document.user_can(user, P.READ)
-            and not walled(user, cell.document, action)
-            and look_up_filed([cell])[cell.document_id, corpus.pk]
-        )
-    wanted = components(action)
-    if P.UPDATE in wanted and not cell.extract.user_can(user, P.UPDATE):
-        return False
-    return all(holds(user, cell, each) for each in wanted - {P.UPDATE})
-
-
-def changeable_datacells(rows, user, action):
-    """``can_change_datacell`` for ``rows`` that ``user`` can read, as a query."""
-    corpus = "column__fieldset__corpus"
-    for each in components(action):
-        own = authorized(rows.model, user, each)
-        with_extract = (
-            Q(extract__in=authorized_rows(Extract, user, each))
-            if each == P.UPDATE
-            else Q(extract__isnull=False) & own
-        )
-        filed = active_paths(OuterRef(f"{corpus}_id")).filter(
+    def where(self, model, user, action):
+        filed = active_paths(OuterRef(f"{_CORPUS_OF_CELL}_id")).filter(
             document_id=OuterRef("document_id")
         )
-        with_corpus = Q(
-            Exists(filed),
-            extract__isnull=True,
-            document__in=authorized_rows(Document, user, P.READ).filter(
-                fence(Document, user, each)
-            ),
-            **{f"{corpus}__in": authorized_rows(Corpus, user, each)},
-        )
-        loose = Q(extract__isnull=True, **{f"{corpus}__isnull": True}) & own
-        rows = rows.filter(with_extract | with_corpus | loose)
-    return rows
+        return Q(Exists(filed))
+
+    def allows(self, user, row, action):
+        pair = row.document_id, row.column.fieldset.corpus_id
+        return look_up_filed([row]).get(pair, False)
+
+    def facts(self):
+        return frozenset({"document_id", "column_id"})
+
+    def prepare(self, rows, user):
+        look_up_filed(rows)
+
+
+_WITHOUT_EXTRACT = Without("extract")
+
+# Correcting or approving a cell takes UPDATE on its extract, whoever ran that. Anything
+# else takes rights on the cell itself. A metadata value is read with its corpus and changes
+# with it, but that takes READ on the document itself, and that the corpus has it.
+CELL_CHANGES = EachOf(
+    (~_WITHOUT_EXTRACT & For([P.UPDATE], Via("extract"), OWN_RIGHTS))
+    | (
+        _WITHOUT_EXTRACT
+        & Via(_CORPUS_OF_CELL)
+        & Via("document", P.READ)
+        & Unwalled(document="document")
+        & _Filed()
+    )
+    | (_WITHOUT_EXTRACT & Without(_CORPUS_OF_CELL) & OWN_RIGHTS)
+)
 
 
 def extract_annotation_ids(user, extract_id, document_id):

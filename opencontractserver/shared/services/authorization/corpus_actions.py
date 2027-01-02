@@ -28,19 +28,13 @@ from opencontractserver.documents.models import Document
 from opencontractserver.types.enums import PermissionTypes as P
 
 from . import refused
-from .actions import components
 from .corpuses import active_paths
 from .ethical_walls import fence
 from .retrieval import retrievable
 from .roles import site_admin
+from .rules import ADMINISTRATOR, OWN_RIGHTS, EachOf, For, Via, Where
 from .sources import source_visible
-from .standard import (
-    authorized,
-    authorized_rows,
-    holds,
-    readable,
-    readable_rows,
-)
+from .standard import holds, readable, readable_rows
 
 logger = logging.getLogger(__name__)
 
@@ -62,41 +56,21 @@ def setups_shown(rows, user):
     return rows.filter(_by_own_rights(rows.model, user))
 
 
+# Deleting an action takes UPDATE on the corpus, whoever set it up. One that runs on all
+# corpuses is for site administrators.
+_DELETED = (Where("run_on_all_corpuses", False) | ADMINISTRATOR) & Via(
+    "corpus", P.UPDATE
+)
+
+CHANGES = EachOf(For([P.DELETE], _DELETED, OWN_RIGHTS))
+
+
 def actions_shown(rows, user):
     """By rights of their own and READ on the corpus, and to whoever may delete them."""
-    deletable = Q(corpus__in=authorized_rows(Corpus, user, P.UPDATE))
-    if not site_admin(user):
-        deletable &= Q(run_on_all_corpuses=False)
+    deletable = _DELETED.where(rows.model, user, P.DELETE)
     return rows.filter(
         _by_own_rights(rows.model, user) | (deletable & fence(rows.model, user))
     )
-
-
-def can_change_action(user, action, verb):
-    """Deleting takes UPDATE on the corpus, whoever set the action up.
-
-    One that runs on all corpuses is for site administrators. Anything else takes
-    rights on the action itself.
-    """
-    wanted = components(verb)
-    if P.DELETE in wanted:
-        if action.run_on_all_corpuses and not site_admin(user):
-            return False
-        if not action.corpus.user_can(user, P.UPDATE):
-            return False
-    return all(holds(user, action, needed) for needed in wanted - {P.DELETE})
-
-
-def changeable_actions(rows, user, verb):
-    """``can_change_action`` for many of them, as a query."""
-    wanted = components(verb)
-    if P.DELETE in wanted:
-        rows = rows.filter(corpus__in=authorized_rows(Corpus, user, P.UPDATE))
-        if not site_admin(user):
-            rows = rows.filter(run_on_all_corpuses=False)
-    for needed in wanted - {P.DELETE}:
-        rows = rows.filter(authorized(rows.model, user, needed))
-    return rows
 
 
 def can_use_resource(user, resource, corpus_id, *, global_action=False):

@@ -336,7 +336,7 @@ is in use is asked when it changes.
 **Schemas.** An extraction schema (`Fieldset`) and its columns have rights of their own,
 and the schema supplies its columns. A column changes with its schema. A metadata schema
 belongs to a corpus: whoever can read the corpus reads its fields, and UPDATE or DELETE on
-the corpus changes them, whoever created them (`sources.py::can_change_column`).
+the corpus changes them, whoever created them (`sources.py::COLUMN_CHANGES`).
 Deleting a column deletes its values in every extract that uses the schema. So its author
 cannot delete one with values that they could not delete by themselves or along with the
 extract (`deletion.py::column_reaches_beyond`).
@@ -578,6 +578,7 @@ same answer for a missing object and a forbidden one. The rules are in the
 | --- | --- |
 | Which rule decides for this model? | `policies.py` |
 | What do the actions mean? | `actions.py` |
+| The parts that rules about changing a row are made of | `rules.py` |
 | Creator, grants, public flag, and what a public corpus shows | `standard.py` |
 | Documents in a corpus, publishing, replacing | `corpuses.py` |
 | Annotations and relationships between them: which ones, and where to add some | `annotations.py` |
@@ -608,10 +609,14 @@ that a service has just returned for this user, or add `ethical_walls.py::scope_
    two tables next to the model, as in `CorpusUserObjectPermission` and
    `CorpusGroupObjectPermission`. Without them a grant has no effect. Leave them out if the
    rule of the model does not read grants.
-2. Add an entry to `POLICIES`, with `STANDARD` if that is the rule. Without `change` nobody
-   changes its rows. `changeable` is the same as a query, and goes with it. Name in
-   `parents` the fields that lead to what a row belongs to. A page loads the rights to them
-   at once, unless `asks` names others. If a service decides instead, or nobody ever asks
+2. Add an entry to `POLICIES`, with `STANDARD` if that is the rule. `rows` is a query for
+   those who read it. `change` is a `Rule` for those who change it, put together from the
+   parts in `rules.py` with `&`, `|` and `~`: `AUTHOR`, `OWN_RIGHTS`, `Via("corpus")` and so
+   on. The same rule answers for a query and for a row in hand. What a page loads at once,
+   and which of its rows are alike, follow from it. Without `change` nobody changes a row.
+   If a condition is missing, add a part with both of its halves, `where` and `allows`,
+   next to the model it is about (`labels.py::RIGHTS` has one). Name in `parents` the
+   fields that lead to what a row belongs to. If a service decides instead, or nobody ever asks
    for a row, say so in `DECIDED_ELSEWHERE` next to it;
    `tests/architecture/test_policy_register.py` fails for a model in neither. Do not override
    `visible_to_user` or `user_can`; `tests/architecture/test_policy_ownership.py` fails

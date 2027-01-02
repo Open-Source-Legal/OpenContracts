@@ -172,9 +172,10 @@ Each question has one name for many rows and one for a loaded row.
 `may` is `can` for what somebody attempts: it leaves a record of a refusal, and is behind
 `require_permission` and `user_has`. With `attempt=False` it only asks, and so does `owns`.
 
-The part of a rule that is about one model is called after that model: `can_change_…` for a
-row, `changeable_…` for many. A policy has both or neither
-(`tests/architecture/test_policy_register.py`, `test_authorization_names.py`).
+Who may change a row is said once for each model, as a `Rule` (`rules.py`): `notes.CHANGES`,
+`annotation_rights.CHANGES`, `sources.CELL_CHANGES`. `where` is the query, and `allows` the
+check of one row (`tests/architecture/test_policy_register.py`). Ask the functions above and
+not the rule itself: it says nothing about READ or a wall around the row.
 
 ## Tier-0 primitives (internal foundation)
 
