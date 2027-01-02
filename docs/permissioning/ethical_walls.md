@@ -260,7 +260,8 @@ With enforcement **on**:
 - **People a wall concerns** pay for one or two short lookups of what is behind their walls,
   for each model that a rule asks about. What is behind a wall around a corpus is found by
   the IDs of the corpuses, and so on (`ethical_walls.py::_rows_behind`). A request does that
-  once and puts the IDs into its queries. Above `MAX_WALLED_IDS` rows
+  once and puts the IDs into its queries. Rows that are added in the meantime count from the
+  next request on. Above `MAX_WALLED_IDS` rows
   (`constants/permissioning.py`) the walls stay in the query as `NOT IN` subqueries, one
   for each place where corpus or document access is decided. So do those of queries that
   are built inside an event loop, as agent tools do, and there for everyone.
@@ -281,8 +282,8 @@ rollout.
 | each of 6,000 documents | 6,000 documents | 0.04 s | 0.16 s, as a subquery | 0.06 s, as a subquery |
 
 Lists of more than 1,000 IDs were no faster than the subquery, hence the limit.
-[The script](../test_scripts/ethical_wall_query_cost.md) fills a database and measures the
-first column.
+[The script](../test_scripts/ethical_wall_query_cost.md) fills a database and measures how
+long putting the query together takes, for 4 corpuses.
 
 ## Audit trail
 
