@@ -10,4 +10,9 @@
 - `opencontractserver/shared/services/authorization/` is internal. 39 names may be imported from
   outside, 150 were. `opencontractserver/tests/architecture/test_authorization_boundary.py` lists
   them and fails for a new one. Who can do what is unchanged.
+- Some GraphQL mutations looked a row up, or asked about it, before they called the service
+  that changes it. One call does both now: `ExtractService.set_up`,
+  `AgentConfigurationService.update_agent_by_id`, `CorpusGroupService.update_group_by_id`,
+  `LabelService.update`, `CorpusActionService.run_action` and `import_document_for_user`
+  (`lineage_kwargs["ingestion_source_pk"]`). Their answers are the same.
 - `BaseService.none_of(rows, user)` is `BaseService.not_found(user, rows)`.

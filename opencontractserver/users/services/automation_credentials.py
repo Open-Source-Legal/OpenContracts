@@ -88,6 +88,12 @@ def expiry_from_days(days=AUTOMATION_CREDENTIAL_DEFAULT_DAYS):
         raise ValueError("Lifetime is too large.") from None
 
 
+class LoginRequired(PermissionDenied):
+    """Credentials are managed by a person who signed in, and not with a credential."""
+
+    default_detail = "An active login is required."
+
+
 def require_management(actor, *, lock=False):
     if not (
         actor is not None
@@ -95,7 +101,7 @@ def require_management(actor, *, lock=False):
         and actor.is_active
         and getattr(actor, "automation_credential", None) is None
     ):
-        raise PermissionDenied("An active login is required.")
+        raise LoginRequired()
     if lock:
         current = (
             get_user_model().objects.select_for_update().filter(pk=actor.pk).first()

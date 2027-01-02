@@ -56,7 +56,6 @@ from config.graphql.serializers import DocumentSerializer
 from config.telemetry import record_event
 from opencontractserver.corpuses.services import DocumentLifecycleService
 from opencontractserver.document_imports.services import (
-    check_usage_cap,
     import_annotated_document_for_user,
     import_document_for_user,
     import_documents_zip_for_user,
@@ -66,7 +65,6 @@ from opencontractserver.documents.models import Document
 from opencontractserver.documents.services import (
     DocumentSummaryService,
     DocumentVersionService,
-    IngestionSourceService,
 )
 from opencontractserver.extracts.services import ExtractService
 from opencontractserver.shared.services import ServiceResult
@@ -311,29 +309,11 @@ def _mutate_UploadDocument(payload_cls, root, info, **kwargs):
 
         user = info.context.user
 
-        # Run the usage-cap check before any transport-specific resolution
-        # so a capped user with an invalid ingestion_source_id still sees
-        # the cap error (not a misleading "Ingestion source not found").
-        # The shared service re-checks it for transports (e.g. REST) that
-        # have nothing to resolve up front; the redundant call here is
-        # cheap and keeps the cap error precedence on the GraphQL path.
-        check_usage_cap(user)
-
-        # Resolve ingestion source up front (GraphQL-only feature) so we
-        # can hand a fully-built lineage dict to the shared service.
         lineage_kwargs: dict = {}
         if ingestion_source_id is not None:
-            source_pk = ingestion_source_pk(ingestion_source_id)
-            source = (
-                None
-                if source_pk is None
-                else IngestionSourceService.for_upload(user, source_pk)
+            lineage_kwargs["ingestion_source_pk"] = ingestion_source_pk(
+                ingestion_source_id
             )
-            if source is None:
-                return UploadDocument(
-                    message=IngestionSourceService.NOT_FOUND, ok=False, document=None
-                )
-            lineage_kwargs["ingestion_source"] = source
         if external_id is not None:
             lineage_kwargs["external_id"] = external_id
         if ingestion_metadata is not None:

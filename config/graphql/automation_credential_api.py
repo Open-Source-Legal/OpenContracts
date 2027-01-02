@@ -76,11 +76,13 @@ def _metadata(credential):
 
 @contextmanager
 def _management(info):
+    """Never cached. Each function of the service asks whether ``actor`` may manage."""
     actor = info.context.user
-    credentials.require_management(actor)
     info.context.automation_credential_management = True
     try:
         yield actor
+    except credentials.LoginRequired:
+        raise
     except (ValueError, ValidationError, ObjectDoesNotExist, APIException):
         raise GraphQLError("Invalid credential operation or arguments.") from None
 

@@ -19,6 +19,7 @@ from __future__ import annotations
 import ast
 import re
 from collections.abc import Collection, Iterator, Mapping
+from functools import lru_cache
 from pathlib import Path
 from types import MappingProxyType
 
@@ -628,10 +629,13 @@ _DECISIONS: frozenset[str] = frozenset(
         "allowed",
         "by_own_rights",
         "checked",
+        "corpus_to_run_in",
+        "creation_parents",
         "filter_retrievable",
         "filter_visible",
         "filter_visible_qs",
         "find",
+        "for_upload",
         "get_all_or_none",
         "get_or_none",
         "has_own_rights",
@@ -648,6 +652,7 @@ _DECISIONS: frozenset[str] = frozenset(
         "own_row",
         "owned_rows",
         "owns",
+        "place_for",
         "published",
         "refused",
         "require_all_deletable",
@@ -656,19 +661,22 @@ _DECISIONS: frozenset[str] = frozenset(
         "retrieval_documents",
         "rights",
         "rights_by_name",
+        "schema_for",
         "shared_beyond",
         "shared_with",
         "unwalled",
         "user_can",
         "user_has",
+        "valid_endpoints",
         "visible_to_user",
         "went_without",
     }
 )
-# So is asking a rule of a service, which is called something like these.
+# So is asking a rule of a service, which is called something like these, or looking up
+# what one of its methods is to change.
 _A_RULE = re.compile(
-    r"^(can|may|check|editable|readable|runnable|startable|administers)(_|$)"
-    r"|(able|_error|_to_change)$"
+    r"^(editable|readable|runnable|startable|administers)(_|$)|(^|_)(can|may|check)(_|$)"
+    r"|^require_|^get_\w+_by_\w+$|(able|_error|_to_change)$"
 )
 _PACKAGE = "opencontractserver.shared.services.authorization"
 
@@ -710,7 +718,22 @@ def access_decisions(source: str):
 
 
 def _decides(name: str) -> bool:
-    return name in _DECISIONS or _A_RULE.search(name) is not None
+    return name in _DECISIONS | _rules() or _A_RULE.search(name) is not None
+
+
+@lru_cache(maxsize=None)
+def _rules() -> frozenset[str]:
+    """The public methods in the modules that hold the rules of an app."""
+    root = GRAPHQL_DIR.parents[1] / "opencontractserver"
+    return frozenset(
+        method.name
+        for pattern in ("*_rules.py", "import_destinations.py")
+        for path in root.glob(f"*/services/{pattern}")
+        for each in ast.parse(path.read_text(encoding="utf-8")).body
+        if isinstance(each, ast.ClassDef)
+        for method in each.body
+        if isinstance(method, ast.FunctionDef) and not method.name.startswith("_")
+    )
 
 
 def _imports_from(tree: ast.Module, package: str) -> Iterator[tuple[str, str]]:

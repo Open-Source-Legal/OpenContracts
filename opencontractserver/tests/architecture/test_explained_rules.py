@@ -113,7 +113,7 @@ PART_OF_ANOTHER = {
     "corpuses/services/corpus_actions.py::_setup_error": _INPUT,
     "corpuses/services/corpus_actions.py::create_action": "CRUD in the policy of the "
     "corpus, and site administrators for an action of all corpuses.",
-    "corpuses/services/corpus_actions.py::runs_by_hand": _ADMINISTRATORS,
+    "corpuses/services/corpus_actions.py::run_action": _ADMINISTRATORS,
     "corpuses/services/corpus_category_service.py::_category_to_change": _ADMINISTRATORS,
     "corpuses/services/corpus_category_service.py::create_category": _ADMINISTRATORS,
     "corpuses/services/corpus_category_service.py::update_category": _ADMINISTRATORS,

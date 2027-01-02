@@ -235,6 +235,24 @@ class CorpusGroupService(BaseService):
         return ServiceResult.success(group)
 
     @classmethod
+    def update_group_by_id(
+        cls, user: Any, group_pk: Any, **changes: Any
+    ) -> ServiceResult[CorpusGroup]:
+        """``update_group`` for a group that ``user`` can see."""
+        group = cls.get_group_by_id(user, group_pk)
+        if group is None:
+            return ServiceResult.failure(GROUP_NOT_FOUND_MESSAGE)
+        return cls.update_group(user, group, **changes)
+
+    @classmethod
+    def delete_group_by_id(cls, user: Any, group_pk: Any) -> ServiceResult[None]:
+        """``delete_group`` for a group that ``user`` can see."""
+        group = cls.get_group_by_id(user, group_pk)
+        if group is None:
+            return ServiceResult.failure(GROUP_NOT_FOUND_MESSAGE)
+        return cls.delete_group(user, group)
+
+    @classmethod
     def update_group(
         cls,
         user: Any,

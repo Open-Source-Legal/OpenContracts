@@ -16,7 +16,7 @@ from opencontractserver.annotations.models import (
     LabelSet,
     Relationship,
 )
-from opencontractserver.annotations.services import LabelService
+from opencontractserver.annotations.services import AnnotationService, LabelService
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentRelationship
 from opencontractserver.tests.helpers import execute_as
@@ -241,3 +241,16 @@ class LabelChangeTests(TestCase):
         self.assertEqual(
             LabelService.delete_labels(self.uploader, [free.pk, free.pk]).value, 1
         )
+
+
+class NoSuchThingTests(TestCase):
+    """What an agent or an import may pass on: an ID that is none, or nothing."""
+
+    def test_a_service_says_no(self):
+        owner = User.objects.create_user(username="owner")
+        corpus = Corpus.objects.create(title="Deals", creator=owner)
+        self.assertFalse(LabelService.can_use_label(owner, corpus, "no number"))
+        self.assertIsNone(
+            AnnotationService.creation_parents(owner, corpus.pk, "no number")
+        )
+        self.assertFalse(AnnotationService.valid_endpoints(owner, None, corpus, []))

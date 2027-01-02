@@ -1291,16 +1291,17 @@ def _mutate_RunCorpusAction(
 
     Port of RunCorpusAction.mutate
     """
-    user, action_pk = info.context.user, from_global_id(corpus_action_id)[1]
-    if not CorpusActionService.runs_by_hand(user, action_pk):
-        raise PermissionDenied()
 
     # @graphql_ratelimit on an inner ``mutate`` — see _mutate_SetCorpusVisibility.
     @graphql_ratelimit(rate=RateLimits.ADMIN_OPERATION)
     def mutate(root, info, document_id: str):
         result = CorpusActionService.run_action(
-            user, action_pk, from_global_id(document_id)[1]
+            info.context.user,
+            from_global_id(corpus_action_id)[1],
+            from_global_id(document_id)[1],
         )
+        if result.error == CorpusActionService.RUN_BY_ADMINISTRATORS:
+            raise PermissionDenied()
         return payload_cls(
             ok=result.ok,
             message=result.error or "Action queued successfully.",
